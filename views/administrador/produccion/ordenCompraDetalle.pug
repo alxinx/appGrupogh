@@ -220,6 +220,54 @@ block contenedor
                                                         i(class="fi fi-rr-check text-white text-[8px]")
                                         p(class="helper-text") "Recibida" se marca con "Recibir orden", para que lo que llegó entre al inventario. Los demás estados los decide quien autoriza, con su código.
 
+                                    //- ── PORTAL DEL PROVEEDOR (helpers/portalProveedor.js, CLAUDE.md §6.3) ──
+                                    //- El enlace que le llega al proveedor por correo para ver la orden.
+                                    //- Enviar y desactivar: src/js/portalProveedorOrden.js.
+                                    - const fechaPortal = (f) => new Date(f).toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'medium', timeStyle: 'short' })
+                                    - const enlacePortal = portal.enlace
+                                    div#card-portal(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col gap-3"
+                                        data-id-orden=orden.idOrdenCompra
+                                        data-numero=orden.numeroOrden
+                                        data-correo=portal.correoProveedor || ''
+                                        data-reenvio=enlacePortal ? '1' : '0'
+                                        data-motivo-max=portal.motivoMax)
+                                        div(class="flex items-center justify-between gap-2")
+                                            h3(class="text-sm font-bold text-slate-800 flex items-center gap-2")
+                                                i(class="fi fi-rr-paper-plane text-gh-primaryHover")
+                                                | Portal del proveedor
+                                            if enlacePortal && enlacePortal.activo
+                                                span(class="status-chip status-active") Enlace activo
+                                            else if enlacePortal
+                                                span(class="status-chip status-pending") No disponible
+                                            else
+                                                span(class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-500") Sin enviar
+                                        if enlacePortal
+                                            dl(class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs")
+                                                dt(class="text-slate-400") Enviado a
+                                                dd(class="font-semibold text-slate-700 truncate")= enlacePortal.enviadoA
+                                                dt(class="text-slate-400") Cuándo
+                                                dd(class="text-slate-700")= `${fechaPortal(enlacePortal.enviadoEn)}${enlacePortal.enviadoPor ? ` · ${enlacePortal.enviadoPor}` : ''}`
+                                                dt(class="text-slate-400") Abierto
+                                                dd(class="text-slate-700")
+                                                    if enlacePortal.usos
+                                                        | #{enlacePortal.usos} #{enlacePortal.usos === 1 ? 'vez' : 'veces'} · última #{fechaPortal(enlacePortal.ultimoUsoEn)}
+                                                    else
+                                                        | Todavía no lo abre
+                                            if !enlacePortal.activo
+                                                p(class="helper-text")= portal.motivoSinPortal || `Pasaron más de ${portal.diasVigencia} días desde el envío. Envía uno nuevo si el proveedor lo necesita.`
+                                        else
+                                            p(class="helper-text")= portal.motivoSinPortal || 'Le llega un correo con un enlace personal para ver esta orden.'
+                                        if puedeAdmin('Insumos', 'EDIT') && (portal.puedeEnviar || enlacePortal)
+                                            div(class="flex flex-wrap items-center justify-end gap-2 pt-1")
+                                                if enlacePortal
+                                                    button#btn-revocar-portal(type="button" class="btn btn-secondary btn-sm text-xs")
+                                                        i(class="fi fi-rr-link-slash text-xs")
+                                                        | Desactivar enlace
+                                                if portal.puedeEnviar
+                                                    button#btn-enviar-portal(type="button" class="btn btn-danger btn-sm text-xs")
+                                                        i(class="fi fi-rr-paper-plane text-xs")
+                                                        = enlacePortal ? 'Reenviar' : 'Enviar al proveedor'
+
                                     //- ── FECHAS ───────────────────────────────────────────────
                                     div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col gap-4")
                                         h3(class="text-sm font-bold text-slate-800 flex items-center gap-2")
@@ -303,4 +351,5 @@ block contenedor
 
         script(src="https://cdn.jsdelivr.net/npm/sweetalert2@11")
         script(src="/js/helpers.js")
+        script(src="/js/portalProveedorOrden.js")
         script(src="/js/ordenCompraDetalle.js")

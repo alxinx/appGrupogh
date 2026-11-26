@@ -63,6 +63,7 @@ import FichaConfeccionProceso from './FichaConfeccionProceso.js'
 import FichaConfeccionProcesoHistorial from './FichaConfeccionProcesoHistorial.js'
 import FichaConfeccionEstado from './FichaConfeccionEstado.js'
 import ProvedorEstado from './ProvedorEstado.js'
+import OrdenCompraAcceso from './OrdenCompraAcceso.js'
 import FichaConfeccionProcesoBitacora from './FichaConfeccionProcesoBitacora.js'
 import OrdenProduccion from './OrdenProduccion.js'
 import OrdenProduccionCantidad from './OrdenProduccionCantidad.js'
@@ -465,6 +466,10 @@ FichaConfeccionEstado.belongsTo(Usuarios, { foreignKey: 'idUsuario', as: 'usuari
 Provedores.hasMany(ProvedorEstado, { foreignKey: 'idProveedor', as: 'cambiosEstado' });
 ProvedorEstado.belongsTo(Provedores, { foreignKey: 'idProveedor', as: 'proveedor' });
 
+// Enlaces del portal de proveedores de una orden de compra (models/OrdenCompraAcceso.js).
+OrdenesCompra.hasMany(OrdenCompraAcceso, { foreignKey: 'idOrdenCompra', as: 'accesos' });
+OrdenCompraAcceso.belongsTo(OrdenesCompra, { foreignKey: 'idOrdenCompra', as: 'orden' });
+
 // ─── Órdenes de producción (models/OrdenProduccion.js) ───────────────────────
 FichaConfeccion.hasMany(OrdenProduccion, { foreignKey: 'idFicha', as: 'ordenesProduccion' });
 OrdenProduccion.belongsTo(FichaConfeccion, { foreignKey: 'idFicha', as: 'ficha' });
@@ -713,6 +718,7 @@ export {
   FichaConfeccionProcesoBitacora,
   FichaConfeccionEstado,
   ProvedorEstado,
+  OrdenCompraAcceso,
   OrdenProduccion,
   OrdenProduccionCantidad,
   OrdenProduccionInsumo,

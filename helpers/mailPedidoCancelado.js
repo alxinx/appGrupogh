@@ -2,7 +2,7 @@ import { SOPORTE_EMAIL, WHATSAPP_URL } from '../config/marca.js';
 import { money } from './formatMoney.js';
 import {
     plantillaMarca, ICONO_CORREO, filaCorreo, tarjetaCorreo, datosCorreo, avisoCorreo,
-    tablaProductosCorreo, fmtFechaCorta, fmtHora
+    tablaProductosCorreo, fmtFechaCorta, fmtHora, botonContactoCorreo as botonContacto
 } from './plantillaCorreo.js';
 import { enviarCorreoSes, REMITENTE_COMPRAS } from './emailSes.js';
 import { escaparHtml } from '../src/js/escaparHtml.js';
@@ -13,9 +13,6 @@ import { escaparHtml } from '../src/js/escaparHtml.js';
 // franja de confianza, redes) — se reemplazó por la regla de un solo diseño (2026-11-20).
 
 const fechaHora = (f) => `${fmtFechaCorta(f)} · ${fmtHora(f)}`;
-
-const botonContacto = (href, texto) =>
-    `<a href="${href}" style="display:inline-block;margin:4px;border:1px solid #E24C95;color:#E24C95;font-family:Helvetica,Arial,sans-serif;font-size:12.5px;font-weight:700;text-decoration:none;padding:9px 16px;border-radius:10px;">${texto}</a>`;
 
 export function construirHtmlPedidoCancelado(datos) {
     const { nombreCliente, numeroPedido, fechaPedido, fechaCancelacion, total, razones, items = [] } = datos;

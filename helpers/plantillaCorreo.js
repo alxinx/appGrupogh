@@ -14,10 +14,14 @@ export const fmtFechaLarga = (fecha) =>
         dateStyle: 'full', timeStyle: 'short', timeZone: 'America/Bogota'
     }).format(fecha instanceof Date ? fecha : new Date(fecha));
 
-/** "7 sept 2026" — fecha corta, para tablas y tarjetas. */
+/** "7 sept 2026" — fecha corta, para tablas y tarjetas. Una fecha sin hora (DATEONLY,
+ *  "2026-11-22") se arma en hora local: `new Date('2026-11-22')` es medianoche UTC, que en
+ *  Bogotá todavía es el día 21, y el correo salía con la fecha corrida un día. */
 export const fmtFechaCorta = (fecha) => {
     if (!fecha) return '—';
-    return new Date(fecha).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' });
+    const soloDia = typeof fecha === 'string' && /^(\d{4})-(\d{2})-(\d{2})$/.exec(fecha);
+    const d = soloDia ? new Date(Number(soloDia[1]), Number(soloDia[2]) - 1, Number(soloDia[3])) : new Date(fecha);
+    return d.toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' });
 };
 
 /** "10:30 AM" — deliberadamente no-locale, para que sea igual en cualquier cliente de correo. */
@@ -123,8 +127,11 @@ function filaProducto(item, idx) {
     // La foto real del producto cuando la hay; si no, el cuadro con las iniciales: una
     // etiqueta <img> rota se ve mucho peor. El color de fondo queda debajo de la foto: es
     // lo que ve el cliente mientras carga, o si bloquea imágenes.
+    // `colorHex`: el color real de la línea (una tela pedida en "Camel"), en vez de iniciales.
     const miniatura = item.imagen
         ? `<td style="width:44px;"><img src="${item.imagen}" width="44" height="44" alt="${item.nombreProducto}" style="display:block;width:44px;height:44px;border-radius:10px;object-fit:cover;background:${bg};"></td>`
+        : item.colorHex
+        ? `<td style="width:44px;height:44px;border-radius:10px;background:${item.colorHex};border:1px solid #ece8f3;"></td>`
         : `<td style="width:44px;height:44px;border-radius:10px;background:${bg};color:${fg};text-align:center;vertical-align:middle;font-family:Helvetica,Arial,sans-serif;font-size:14px;font-weight:700;">${inicialesProducto(item.nombreProducto)}</td>`;
 
     return `
@@ -166,6 +173,10 @@ export const botonCorreo = (url, texto) => `
             <a href="${url}" style="display:inline-block;padding:13px 30px;font-family:Helvetica,Arial,sans-serif;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:12px;">${texto}</a>
         </td></tr>
     </table>`;
+
+/** Botón de contacto con borde (WhatsApp, correo de soporte). */
+export const botonContactoCorreo = (href, texto) =>
+    `<a href="${href}" style="display:inline-block;margin:4px;border:1px solid ${C.primary};color:${C.primary};font-family:Helvetica,Arial,sans-serif;font-size:12.5px;font-weight:700;text-decoration:none;padding:9px 16px;border-radius:10px;">${texto}</a>`;
 
 /** Fila del cuerpo con el padding lateral de la plantilla. */
 export const filaCorreo = (html, { arriba = 22 } = {}) =>

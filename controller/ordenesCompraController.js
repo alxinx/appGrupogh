@@ -18,6 +18,7 @@ import { errorPublico } from '../helpers/helpers.js';
 import { dec, a4, convertirRecepcion, factorFijo, UNIDAD_CONSUMO_CORTA, UNIDADES_CONSUMO, CONVERSIONES_FIJAS } from '../helpers/unidadesInsumo.js';
 import { registrarEntrada, recordarPresentacion, presentacionesRecordadas, actorDelPanel } from '../helpers/inventarioInsumos.js';
 import { crearRollos, esTelaPorRollo } from '../helpers/rollosTela.js';
+import { estadoPortalDeOrden, MOTIVO_REVOCACION_MAX, DIAS_VIGENCIA_ENLACE } from '../helpers/portalProveedor.js';
 import {
     TIPOS_ORDEN, ESTADOS_ORDEN, IVA_PORCENTAJE_DEFECTO, UNIDAD_ETIQUETA_CORTA, coloresSimplesDisponibles, materialesDisponibles,
     validarLineaOrden, calcularTotalesOrden, validarCabeceraOrden, validarColorNuevo,
@@ -39,7 +40,8 @@ const ICONO_ACCION_HISTORIAL = {
     creacion:   'fi-rr-plus',
     edicion:    'fi-rr-edit',
     conversion: 'fi-rr-exchange',
-    recepcion:  'fi-rr-box-check'
+    recepcion:  'fi-rr-box-check',
+    enlace_proveedor: 'fi-rr-paper-plane'
 };
 
 // Años/meses desde createdAt — lo único "real" que se puede mostrar hoy del historial de
@@ -587,7 +589,11 @@ const verOrdenCompra = async (req, res) => {
             fecha: new Date(h.createdAt).toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'medium', timeStyle: 'short' })
         }));
 
+        // Portal de proveedores: el enlace vigente y si se puede enviar (helpers/portalProveedor.js).
+        const portal = { ...(await estadoPortalDeOrden(orden)), motivoMax: MOTIVO_REVOCACION_MAX, diasVigencia: DIAS_VIGENCIA_ENLACE };
+
         return res.render('./administrador/produccion/ordenCompraDetalle', {
+            portal,
             altaInsumo: permiteLineas ? altaInsumoSiPuede(res) : null,
             presentaciones: UNIDADES_COMPRA,
             pagina: 'Insumos',

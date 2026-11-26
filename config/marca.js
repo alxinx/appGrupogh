@@ -21,6 +21,11 @@ export const WEB_STORE_URL = sinBarraFinal(process.env.WEB_STORE_URL || 'https:/
 
 /** Logo servido desde el sitio público: es la única URL de imagen que un cliente de
  *  correo puede resolver siempre (este backend no es alcanzable desde afuera). */
+/** Base del portal de proveedores (la página vive en el sitio público, grupoghweb). En local
+ *  apunta al `next dev` (http://localhost:3000) sin cambiar WEB_STORE_URL, que también da el
+ *  logo de los correos y tiene que seguir siendo una URL pública. */
+export const PORTAL_PROVEEDORES_URL = sinBarraFinal(process.env.PORTAL_PROVEEDORES_URL || WEB_STORE_URL);
+
 export const LOGO_URL = `${WEB_STORE_URL}/logo.png`;
 export const LOGO_WEBP_URL = `${WEB_STORE_URL}/logo.webp`;
 export const BOX_URL = `${WEB_STORE_URL}/box.webp`;

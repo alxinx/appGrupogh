@@ -24,6 +24,7 @@ export default {
         documentosProveedorGaleria: '/src/js/documentosProveedorGaleria.js',
         supplierList: '/src/js/supplierList.js',
         estadoProveedor: '/src/js/estadoProveedor.js',
+        portalProveedorOrden: '/src/js/portalProveedorOrden.js',
         dataDose : '/src/js/dataDose.js',
         listadoDose : '/src/js/listadoDose.js',
         doseView : '/src/js/doseView.js',

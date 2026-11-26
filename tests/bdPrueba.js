@@ -66,6 +66,7 @@ export const resSimulada = () => ({
     // Los endpoints que devuelven un archivo (informes .xlsx, tirillas) responden con
     // send() y dejan los totales en headers, no en el JSON.
     setHeader(k, v) { this.headers[k] = String(v); return this; },
+    set(k, v) { this.headers[k] = String(v); return this; },
     send(b) { this.body = b; return this; }
 });
 

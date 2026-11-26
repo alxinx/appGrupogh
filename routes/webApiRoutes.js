@@ -7,6 +7,7 @@ import { catalogosRegistroProveedor, consultarDocumentoProveedorWeb, registrarPr
 import { recibirComprobante } from '../middlewares/uploadComprobante.js';
 import { getConfig, getCategorias, getCatalogo, getProducto, getFiltros, postInteresado, darDeBajaInteresado, getPaginaBySlug, getPuntosVenta, getDepartamentosPublico, getMunicipiosPublico, getCiiuPublico, trackVisita, identificarVisitante, crearPedidoWeb, iniciarPagoWompi, consultarEstadoPedido, webhookWompi, subirComprobantePagoWeb, sincronizarReservasWeb, demandaCarritoWeb } from '../controller/webApiController.js';
 
+import { verPedidoPortal } from '../controller/portalProveedorController.js';
 import { listarEntidadesQrPublico, getQrPagoPublico } from '../controller/qrPagoControllers.js';
 
 const routes = express.Router();
@@ -97,5 +98,15 @@ const registroProveedorRateLimit = crearRateLimit({
 routes.get('/registro-proveedores/catalogos', apiRateLimit, catalogosRegistroProveedor);
 routes.post('/registro-proveedores/consulta', consultaProveedorRateLimit, exigirTurnstile('registro_proveedor'), consultarDocumentoProveedorWeb);
 routes.post('/registro-proveedores', registroProveedorRateLimit, exigirTurnstile('registro_proveedor'), recibirArchivosRegistroProveedor, registrarProveedorWeb);
+
+// Portal de pedidos de tela para proveedores (CLAUDE.md §6.3). Sin sesión: el enlace del
+// correo trae un token que la página manda en X-Token-Pedido. Cupo propio por IP, aparte
+// de los tokens fallidos que cuenta el controlador.
+const portalProveedorRateLimit = crearRateLimit({
+    limite: () => parseInt(process.env.PORTAL_PROVEEDOR_PER_MIN) || 30,
+    nombre: 'portal-proveedor',
+    mensaje: 'Demasiadas consultas seguidas. Espera un momento e inténtalo de nuevo.'
+});
+routes.get('/proveedores/pedido', portalProveedorRateLimit, verPedidoPortal);
 
 export default routes;

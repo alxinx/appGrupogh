@@ -23,6 +23,7 @@ import { subirMolde, iniciarGeneracionMolde, estadoIntentoMolde, aprobarMoldeIa 
 import { recibirMolde } from '../middlewares/uploadMolde.js';
 import { solicitarSubidaVideo, confirmarSubidaVideo, estadoVideo, reintentarVideo, marcarErrorVideo, asociarVideoFicha, eliminarVideoFicha } from '../controller/fichaConfeccionVideoController.js'
 import { finalizarFicha, verFichaPdf, verFichaDxf, homeFichaConfeccionEditar, actualizarFichaConfeccion, asignarImagenFicha, asignarFamiliaFicha, anularFicha, reactivarFicha, borrarFicha } from '../controller/fichaConfeccionController.js'
+import { enviarEnlaceProveedor, revocarEnlaceProveedor } from '../controller/portalProveedorController.js'
 import { homeOrdenCompra, buscarProveedoresOrden, verProveedorOrden, guardarBorradorOrden, crearOrdenCompra, crearColorSimple, homeHistorialCompras, historialComprasJson, verOrdenCompra, guardarEdicionOrden, convertirACompra, recibirOrden, pdfOrdenCompra } from '../controller/ordenesCompraController.js'
 
 //CONTROLADOR IMPORTACIONES:
@@ -410,6 +411,10 @@ routes.post('/insumos/compra/:idOrdenCompra/convertir', pIns('EDIT'), verificarC
 // "Recibir orden": mismo candado — confirmar qué y cuánto llegó compromete el inventario
 // igual que crear la orden.
 routes.post('/insumos/compra/:idOrdenCompra/recibir', pIns('EDIT'), verificarCodigoEmpleadoAdmin, verificarPermisoEmpleado('Insumos', 'administrativo', 'EDIT'), recibirOrden);
+// Portal de proveedores (CLAUDE.md §6.3): enviar o reenviar el enlace de la orden, y
+// desactivarlo. No mueven inventario ni dinero: basta el permiso de editar insumos.
+routes.post('/insumos/compra/:idOrdenCompra/portal/enviar', pIns('EDIT'), enviarEnlaceProveedor);
+routes.post('/insumos/compra/:idOrdenCompra/portal/revocar', pIns('EDIT'), revocarEnlaceProveedor);
 
 // Etiquetas de rollos de tela: antes de /insumos/:idMaterial por si algún día ese catch-all
 // gana más segmentos.

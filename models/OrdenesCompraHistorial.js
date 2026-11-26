@@ -21,7 +21,7 @@ const OrdenesCompraHistorial = db.define('ORDENES_COMPRA_HISTORIAL', {
     },
     // Para el ícono/color de cada fila en la pantalla — el texto real va en `resumen`.
     accion: {
-        type: DataTypes.ENUM('creacion', 'edicion', 'conversion', 'recepcion'),
+        type: DataTypes.ENUM('creacion', 'edicion', 'conversion', 'recepcion', 'enlace_proveedor'),
         allowNull: false
     },
     // Texto ya armado en español, listo para mostrarse tal cual (controller/

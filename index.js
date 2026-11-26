@@ -91,7 +91,8 @@ app.use('/api/web', (req, res, next) => {
     res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     // X-Turnstile-Token: el token anti-bots del registro público de clientes viaja en un
     // header para verificarse antes de leer el body (middlewares/turnstile.js).
-    res.set('Access-Control-Allow-Headers', 'Content-Type, X-Turnstile-Token');
+    // X-Token-Pedido: el token del enlace del portal de proveedores (portalProveedorController.js).
+    res.set('Access-Control-Allow-Headers', 'Content-Type, X-Turnstile-Token, X-Token-Pedido');
     if (req.method === 'OPTIONS') return res.sendStatus(204);
     next();
 });
