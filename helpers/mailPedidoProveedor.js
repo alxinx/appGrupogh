@@ -8,6 +8,7 @@ import { enviarCorreoSes, REMITENTE_COMPRAS } from './emailSes.js';
 import { UNIDAD_COMPRA_CORTA } from './insumos.js';
 import { escaparHtml } from '../src/js/escaparHtml.js';
 import { DIAS_VIGENCIA_ENLACE, destinoCorreoProveedor } from './portalProveedor.js';
+import { totalesPorLinea, resumenRollos } from './despachosProveedor.js';
 
 // "Tienes un pedido de Grupo GH": el correo con el enlace del portal de proveedores
 // (helpers/portalProveedor.js). Diseño único de correo (plantillaMarca). Todo lo que
@@ -79,5 +80,58 @@ export function enviarPedidoProveedor({ pedido, correo, url, reenvio }) {
         texto: textoPedidoProveedor({ pedido, url }),
         html: construirHtmlPedidoProveedor({ pedido, url, reenvio }),
         contexto: 'pedido-proveedor'
+    });
+}
+
+// ─── "Recibimos tu despacho" ────────────────────────────────────────────────
+// Le llega al proveedor cuando envía su despacho desde el portal: lo que declaró, por tela.
+
+const kg = (n) => `${Number(n).toLocaleString('es-CO', { maximumFractionDigits: 3 })} kg`;
+
+/** `despacho` es uno de despachosDeOrden().enviados; `pedido`, presentarPedidoProveedor(orden). */
+export function construirHtmlDespachoRecibido({ pedido, despacho }) {
+    const totales = totalesPorLinea(despacho.rollos);
+    const filas = pedido.lineas.filter(l => totales.has(l.idLinea)).map(l => {
+        const t = totales.get(l.idLinea);
+        return [
+            `${escaparHtml(l.material)}${l.color ? ` · ${escaparHtml(l.color.nombre)}` : ''}`,
+            `${t.rollos} rollo${t.rollos === 1 ? '' : 's'} · ${kg(t.kg)}${t.conMetros ? ` · ${t.metros.toLocaleString('es-CO', { maximumFractionDigits: 2 })} m` : ''}`
+        ];
+    });
+
+    const filasHtml = [
+        filaCorreo(tarjetaCorreo({
+            titulo: `Despacho ${despacho.numero} de la orden ${escaparHtml(pedido.numeroOrden)}`,
+            html: datosCorreo([
+                ...filas,
+                ['Total', `<span style="color:#E24C95;">${resumenRollos(despacho.rollos.map(r => ({ pesoKg: r.pesoKg, metrajeCm: r.metros === null ? null : r.metros * 100 })))}</span>`],
+                ['Firmó', escaparHtml(despacho.firmadoPor)]
+            ])
+        })),
+        filaCorreo(avisoCorreo('Qué sigue', `
+            Cuando la tela llegue, la pesamos y medimos rollo por rollo. Si algo no coincide con lo
+            que declaraste, te escribimos.`))
+    ].join('');
+
+    return plantillaMarca({
+        icono: { simbolo: '&#10003;', ...ICONO_CORREO.ok },
+        titulo: 'Recibimos tu despacho',
+        saludo: `Hola, ${escaparHtml(pedido.proveedor.contacto || pedido.proveedor.razonSocial)}`,
+        intro: `Quedó registrado lo que nos envías para la orden ${escaparHtml(pedido.numeroOrden)}.`,
+        filasHtml,
+        despedida: 'Gracias por trabajar con nosotros'
+    });
+}
+
+/** Nunca lanza: devuelve true/false (enviarCorreoSes). */
+export function enviarDespachoRecibido({ pedido, despacho, correo }) {
+    if (!despacho) return false;
+    return enviarCorreoSes({
+        remitente: REMITENTE_COMPRAS,
+        destinatario: destinoCorreoProveedor(correo),
+        asunto: `Recibimos tu despacho ${despacho.numero} · Orden ${pedido.numeroOrden}`,
+        texto: `Quedó registrado tu despacho ${despacho.numero} de la orden ${pedido.numeroOrden}: ${despacho.rollos.length} rollos. Firmó ${despacho.firmadoPor}.`,
+        html: construirHtmlDespachoRecibido({ pedido, despacho }),
+        contexto: 'despacho-proveedor'
     });
 }

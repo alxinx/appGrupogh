@@ -9,6 +9,7 @@ import { errorPublico } from './helpers.js';
 import { registrarMovimientoOrden, ESTADOS_ORDEN } from './ordenesCompra.js';
 import { a4 } from './unidadesInsumo.js';
 import { UNIDAD_COMPRA_CORTA } from './insumos.js';
+import { esTelaPorRollo } from './rollosTela.js';
 
 // Portal de pedidos de tela para proveedores (decidido con el dueño el 2026-11-25; plan en
 // CLAUDE.md §6.3). Única copia de las reglas del enlace de una orden: quién lo puede recibir,
@@ -183,7 +184,9 @@ export function presentarPedidoProveedor(orden) {
             unidadCorta: UNIDAD_COMPRA_CORTA[d.unidadCompra] || d.unidadCompra,
             valorUnitario: Number(d.valorUnitario),
             valorTotal: Number(d.valorTotal),
-            cantidadRecibida: num(d.cantidadRecibida)
+            cantidadRecibida: num(d.cantidadRecibida),
+            // Solo en las telas se declaran rollos (helpers/despachosProveedor.js).
+            declarable: esTelaPorRollo(d.material)
         })),
         subtotal: Number(orden.subtotal),
         porcentajeIva: Number(orden.porcentajeIva),
@@ -197,17 +200,21 @@ export const cargarPedidoProveedor = (idOrdenCompra) => OrdenesCompra.findOne({
     where: { idOrdenCompra },
     include: [
         { model: Provedores, as: 'proveedor', attributes: ['razonSocial', 'tipoDocumento', 'taxIdSupplier', 'nombreContacto', 'emailProvedor', 'estado'] },
-        { model: DetallesOrdenCompra, as: 'detalles', include: [{ model: Atributos, as: 'color', attributes: ['valor', 'codigo1'] }] }
+        {
+            model: DetallesOrdenCompra, as: 'detalles',
+            include: [{ model: Atributos, as: 'color', attributes: ['valor', 'codigo1'] }, { association: 'material', attributes: ['tipo', 'unidadConsumo'] }]
+        }
     ],
     order: [[{ model: DetallesOrdenCompra, as: 'detalles' }, 'idDetalleOrdenCompra', 'ASC']]
 });
 
 /**
- * El pedido de un token, o null si no sirve: formato inválido, revocado, vencido, orden que
- * ya no admite el portal o proveedor suspendido. Todos los motivos dan el mismo null: el
- * proveedor ve un solo mensaje y nadie averigua qué enlaces existieron. Cuenta el uso.
+ * La orden de un token (con proveedor, líneas y colores), o null si no sirve: formato
+ * inválido, revocado, vencido, orden que ya no admite el portal o proveedor suspendido.
+ * Todos los motivos dan el mismo null: el proveedor ve un solo mensaje y nadie averigua qué
+ * enlaces existieron. `contarUso` suma la visita que ve el operador en el panel.
  */
-export async function pedidoPorToken(token, ahora = Date.now()) {
+export async function ordenPorToken(token, { contarUso = false, ahora = Date.now() } = {}) {
     if (!tokenConFormato(token)) return null;
     const acceso = await OrdenCompraAcceso.findOne({
         where: { tokenHash: hashToken(token), estado: 'vigente', createdAt: { [Op.gt]: new Date(ahora - DIAS_VIGENCIA_ENLACE * MS_DIA) } }
@@ -218,10 +225,17 @@ export async function pedidoPorToken(token, ahora = Date.now()) {
     if (!orden || motivoSinPortal(orden)) return null;
 
     // El conteo no es parte de la respuesta: si falla, el proveedor igual ve su pedido.
-    await OrdenCompraAcceso.update(
-        { ultimoUsoEn: new Date(ahora), usos: db.literal('usos + 1') },
-        { where: { idAcceso: acceso.idAcceso } }
-    ).catch(e => console.error('portalProveedor(uso):', e.message));
+    if (contarUso) {
+        await OrdenCompraAcceso.update(
+            { ultimoUsoEn: new Date(ahora), usos: db.literal('usos + 1') },
+            { where: { idAcceso: acceso.idAcceso } }
+        ).catch(e => console.error('portalProveedor(uso):', e.message));
+    }
+    return orden;
+}
 
-    return presentarPedidoProveedor(orden);
+/** Lo que ve el proveedor al abrir el enlace, o null. Cuenta la visita. */
+export async function pedidoPorToken(token, ahora = Date.now()) {
+    const orden = await ordenPorToken(token, { contarUso: true, ahora });
+    return orden ? presentarPedidoProveedor(orden) : null;
 }

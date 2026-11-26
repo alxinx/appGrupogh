@@ -21,7 +21,7 @@ const OrdenesCompraHistorial = db.define('ORDENES_COMPRA_HISTORIAL', {
     },
     // Para el ícono/color de cada fila en la pantalla — el texto real va en `resumen`.
     accion: {
-        type: DataTypes.ENUM('creacion', 'edicion', 'conversion', 'recepcion', 'enlace_proveedor'),
+        type: DataTypes.ENUM('creacion', 'edicion', 'conversion', 'recepcion', 'enlace_proveedor', 'despacho_proveedor'),
         allowNull: false
     },
     // Texto ya armado en español, listo para mostrarse tal cual (controller/
@@ -34,9 +34,11 @@ const OrdenesCompraHistorial = db.define('ORDENES_COMPRA_HISTORIAL', {
     // Quién tenía la sesión — congelado (nombre), igual criterio que
     // ORDENES_COMPRA.empleadoAutorizaNombre: si el usuario cambia de nombre después, esta
     // fila no se reescribe sola.
+    // NULL cuando lo hizo el proveedor desde el portal (CLAUDE.md §6.3): no es un usuario
+    // del panel, y su nombre queda en usuarioNombre ("Proveedor · …").
     idUsuario: {
         type: DataTypes.UUID,
-        allowNull: false,
+        allowNull: true,
         references: { model: 'USUARIOS', key: 'idUsuario' },
         onUpdate: 'CASCADE',
         onDelete: 'RESTRICT'

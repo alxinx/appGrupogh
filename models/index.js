@@ -64,6 +64,9 @@ import FichaConfeccionProcesoHistorial from './FichaConfeccionProcesoHistorial.j
 import FichaConfeccionEstado from './FichaConfeccionEstado.js'
 import ProvedorEstado from './ProvedorEstado.js'
 import OrdenCompraAcceso from './OrdenCompraAcceso.js'
+import DespachoProveedor from './DespachoProveedor.js'
+import DespachoProveedorRollo from './DespachoProveedorRollo.js'
+import DespachoProveedorEstado from './DespachoProveedorEstado.js'
 import FichaConfeccionProcesoBitacora from './FichaConfeccionProcesoBitacora.js'
 import OrdenProduccion from './OrdenProduccion.js'
 import OrdenProduccionCantidad from './OrdenProduccionCantidad.js'
@@ -470,6 +473,14 @@ ProvedorEstado.belongsTo(Provedores, { foreignKey: 'idProveedor', as: 'proveedor
 OrdenesCompra.hasMany(OrdenCompraAcceso, { foreignKey: 'idOrdenCompra', as: 'accesos' });
 OrdenCompraAcceso.belongsTo(OrdenesCompra, { foreignKey: 'idOrdenCompra', as: 'orden' });
 
+// Despachos que el proveedor declara en el portal (models/DespachoProveedor.js).
+OrdenesCompra.hasMany(DespachoProveedor, { foreignKey: 'idOrdenCompra', as: 'despachos' });
+DespachoProveedor.belongsTo(OrdenesCompra, { foreignKey: 'idOrdenCompra', as: 'orden' });
+DespachoProveedor.hasMany(DespachoProveedorRollo, { foreignKey: 'idDespacho', as: 'rollos' });
+DespachoProveedorRollo.belongsTo(DespachoProveedor, { foreignKey: 'idDespacho', as: 'despacho' });
+DespachoProveedorRollo.belongsTo(DetallesOrdenCompra, { foreignKey: 'idDetalleOrdenCompra', as: 'linea' });
+DespachoProveedor.hasMany(DespachoProveedorEstado, { foreignKey: 'idDespacho', as: 'constancias' });
+
 // ─── Órdenes de producción (models/OrdenProduccion.js) ───────────────────────
 FichaConfeccion.hasMany(OrdenProduccion, { foreignKey: 'idFicha', as: 'ordenesProduccion' });
 OrdenProduccion.belongsTo(FichaConfeccion, { foreignKey: 'idFicha', as: 'ficha' });
@@ -719,6 +730,9 @@ export {
   FichaConfeccionEstado,
   ProvedorEstado,
   OrdenCompraAcceso,
+  DespachoProveedor,
+  DespachoProveedorRollo,
+  DespachoProveedorEstado,
   OrdenProduccion,
   OrdenProduccionCantidad,
   OrdenProduccionInsumo,

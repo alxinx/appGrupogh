@@ -37,6 +37,15 @@ block contenedor
                                 i(class="fi fi-rr-angle-small-right text-[10px] text-slate-300")
                                 span(class="text-slate-700 font-semibold")= orden.numeroOrden
 
+                            //- Aviso en vivo (SSE) cuando el proveedor envía su despacho desde el
+                            //- portal: src/js/portalProveedorOrden.js lo muestra sin recargar.
+                            div#aviso-despacho(class="col-span-12 hidden" role="status")
+                                div(class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-3")
+                                    p(class="text-sm text-emerald-800 flex items-center gap-2")
+                                        i(class="fi fi-rr-truck-side")
+                                        span#aviso-despacho-texto El proveedor acaba de enviar su despacho.
+                                    button#btn-ver-despacho(type="button" class="btn btn-secondary btn-sm text-xs") Ver despacho
+
                             //- ── HEADER ─────────────────────────────────────────────────
                             div(class="col-span-12 bg-white/70 backdrop-blur-md rounded-2xl p-6 flex flex-col md:flex-row md:items-start md:justify-between gap-4")
                                 div(class="flex items-start gap-4")
@@ -163,6 +172,55 @@ block contenedor
                                         if permiteEditarLineas
                                             - const lineasJsonSeguro = JSON.stringify(lineas).replace(/</g, '\\u003c')
                                             script#datos-lineas-orden(type="application/json")!= lineasJsonSeguro
+
+                                    //- ── DESPACHO DEL PROVEEDOR (portal, helpers/despachosProveedor.js) ──
+                                    //- Lo que el proveedor DICE que manda. No es inventario: los rollos
+                                    //- reales nacen al recibir, donde GH pesa y mide.
+                                    if despachos.enviados.length || despachos.rollosEnBorrador
+                                        div#card-despachos(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col gap-4")
+                                            div(class="flex items-center justify-between gap-3")
+                                                h2(class="text-lg font-bold text-slate-800 flex items-center gap-2")
+                                                    i(class="fi fi-rr-truck-side text-gh-primaryHover text-base")
+                                                    | Despacho declarado por el proveedor
+                                            if despachos.rollosEnBorrador && !despachos.enviados.length
+                                                p(class="helper-text -mt-2") El proveedor está registrando sus rollos en el portal (#{despachos.rollosEnBorrador} guardados). Aparecen aquí cuando lo envíe.
+                                            each d in despachos.enviados
+                                                div(class="flex flex-col gap-3 pt-3 border-t border-slate-100 first-of-type:border-0 first-of-type:pt-0")
+                                                    div(class="flex flex-wrap items-baseline justify-between gap-2")
+                                                        p(class="text-sm font-bold text-slate-800")= `Despacho ${d.numero}`
+                                                        p(class="text-xs text-slate-500")= `Enviado ${d.enviadoEn} · firmó ${d.firmadoPor}`
+                                                    div(class="overflow-x-auto")
+                                                        table(class="w-full text-sm")
+                                                            thead
+                                                                tr(class="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200")
+                                                                    th(class="py-2 pr-3 font-semibold") Tela
+                                                                    th(class="py-2 pr-3 font-semibold text-right") Rollos
+                                                                    th(class="py-2 pr-3 font-semibold text-right") Peso
+                                                                    th(class="py-2 pr-3 font-semibold text-right") Metros
+                                                                    th(class="py-2 font-semibold text-right") Pedido
+                                                            tbody
+                                                                each l in d.lineas
+                                                                    tr(class="border-b border-slate-100 align-top")
+                                                                        td(class="py-3 pr-3")
+                                                                            div(class="flex items-center gap-2.5")
+                                                                                span(class="w-4 h-4 rounded-md border border-slate-200 flex-shrink-0" style=l.colorHex && /^#[0-9a-f]{3,8}$/i.test(l.colorHex) ? `background:${l.colorHex}` : '')
+                                                                                div
+                                                                                    p(class="font-semibold text-slate-800")= l.nombre
+                                                                                    p(class="text-xs text-slate-400")= l.color || 'Sin color'
+                                                                            details(class="mt-2 group")
+                                                                                summary(class="text-xs font-semibold text-gh-primaryHover cursor-pointer select-none") Ver rollo por rollo
+                                                                                table(class="mt-2 text-xs tabular-nums")
+                                                                                    each r in l.detalle
+                                                                                        tr
+                                                                                            td(class="pr-4 py-0.5 text-slate-400")= `#${r.consecutivo}`
+                                                                                            td(class="pr-4 py-0.5 text-right font-semibold text-slate-700")= `${r.pesoKg.toLocaleString('es-CO')} kg`
+                                                                                            td(class="pr-4 py-0.5 text-right text-slate-600")= r.metros !== null ? `${r.metros.toLocaleString('es-CO')} m` : '—'
+                                                                                            td(class="py-0.5 text-slate-500")= r.codigo || ''
+                                                                        td(class="py-3 pr-3 text-right tabular-nums font-semibold")= l.rollos
+                                                                        td(class="py-3 pr-3 text-right tabular-nums")= `${l.kg.toLocaleString('es-CO')} kg`
+                                                                        td(class="py-3 pr-3 text-right tabular-nums")= l.conMetros ? `${l.metros.toLocaleString('es-CO')} m` : '—'
+                                                                        td(class="py-3 text-right tabular-nums text-slate-500")= `${l.cantidad.toLocaleString('es-CO')} ${l.unidad || ''}`
+                                                    p(class="text-xs text-slate-500")= `Total: ${d.total.rollos} rollos · ${d.total.kg.toLocaleString('es-CO')} kg. Al recibir, se pesa y se mide cada rollo.`
 
                                     //- ── NOTAS ───────────────────────────────────────────────
                                     div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col gap-2")

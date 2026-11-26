@@ -7,7 +7,7 @@ import { Provedores, Material, OrdenesCompra, DetallesOrdenCompra, OrdenCompraAc
 import { crearEnlacePedido, revocarEnlacePedido, pedidoPorToken, motivoSinPortal, DIAS_VIGENCIA_ENLACE } from '../helpers/portalProveedor.js';
 import { hashToken } from '../helpers/contrasena.js';
 import { construirHtmlPedidoProveedor } from '../helpers/mailPedidoProveedor.js';
-import { verPedidoPortal } from '../controller/portalProveedorController.js';
+import { exigirPedidoPortal, verPedidoPortal } from '../controller/portalProveedorController.js';
 
 // Portal de pedidos de tela, entrega 1 (2026-11-25): el enlace de una orden. Solo el hash se
 // guarda, reenviar mata el anterior, y el enlace muere solo con la orden o el proveedor.
@@ -108,7 +108,12 @@ test('no se envía una cotización, un borrador ni a un proveedor sin correo', a
 test('la API pública responde igual a cualquier token que no sirve', async () => {
     const orden = await nuevaOrden();
     const { token } = await enviar(orden);
-    const pedir = (t) => llamar(verPedidoPortal, { ip: `10.9.${codigo}.1`, get: (h) => (h === 'X-Token-Pedido' ? t : undefined), socket: {} });
+    // Como en la ruta: primero el middleware del token, después el controlador.
+    const pedir = (t) => llamar(async (req, res) => {
+        let siguio = false;
+        await exigirPedidoPortal(req, res, () => { siguio = true; });
+        if (siguio) await verPedidoPortal(req, res);
+    }, { ip: `10.9.${codigo}.1`, method: 'GET', path: '/proveedores/pedido', get: (h) => (h === 'X-Token-Pedido' ? t : undefined), socket: {} });
 
     const ok = await pedir(token);
     assert.equal(ok.statusCode ?? 200, 200);

@@ -19,6 +19,7 @@ import { dec, a4, convertirRecepcion, factorFijo, UNIDAD_CONSUMO_CORTA, UNIDADES
 import { registrarEntrada, recordarPresentacion, presentacionesRecordadas, actorDelPanel } from '../helpers/inventarioInsumos.js';
 import { crearRollos, esTelaPorRollo } from '../helpers/rollosTela.js';
 import { estadoPortalDeOrden, MOTIVO_REVOCACION_MAX, DIAS_VIGENCIA_ENLACE } from '../helpers/portalProveedor.js';
+import { despachosDeOrden, totalesPorLinea } from '../helpers/despachosProveedor.js';
 import {
     TIPOS_ORDEN, ESTADOS_ORDEN, IVA_PORCENTAJE_DEFECTO, UNIDAD_ETIQUETA_CORTA, coloresSimplesDisponibles, materialesDisponibles,
     validarLineaOrden, calcularTotalesOrden, validarCabeceraOrden, validarColorNuevo,
@@ -41,7 +42,8 @@ const ICONO_ACCION_HISTORIAL = {
     edicion:    'fi-rr-edit',
     conversion: 'fi-rr-exchange',
     recepcion:  'fi-rr-box-check',
-    enlace_proveedor: 'fi-rr-paper-plane'
+    enlace_proveedor: 'fi-rr-paper-plane',
+    despacho_proveedor: 'fi-rr-truck-side'
 };
 
 // Años/meses desde createdAt — lo único "real" que se puede mostrar hoy del historial de
@@ -592,8 +594,29 @@ const verOrdenCompra = async (req, res) => {
         // Portal de proveedores: el enlace vigente y si se puede enviar (helpers/portalProveedor.js).
         const portal = { ...(await estadoPortalDeOrden(orden)), motivoMax: MOTIVO_REVOCACION_MAX, diasVigencia: DIAS_VIGENCIA_ENLACE };
 
+        // Lo que el proveedor declaró en el portal, agrupado por línea (helpers/despachosProveedor.js).
+        const { borrador, enviados } = await despachosDeOrden(orden.idOrdenCompra);
+        const despachos = {
+            rollosEnBorrador: borrador?.rollos.length || 0,
+            enviados: enviados.map(d => {
+                const totales = totalesPorLinea(d.rollos);
+                return {
+                    numero: d.numero,
+                    firmadoPor: d.firmadoPor,
+                    enviadoEn: new Date(d.enviadoEn).toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'medium', timeStyle: 'short' }),
+                    total: { rollos: d.rollos.length, kg: [...totales.values()].reduce((s, t) => s.plus(t.kg), dec(0)).toNumber() },
+                    lineas: lineas.filter(l => totales.has(l.idDetalleOrdenCompra)).map(l => ({
+                        nombre: l.nombreMaterial, color: l.colorNombre, colorHex: l.colorHex, unidad: l.unidadCompra, cantidad: l.cantidad,
+                        ...totales.get(l.idDetalleOrdenCompra),
+                        detalle: d.rollos.filter(r => r.idLinea === l.idDetalleOrdenCompra)
+                    }))
+                };
+            })
+        };
+
         return res.render('./administrador/produccion/ordenCompraDetalle', {
             portal,
+            despachos,
             altaInsumo: permiteLineas ? altaInsumoSiPuede(res) : null,
             presentaciones: UNIDADES_COMPRA,
             pagina: 'Insumos',

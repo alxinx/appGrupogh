@@ -1,10 +1,15 @@
 import db from '../config/bd.js';
 import { crearLimitador, textoEspera } from '../middlewares/loginRateLimit.js';
 import {
-    crearEnlacePedido, revocarEnlacePedido, pedidoPorToken, cargarPedidoProveedor,
-    presentarPedidoProveedor, urlPedidoProveedor, destinoCorreoProveedor
+    crearEnlacePedido, revocarEnlacePedido, ordenPorToken, cargarPedidoProveedor,
+    presentarPedidoProveedor, urlPedidoProveedor, destinoCorreoProveedor, ESTADOS_PORTAL
 } from '../helpers/portalProveedor.js';
-import { enviarPedidoProveedor } from '../helpers/mailPedidoProveedor.js';
+import {
+    LIMITES_DESPACHO, lineasDeclarables, guardarBorradorDespacho, enviarDespacho, despachosDeOrden
+} from '../helpers/despachosProveedor.js';
+import { plantillaDespacho, leerExcelDespacho } from '../helpers/excelDespacho.js';
+import { enviarPedidoProveedor, enviarDespachoRecibido } from '../helpers/mailPedidoProveedor.js';
+import { broadcast } from '../helpers/sseManager.js';
 
 // Portal de pedidos de tela para proveedores (CLAUDE.md §6.3). Las reglas viven en
 // helpers/portalProveedor.js; acá solo se recibe, se valida la forma y se responde.
@@ -12,7 +17,7 @@ import { enviarPedidoProveedor } from '../helpers/mailPedidoProveedor.js';
 const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const responderError = (res, e, contexto, mensaje) => {
-    if (e?.publico) return res.status(e.status || 400).json({ success: false, mensaje: e.message });
+    if (e?.publico) return res.status(e.status || 400).json({ success: false, mensaje: e.message, ...(e.errores ? { errores: e.errores } : {}) });
     console.error(`portalProveedor(${contexto}):`, e);
     return res.status(500).json({ success: false, mensaje });
 };
@@ -83,9 +88,18 @@ const fallosToken = crearLimitador({
 
 const NO_DISPONIBLE = 'Este enlace no es válido o ya no está activo. Pídele a Grupo GH uno nuevo.';
 
-// GET /api/web/proveedores/pedido — el pedido del enlace. El token llega en X-Token-Pedido,
-// nunca en la URL. Todos los motivos de "no sirve" responden el mismo 404.
-export async function verPedidoPortal(req, res) {
+// La orden se vuelve a revisar bajo bloqueo dentro de cada transacción: entre que el portal
+// la cargó y el guardado, alguien del panel pudo recibirla o cancelarla.
+const ordenSinPortal = (orden) => orden.tipo !== 'orden_compra' || !ESTADOS_PORTAL.includes(orden.estado);
+
+const ipDe = (req) => req.ip || req.socket?.remoteAddress || null;
+const navegadorDe = (req) => String(req.get('User-Agent') || '').slice(0, 300);
+
+/**
+ * Middleware de toda ruta del portal: resuelve el token del header X-Token-Pedido a su orden
+ * (req.ordenPortal). Cualquier motivo de "no sirve" responde el mismo 404.
+ */
+export async function exigirPedidoPortal(req, res, next) {
     res.set('Cache-Control', 'no-store');
     const espera = fallosToken.segundosBloqueo(req);
     if (espera) {
@@ -93,14 +107,110 @@ export async function verPedidoPortal(req, res) {
         return res.status(429).json({ success: false, mensaje: `Demasiados intentos. Espera ${textoEspera(espera)}.` });
     }
     try {
-        const pedido = await pedidoPorToken(req.get('X-Token-Pedido'));
-        if (!pedido) {
+        const orden = await ordenPorToken(req.get('X-Token-Pedido'), { contarUso: req.method === 'GET' && req.path === '/proveedores/pedido' });
+        if (!orden) {
             fallosToken.registrar(req);
             return res.status(404).json({ success: false, mensaje: NO_DISPONIBLE });
         }
-        return res.json({ success: true, pedido });
+        req.ordenPortal = orden;
+        return next();
     } catch (e) {
-        console.error('portalProveedor(ver):', e);
+        console.error('portalProveedor(token):', e);
         return res.status(500).json({ success: false, mensaje: 'No pudimos cargar el pedido. Intenta de nuevo en un momento.' });
     }
+}
+
+/** Lo que la página necesita para declarar: los despachos y los topes con que valida. */
+const datosDespacho = async (orden) => ({
+    ...(await despachosDeOrden(orden.idOrdenCompra)),
+    limites: LIMITES_DESPACHO
+});
+
+// GET /api/web/proveedores/pedido — el pedido del enlace y sus despachos.
+export async function verPedidoPortal(req, res) {
+    try {
+        return res.json({ success: true, pedido: presentarPedidoProveedor(req.ordenPortal), despacho: await datosDespacho(req.ordenPortal) });
+    } catch (e) {
+        return responderError(res, e, 'ver', 'No pudimos cargar el pedido. Intenta de nuevo en un momento.');
+    }
+}
+
+// POST /api/web/proveedores/pedido/borrador — guarda los rollos del borrador. Body:
+// { rollos: [{ idLinea, pesoKg, metros?, codigo? }], origen?: 'excel' }. Todo se valida acá
+// (helpers/despachosProveedor.js); un error de fila vuelve con su índice y campo.
+export async function guardarBorradorPortal(req, res) {
+    const orden = req.ordenPortal;
+    try {
+        await db.transaction((transaction) => guardarBorradorDespacho({
+            idOrdenCompra: orden.idOrdenCompra,
+            rollos: req.body?.rollos,
+            origen: req.body?.origen === 'excel' ? 'excel' : 'guardado',
+            ip: ipDe(req), navegador: navegadorDe(req), transaction, validarOrden: ordenSinPortal
+        }));
+        return res.json({ success: true, mensaje: 'Guardamos tus rollos.', despacho: await datosDespacho(orden) });
+    } catch (e) {
+        return responderError(res, e, 'borrador', 'No pudimos guardar los rollos. Intenta de nuevo.');
+    }
+}
+
+// GET /api/web/proveedores/pedido/plantilla — Excel con las telas de la orden.
+export async function plantillaPortal(req, res) {
+    const orden = req.ordenPortal;
+    try {
+        const archivo = await plantillaDespacho({ numeroOrden: orden.numeroOrden, declarables: lineasDeclarables(orden.detalles) });
+        res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.set('Content-Disposition', `attachment; filename="rollos-${orden.numeroOrden}.xlsx"`);
+        return res.send(archivo);
+    } catch (e) {
+        return responderError(res, e, 'plantilla', 'No pudimos armar la plantilla.');
+    }
+}
+
+// POST /api/web/proveedores/pedido/excel — lee el Excel y devuelve la vista previa. No guarda
+// nada: el proveedor revisa y agrega los rollos válidos, y eso pasa por el borrador.
+export async function leerExcelPortal(req, res) {
+    if (!req.file?.buffer) return res.status(422).json({ success: false, mensaje: 'No llegó ningún archivo.' });
+    try {
+        const vista = await leerExcelDespacho(req.file.buffer, lineasDeclarables(req.ordenPortal.detalles));
+        return res.json({ success: true, ...vista });
+    } catch (e) {
+        return responderError(res, e, 'excel', 'No pudimos leer el archivo.');
+    }
+}
+
+// POST /api/web/proveedores/pedido/enviar — firma y envía el borrador. Body:
+// { firmadoPor, confirmo: true }. Después del commit: correo al proveedor y aviso al panel.
+export async function enviarDespachoPortal(req, res) {
+    const orden = req.ordenPortal;
+    let enviado;
+    try {
+        enviado = await db.transaction((transaction) => enviarDespacho({
+            idOrdenCompra: orden.idOrdenCompra,
+            firmadoPor: req.body?.firmadoPor,
+            confirmo: req.body?.confirmo,
+            razonSocial: orden.proveedor.razonSocial,
+            ip: ipDe(req), navegador: navegadorDe(req), transaction, validarOrden: ordenSinPortal
+        }));
+    } catch (e) {
+        return responderError(res, e, 'enviar', 'No pudimos enviar el despacho. Intenta de nuevo.');
+    }
+
+    // Avisos: nunca tumban la respuesta (CLAUDE.md §9).
+    try {
+        broadcast('__ADMIN__', 'despacho_proveedor', {
+            idOrdenCompra: orden.idOrdenCompra, numeroOrden: orden.numeroOrden,
+            proveedor: orden.proveedor.razonSocial, resumen: enviado.resumen
+        });
+    } catch (e) { console.error('portalProveedor(sse):', e.message); }
+    try {
+        const actualizada = await cargarPedidoProveedor(orden.idOrdenCompra);
+        const despachos = await despachosDeOrden(orden.idOrdenCompra);
+        await enviarDespachoRecibido({
+            pedido: presentarPedidoProveedor(actualizada),
+            despacho: despachos.enviados.find(d => d.numero === enviado.numero),
+            correo: orden.proveedor.emailProvedor
+        });
+    } catch (e) { console.error('portalProveedor(correo despacho):', e.message); }
+
+    return res.json({ success: true, mensaje: 'Recibimos tu despacho.', enviado, despacho: await datosDespacho(orden).catch(() => null) });
 }

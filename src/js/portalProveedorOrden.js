@@ -1,7 +1,26 @@
+import { adminSSE } from './sseCompartido.js';
+
 // Tarjeta "Portal del proveedor" del detalle de una orden de compra
 // (views/administrador/produccion/ordenCompraDetalle.pug). Envía o reenvía el enlace y lo
 // desactiva. Las reglas las decide el servidor (helpers/portalProveedor.js); acá solo se
 // revisa la forma del motivo antes de mandarlo, y el servidor lo vuelve a revisar.
+// También avisa en vivo cuando el proveedor envía su despacho (CLAUDE.md §13).
+(function () {
+    const aviso = document.getElementById('aviso-despacho');
+    const idOrdenPagina = document.getElementById('form-orden-detalle')?.dataset.idOrden;
+    if (aviso && idOrdenPagina) {
+        document.getElementById('btn-ver-despacho')?.addEventListener('click', () => window.location.reload());
+        adminSSE().on('despacho_proveedor', (e) => {
+            try {
+                const data = JSON.parse(e.data);
+                if (data.idOrdenCompra !== idOrdenPagina) return;
+                document.getElementById('aviso-despacho-texto').textContent = `${data.proveedor} acaba de enviar su despacho: ${data.resumen}.`;
+                aviso.classList.remove('hidden');
+            } catch { /* evento mal formado: el operador lo ve al recargar */ }
+        });
+    }
+})();
+
 (function () {
     const card = document.getElementById('card-portal');
     if (!card) return;

@@ -82,3 +82,19 @@ export const recibirArchivosRegistroProveedor = (req, res, next) => {
         { name: 'fotos',  maxCount: MAX_FOTOS_LUGAR_TRABAJO }
     ])(req, res, (err) => (err ? responderErrorMulter(res, err) : next()));
 };
+
+// ── Excel del portal de proveedores (CLAUDE.md §6.3) ─────────────────────────
+// Un solo .xlsx de hasta 2 MB. El tipo se decide después por el contenido (helpers/
+// excelDespacho.js revisa la firma del archivo): acá solo se descarta lo que ni se llama .xlsx.
+const uploadExcelDespacho = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 2, parts: 3 },
+    fileFilter: (req, file, cb) => {
+        if (/\.xlsx$/i.test(file.originalname || '')) return cb(null, true);
+        cb(new Error('Sube el archivo en formato .xlsx (Excel).'));
+    }
+});
+
+export const recibirExcelDespacho = (req, res, next) => {
+    uploadExcelDespacho.single('archivo')(req, res, (err) => (err ? responderErrorMulter(res, err) : next()));
+};

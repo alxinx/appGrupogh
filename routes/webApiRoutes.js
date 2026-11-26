@@ -1,13 +1,13 @@
 import express from 'express';
 import apiRateLimit, { escrituraPublicaRateLimit, trackingRateLimit, crearRateLimit } from '../middlewares/apiRateLimit.js';
 import { exigirTurnstile } from '../middlewares/turnstile.js';
-import { recibirRutRegistroWeb, recibirArchivosRegistroProveedor } from '../middlewares/uploadComprobantes.js';
+import { recibirRutRegistroWeb, recibirArchivosRegistroProveedor, recibirExcelDespacho } from '../middlewares/uploadComprobantes.js';
 import { consultarDocumentoRegistro, registrarClienteWeb } from '../controller/registroClienteWebController.js';
 import { catalogosRegistroProveedor, consultarDocumentoProveedorWeb, registrarProveedorWeb } from '../controller/registroProveedorWebController.js';
 import { recibirComprobante } from '../middlewares/uploadComprobante.js';
 import { getConfig, getCategorias, getCatalogo, getProducto, getFiltros, postInteresado, darDeBajaInteresado, getPaginaBySlug, getPuntosVenta, getDepartamentosPublico, getMunicipiosPublico, getCiiuPublico, trackVisita, identificarVisitante, crearPedidoWeb, iniciarPagoWompi, consultarEstadoPedido, webhookWompi, subirComprobantePagoWeb, sincronizarReservasWeb, demandaCarritoWeb } from '../controller/webApiController.js';
 
-import { verPedidoPortal } from '../controller/portalProveedorController.js';
+import { exigirPedidoPortal, verPedidoPortal, guardarBorradorPortal, plantillaPortal, leerExcelPortal, enviarDespachoPortal } from '../controller/portalProveedorController.js';
 import { listarEntidadesQrPublico, getQrPagoPublico } from '../controller/qrPagoControllers.js';
 
 const routes = express.Router();
@@ -107,6 +107,17 @@ const portalProveedorRateLimit = crearRateLimit({
     nombre: 'portal-proveedor',
     mensaje: 'Demasiadas consultas seguidas. Espera un momento e inténtalo de nuevo.'
 });
-routes.get('/proveedores/pedido', portalProveedorRateLimit, verPedidoPortal);
+// Lo que escribe el proveedor (guardar, leer un Excel, enviar): cupo más chico.
+const portalProveedorEscrituraRateLimit = crearRateLimit({
+    limite: () => parseInt(process.env.PORTAL_PROVEEDOR_ESCRITURAS_PER_MIN) || 20,
+    nombre: 'portal-proveedor-escritura',
+    mensaje: 'Demasiados cambios seguidos. Espera un momento e inténtalo de nuevo.'
+});
+routes.get('/proveedores/pedido', portalProveedorRateLimit, exigirPedidoPortal, verPedidoPortal);
+routes.get('/proveedores/pedido/plantilla', portalProveedorRateLimit, exigirPedidoPortal, plantillaPortal);
+routes.post('/proveedores/pedido/borrador', portalProveedorEscrituraRateLimit, exigirPedidoPortal, guardarBorradorPortal);
+// El token se revisa ANTES de que multer lea el archivo: sin enlace válido no se recibe nada.
+routes.post('/proveedores/pedido/excel', portalProveedorEscrituraRateLimit, exigirPedidoPortal, recibirExcelDespacho, leerExcelPortal);
+routes.post('/proveedores/pedido/enviar', portalProveedorEscrituraRateLimit, exigirPedidoPortal, enviarDespachoPortal);
 
 export default routes;
