@@ -1,4 +1,5 @@
 import db from '../config/bd.js';
+import { avisarPanelCorte } from '../helpers/tableroCorte.js';
 import { Material } from '../models/index.js';
 import { actorDelPanel } from '../helpers/inventarioInsumos.js';
 import { tenderRollos, adelantarReposo, deshacerTendido, esTelaPorRollo, datosEtiquetasRollos, lineasEtiquetaRollo, enviarExcelRollos } from '../helpers/rollosTela.js';
@@ -32,6 +33,7 @@ const tenderRollosMaterial = async (req, res) => {
         const idsRollo = Array.isArray(req.body?.idsRollo) ? req.body.idsRollo.slice(0, 200).map(String) : [];
         const n = await db.transaction((transaction) =>
             tenderRollos({ idMaterial: material.idMaterial, idsRollo, actor: actorDelPanel(req), transaction }));
+        avisarPanelCorte();
         return res.json({ success: true, mensaje: `${n} rollo${n === 1 ? '' : 's'} tendido${n === 1 ? '' : 's'}: quedan en reposo.` });
     } catch (e) {
         return fallo(res, e, 'tender', 'No se pudieron tender los rollos.');
@@ -45,6 +47,7 @@ const adelantarReposoRollo = async (req, res) => {
     try {
         const rollo = await db.transaction((transaction) =>
             adelantarReposo({ idRollo: req.params.idRollo, motivo, actor: actorDelPanel(req), transaction }));
+        avisarPanelCorte();
         return res.json({ success: true, mensaje: `${rollo.codigoRollo} quedó listo para cortar.` });
     } catch (e) {
         return fallo(res, e, 'adelantar', 'No se pudo adelantar el reposo.');
@@ -58,6 +61,7 @@ const deshacerTendidoRollo = async (req, res) => {
     try {
         const rollo = await db.transaction((transaction) =>
             deshacerTendido({ idRollo: req.params.idRollo, motivo, actor: actorDelPanel(req), transaction }));
+        avisarPanelCorte();
         return res.json({ success: true, mensaje: `${rollo.codigoRollo} volvió a sin tender.` });
     } catch (e) {
         return fallo(res, e, 'deshacer', 'No se pudo deshacer el tendido.');

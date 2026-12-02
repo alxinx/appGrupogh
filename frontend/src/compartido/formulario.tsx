@@ -74,3 +74,25 @@ export function Boton({ variante = 'primary', cargando = false, textoCargando = 
         </button>
     );
 }
+
+/**
+ * Interruptor (switch) con el mismo aspecto que el del panel (interruptorHtml de
+ * src/js/modalConfirmacion.js): rosa de marca al prenderse. La etiqueta va al lado.
+ */
+export function Interruptor({ etiqueta, activo, onCambio, deshabilitado = false, ayuda, compacto = false }: {
+    etiqueta: string; activo: boolean; onCambio: (v: boolean) => void; deshabilitado?: boolean;
+    /** Texto completo (title y lector de pantalla) cuando la etiqueta visible es corta. */
+    ayuda?: string;
+    /** Etiqueta pequeña, para ir dentro de otro control (p. ej. un campo). */
+    compacto?: boolean;
+}) {
+    return (
+        <label title={ayuda} className={`inline-flex items-center ${compacto ? 'gap-1.5' : 'gap-2.5'} select-none ${deshabilitado ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
+            <span className="relative inline-flex items-center flex-shrink-0">
+                <input type="checkbox" className="sr-only peer" checked={activo} disabled={deshabilitado} onChange={(e) => onCambio(e.target.checked)} aria-label={ayuda ?? etiqueta} />
+                <span className="w-9 h-5 bg-slate-200 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-gh-primary peer-focus-visible:ring-2 peer-focus-visible:ring-gh-primary peer-focus-visible:ring-offset-2" />
+            </span>
+            <span className={compacto ? 'text-[11px] font-bold text-slate-500' : 'text-sm font-semibold text-slate-700'} aria-hidden={!!ayuda}>{etiqueta}</span>
+        </label>
+    );
+}

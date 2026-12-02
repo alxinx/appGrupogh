@@ -1,7 +1,9 @@
 import express from 'express';
 import { loginValidation } from '../middlewares/fieldValidations.js';
 import { loginRateLimitJson } from '../middlewares/loginRateLimit.js';
-import { paginaOperador, sesionOperador, ingresarOperador, salirOperador } from '../controller/operadorController.js';
+import { paginaOperador, sesionOperador, ingresarOperador, salirOperador, tableroOperador, eventosOperador, tenderLoteOperador, ROL_OPERADOR } from '../controller/operadorController.js';
+import { soloDesdeLaApp } from '../middlewares/soloDesdeLaApp.js';
+import { rutaProtegidaApi, verificarRolApi } from '../middlewares/authMiddleware.js';
 
 // Portal del operador (controller/operadorController.js): la app de React y su API JSON.
 // Montado en `/operador`; en producción también responde en operador.grupogh.co
@@ -11,11 +13,20 @@ import { paginaOperador, sesionOperador, ingresarOperador, salirOperador } from 
 // (middlewares/authMiddleware.js): responden 401/403 en JSON, nunca un redirect.
 const routes = express.Router();
 
+// Toda la API responde solo a la app, nunca a la URL escrita en el navegador (404).
+routes.use('/api', soloDesdeLaApp);
+
 routes.get('/api/sesion', sesionOperador);
 // Mismo freno que el login del portal (comparten contadores por IP y por correo), y antes
 // del validador: un bloqueo activo no gasta ni una comparación de bcrypt.
 routes.post('/api/ingresar', loginRateLimitJson, loginValidation, ingresarOperador);
 routes.post('/api/salir', salirOperador);
+
+// Con sesión de operador: 401/403 en JSON.
+const operador = [rutaProtegidaApi, verificarRolApi(ROL_OPERADOR)];
+routes.get('/api/tablero', ...operador, tableroOperador);
+routes.get('/api/eventos', ...operador, eventosOperador);
+routes.post('/api/lotes/:lote/tender', ...operador, tenderLoteOperador);
 
 // Una ruta de la API que no existe es un 404 JSON, no la página de la app.
 routes.all('/api/*', (req, res) => res.status(404).json({ ok: false, mensaje: 'No encontrado.' }));

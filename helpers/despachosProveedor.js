@@ -10,7 +10,7 @@ import { dec, a4 } from './unidadesInsumo.js';
 import { seDeclaraEnPortal } from './insumos.js';
 import { precioDesdeRollos, fijarPrecioLinea, actualizarTotalesOrden } from './ordenesCompra.js';
 import { money } from './formatMoney.js';
-import { PESO_ROLLO_MAX_KG, DECIMALES_PESO_ROLLO } from './rollosTela.js';
+import { PESO_ROLLO_MAX_KG, DECIMALES_PESO_ROLLO, nuevoLote } from './rollosTela.js';
 
 // Despacho que el proveedor declara en el portal (entrega 2, CLAUDE.md §6.3). Única copia de
 // las reglas: el navegador recibe LIMITES_DESPACHO y valida con lo mismo mientras se escribe,
@@ -295,6 +295,21 @@ export async function reservarCodigosRollos(ids, transaction) {
     }
 }
 
+/**
+ * Reserva el lote de los rollos de un despacho que se envía (decidido con el dueño el
+ * 2026-12-02): uno por línea (tela + color) del despacho, para que el lote salga en la
+ * conciliación, la recepción y la etiqueta antes de que la tela llegue. Al recibir, los rollos
+ * nacen con ese lote (es la tela + color de esa entrega).
+ */
+export async function reservarLotesDespacho(rollos, transaction) {
+    if (!transaction) throw new Error('reservarLotesDespacho: va dentro de una transacción');
+    const porLinea = new Map();
+    for (const r of rollos) porLinea.set(r.idDetalleOrdenCompra, [...(porLinea.get(r.idDetalleOrdenCompra) || []), r.idRolloDeclarado]);
+    for (const ids of porLinea.values()) {
+        await DespachoProveedorRollo.update({ lote: await nuevoLote(transaction) }, { where: { idRolloDeclarado: ids, lote: null }, transaction });
+    }
+}
+
 export async function enviarDespacho({ idOrdenCompra, firmadoPor, confirmo, razonSocial, ip, navegador, transaction, validarOrden }) {
     if (confirmo !== true) throw Object.assign(errorPublico('Marca la casilla para confirmar los datos.', 422), { errores: [{ campo: 'confirmo', mensaje: 'Confirma que los datos son correctos.' }] });
     const firma = validarFirma(firmadoPor);
@@ -323,6 +338,7 @@ export async function enviarDespacho({ idOrdenCompra, firmadoPor, confirmo, razo
     // Cada rollo enviado toma su código de bodega (la etiqueta se imprime antes de que llegue).
     const enOrden = [...despacho.rollos].sort((a, b) => a.idDetalleOrdenCompra - b.idDetalleOrdenCompra || a.consecutivo - b.consecutivo);
     await reservarCodigosRollos(enOrden.map(r => r.idRolloDeclarado), transaction);
+    await reservarLotesDespacho(enOrden, transaction);
 
     // Una línea de materia prima que GH pidió SIN precio toma el valor por kilo que el
     // proveedor declaró en sus rollos (decidido con el dueño el 2026-12-01). Si GH sí puso
@@ -373,7 +389,7 @@ export const ETIQUETAS_DESPACHO_MAX = 300;
 export async function datosEtiquetasDespacho(idOrdenCompra, ids = []) {
     const filtro = [...new Set(ids.map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, ETIQUETAS_DESPACHO_MAX);
     const filas = await db.query(`
-        SELECT r.idRolloDeclarado, r.codigoRollo, r.consecutivo, r.pesoKg, d.numero numeroDespacho, i.createdAt,
+        SELECT r.idRolloDeclarado, r.codigoRollo, r.consecutivo, r.pesoKg, d.numero numeroDespacho, i.createdAt, COALESCE(i.lote, r.lote) lote,
                l.nombreMaterial material, a.valor color, o.numeroOrden
         FROM DESPACHOS_PROVEEDOR_ROLLOS r
         JOIN DESPACHOS_PROVEEDOR d ON d.idDespacho = r.idDespacho
@@ -397,7 +413,8 @@ export const lineasEtiquetaDeclarado = (f) => {
     return [
         { texto: f.color ? `${codigo} · ${f.color}` : codigo, tamano: 8.5, negrita: true, alto: 10, recortar: true },
         { texto: `${f.material} · ${Number(f.pesoKg).toLocaleString('es-CO', { maximumFractionDigits: 3 })} kg`, tamano: 7, alto: 9, recortar: true },
-        { texto: `Despacho ${f.numeroDespacho} · Rollo ${f.consecutivo}`, tamano: 6.5, alto: 8, recortar: true }
+        // El lote a la vista (2026-12-02): es lo que el cortador busca en el panel de corte.
+        { texto: `${f.lote ? `${f.lote} · ` : `Despacho ${f.numeroDespacho} · `}Rollo ${f.consecutivo}`, tamano: f.lote ? 7 : 6.5, negrita: Boolean(f.lote), alto: 8, recortar: true }
     ];
 };
 
@@ -407,7 +424,7 @@ const numero = (d) => (d === null || d === undefined ? null : Number(d));
  * Los despachos de una orden, para el portal y el panel, en dos consultas.
  * { borrador: { numero, rollos } | null, enviados: [{ numero, firmadoPor, enviadoEn, rollos }] }.
  * Cada rollo: { idLinea, consecutivo, pesoKg, metros, codigo, valorKg }; con `paraPanel`, además
- * idRolloDeclarado y codigoRollo (el código de bodega reservado).
+ * idRolloDeclarado, codigoRollo (el código de bodega reservado) y lote.
  */
 export async function despachosDeOrden(idOrdenCompra, { paraPanel = false } = {}) {
     const despachos = await DespachoProveedor.findAll({
@@ -421,7 +438,7 @@ export async function despachosDeOrden(idOrdenCompra, { paraPanel = false } = {}
         enviadoEn: d.enviadoEn,
         rollos: d.rollos.map(r => ({
             // El id y el código de bodega son del panel (etiquetas): el portal no los recibe.
-            ...(paraPanel ? { idRolloDeclarado: r.idRolloDeclarado, codigoRollo: r.codigoRollo } : {}),
+            ...(paraPanel ? { idRolloDeclarado: r.idRolloDeclarado, codigoRollo: r.codigoRollo, lote: r.lote } : {}),
             idLinea: r.idDetalleOrdenCompra,
             consecutivo: r.consecutivo,
             pesoKg: numero(r.pesoKg),

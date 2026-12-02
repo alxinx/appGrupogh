@@ -19,7 +19,7 @@ let proveedor, tela, insumo, idUsuario, n = 0;
 before(async () => {
     await prepararBaseDePrueba();
     await migrarTablaAppendOnly({ modelo: DespachoProveedorEstado, tabla: 'DESPACHOS_PROVEEDOR_ESTADOS', mensaje: 'append-only', argv: [] });
-    await db.query("INSERT IGNORE INTO SECUENCIAS (nombre, valor) VALUES ('rollo_tela', 0)");
+    await db.query("INSERT IGNORE INTO SECUENCIAS (nombre, valor) VALUES ('rollo_tela', 0), ('lote_tela', 0)");
     ({ idUsuario } = await crearEmpleadoConUsuario());
     proveedor = await Provedores.create({
         razonSocial: 'Textiles Prueba', tipoDocumento: 'NIT', taxIdSupplier: String(Date.now()).slice(-10), nombreContacto: 'Ana',

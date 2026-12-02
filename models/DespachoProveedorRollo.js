@@ -27,6 +27,9 @@ const DespachoProveedorRollo = db.define('DESPACHOS_PROVEEDOR_ROLLOS', {
     // que llegue, y al recibir el rollo nace con ese código (helpers/despachosProveedor.js
     // reservarCodigosRollos, recibirEnTransaccion). NULL mientras el despacho es borrador.
     codigoRollo: { type: DataTypes.STRING(20), allowNull: true, unique: true },
+    // El lote (LOT-AAAA-NNN) reservado al enviar el despacho: uno por tela + color del despacho.
+    // Al recibir, el rollo nace con él (helpers/rollosTela.js).
+    lote: { type: DataTypes.STRING(20), allowNull: true },
     pesoKg: { type: DataTypes.DECIMAL(10, 3), allowNull: false },
     // En cm, como INSUMOS_ROLLOS. El proveedor lo escribe en metros.
     metrajeCm: { type: DataTypes.DECIMAL(15, 4), allowNull: true },

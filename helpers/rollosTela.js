@@ -1,6 +1,6 @@
 import { Op } from 'sequelize';
-import { InsumoRollo, InsumoRolloEstado, Material, Atributos, DetallesOrdenCompra } from '../models/index.js';
-import { crearConCodigo } from './secuencias.js';
+import { InsumoRollo, InsumoRolloEstado, Material, Atributos, DetallesOrdenCompra, MesaCorte } from '../models/index.js';
+import { crearConCodigo, siguienteNumero } from './secuencias.js';
 import { errorPublico } from './helpers.js';
 import { dec, a4 } from './unidadesInsumo.js';
 import { columnasActor, registrarSalidaAjuste, registrarEntrada } from './inventarioInsumos.js';
@@ -32,6 +32,17 @@ export const ROLLOS_POR_LINEA_MAX = 200;
 // proveedor (LIMITES_DESPACHO.maxPesoKg): una sola copia del tope.
 export const PESO_ROLLO_MAX_KG = 150;
 export const DECIMALES_PESO_ROLLO = 3;
+
+/** LOT-AAAA-NNN: el año en que entró y el consecutivo global (no se reinicia por año). */
+export const codigoLote = (numero, fecha = new Date()) =>
+    `LOT-${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric' }).format(fecha)}-${String(numero).padStart(3, '0')}`;
+
+/**
+ * Un lote nuevo: la tela + color de una recepción (decidido con el dueño el 2026-12-01). Lo
+ * pide la recepción una vez por línea; todos los rollos de esa línea que entran juntos lo
+ * comparten. Es lo que el panel de corte agrupa para medir y tender.
+ */
+export const nuevoLote = async (transaction) => codigoLote(await siguienteNumero('lote_tela', transaction));
 
 /** ¿El rollo ya tiene metros? Uno sin medir no tiene capa ni metraje. */
 export const estaMedido = (rollo) => rollo?.metrajeInicialCm !== null && rollo?.metrajeInicialCm !== undefined;
@@ -82,7 +93,7 @@ const constancia = (rollo, { accion, desde, hacia, cantidadCm = null, motivo = n
  * que el proveedor declaró y el operador etiquetó antes de recibir). Los que falten toman
  * el siguiente número de la secuencia.
  */
-export async function crearRollos({ capa, metrajesCm, codigos = [], actor, transaction }) {
+export async function crearRollos({ capa, metrajesCm, codigos = [], lote = null, actor, transaction }) {
     if (!transaction) throw new Error('crearRollos: va dentro de una transacción');
     const total = metrajesCm.reduce((s, m) => s.plus(dec(m)), dec(0));
     if (!total.eq(dec(capa.cantidadInicial))) throw new Error('crearRollos: los rollos no suman lo que entró a la capa');
@@ -92,7 +103,7 @@ export async function crearRollos({ capa, metrajesCm, codigos = [], actor, trans
         // Acotado por ROLLOS_POR_LINEA_MAX.
         const datos = {
             idCapa: capa.idCapa, idMaterial: capa.idMaterial, idAtributoColor: capa.idAtributoColor ?? null,
-            metrajeInicialCm: a4(m), metrajeActualCm: a4(m), estado: 'sin_tender'
+            metrajeInicialCm: a4(m), metrajeActualCm: a4(m), estado: 'sin_tender', lote
         };
         const rollo = codigos[i]
             ? await InsumoRollo.create({ ...datos, codigoRollo: codigos[i] }, { transaction })
@@ -104,20 +115,24 @@ export async function crearRollos({ capa, metrajesCm, codigos = [], actor, trans
 }
 
 /**
- * Rollos que llegan sin medir (tela pedida por rollo). `rollos`: [{ codigo, pesoKg }] — el
- * código reservado del despacho declarado, o null para uno que no venía en él (toma el
+ * Rollos que llegan sin medir (tela pedida por rollo). `rollos`: [{ codigo, pesoKg, lote? }] —
+ * el código reservado del despacho declarado, o null para uno que no venía en él (toma el
  * siguiente de la secuencia). Sin capa: el costo por rollo queda en el rollo hasta medirlo.
+ * Lote: el que el rollo traía reservado del despacho; uno que no venía en él toma el del
+ * primer rollo declarado de esta misma entrega, o uno nuevo si ninguno lo trae.
  */
 export async function crearRollosSinMedir({ detalle, rollos, costoRollo, ivaRollo, actor, transaction }) {
     if (!transaction) throw new Error('crearRollosSinMedir: va dentro de una transacción');
+    const loteDeEntrega = rollos.find(r => r.lote)?.lote || await nuevoLote(transaction);
     const creados = [];
-    for (const { codigo, pesoKg } of rollos) {
+    for (const { codigo, pesoKg, lote: loteReservado } of rollos) {
+        const lote = loteReservado || loteDeEntrega;
         // Uno por uno, acotado por ROLLOS_POR_LINEA_MAX (mismo motivo que crearRollos).
         const datos = {
             idCapa: null, idMaterial: detalle.idMaterial, idAtributoColor: detalle.idAtributoColor ?? null,
             metrajeInicialCm: null, metrajeActualCm: null, pesoKg: dec(pesoKg).toFixed(DECIMALES_PESO_ROLLO),
             idDetalleOrdenCompra: detalle.idDetalleOrdenCompra, costoRollo: a4(costoRollo), ivaRollo: a4(ivaRollo),
-            estado: 'sin_tender'
+            estado: 'sin_tender', lote
         };
         const rollo = codigo
             ? await InsumoRollo.create({ ...datos, codigoRollo: codigo }, { transaction })
@@ -186,8 +201,13 @@ const bloquear = (where, transaction) => InsumoRollo.findAll({
     include: [{ model: Material, as: 'material', attributes: ['idMaterial', 'reposoHoras'] }]
 });
 
-/** Tiende estos rollos de un material: sin tender → en reposo por las horas del material. */
-export async function tenderRollos({ idMaterial, idsRollo, actor, transaction, ahora = new Date() }) {
+/**
+ * Tiende estos rollos de un material: sin tender → en reposo por las horas del material.
+ * `mesa` ({ idMesa, nombre }, opcional): la mesa del panel de corte en que quedan tendidos.
+ * `reposoHoras` (opcional): las horas de ESTE tendido si el cortador cambió las de la tela; la
+ * tela no cambia y la bitácora anota las dos.
+ */
+export async function tenderRollos({ idMaterial, idsRollo, mesa = null, reposoHoras = null, actor, transaction, ahora = new Date() }) {
     const ids = [...new Set((idsRollo || []).map(String))];
     if (!ids.length) throw errorPublico('Elige al menos un rollo para tender.');
     const rollos = await bloquear({ idRollo: ids, idMaterial }, transaction);
@@ -196,12 +216,15 @@ export async function tenderRollos({ idMaterial, idsRollo, actor, transaction, a
     if (noSinTender.length) throw errorPublico(`${noSinTender.map(r => r.codigoRollo).join(', ')} ya no está sin tender: recarga la página.`, 409);
 
     for (const r of rollos) {
-        const listoDesde = sumarHoras(ahora, r.material?.reposoHoras ?? REPOSO_HORAS_DEFECTO);
+        const recomendadas = r.material?.reposoHoras ?? REPOSO_HORAS_DEFECTO;
+        const horas = reposoHoras ?? recomendadas;
+        const listoDesde = sumarHoras(ahora, horas);
+        const notas = [mesa ? `En ${mesa.nombre}` : null, horas !== recomendadas ? `Reposo ${horas} h (recomendadas ${recomendadas} h)` : null].filter(Boolean);
         const [filas] = await InsumoRollo.update(
-            { estado: 'tendido', tendidoEn: ahora, listoDesde },
+            { estado: 'tendido', tendidoEn: ahora, listoDesde, idMesa: mesa?.idMesa ?? null },
             { where: { idRollo: r.idRollo, estado: 'sin_tender' }, transaction });
         if (!filas) throw errorPublico('Un rollo cambió mientras tanto. Intenta de nuevo.', 409);
-        await constancia(r, { accion: 'tendido', desde: 'sin_tender', hacia: 'tendido' }, actor, transaction);
+        await constancia(r, { accion: 'tendido', desde: 'sin_tender', hacia: 'tendido', motivo: notas.join(' · ') || null }, actor, transaction);
     }
     return rollos.length;
 }
@@ -221,9 +244,97 @@ export async function deshacerTendido({ idRollo, motivo, actor, transaction }) {
     const [rollo] = await bloquear({ idRollo }, transaction);
     if (!rollo) throw errorPublico('Ese rollo no existe.', 404);
     if (rollo.estado !== 'tendido') throw errorPublico(`${rollo.codigoRollo} no está tendido: recarga la página.`, 409);
-    await rollo.update({ estado: 'sin_tender', tendidoEn: null, listoDesde: null }, { transaction });
+    await rollo.update({ estado: 'sin_tender', tendidoEn: null, listoDesde: null, idMesa: null }, { transaction });
     await constancia(rollo, { accion: 'tendido_deshecho', desde: 'tendido', hacia: 'sin_tender', motivo }, actor, transaction);
     return rollo;
+}
+
+// ── Medir y tender un lote (panel de corte) ──────────────────────────────────────────────
+
+// El ancho de una tela, en metros con hasta 2 decimales (el panel lo pide así).
+export const ANCHO_MIN_M = 0.3;
+export const ANCHO_MAX_M = 4;
+export const LOTE_RE = /^LOT-\d{4}-\d{3,}$/;
+
+/** Ancho escrito en metros ("1,50" o "1.5") → cm como Decimal, o null si no sirve. */
+export const anchoDesdeMetros = (crudo) => {
+    let texto = String(crudo ?? '').trim();
+    if (/^\d+,\d+$/.test(texto)) texto = texto.replace(',', '.');
+    if (!/^\d(\.\d{1,2})?$/.test(texto)) return null;
+    const m = dec(texto);
+    return m.gte(ANCHO_MIN_M) && m.lte(ANCHO_MAX_M) ? m.times(100) : null;
+};
+
+/**
+ * Valida "Medir y Tender" (lo mismo valida el navegador). Body: { idMesa, rollos: [{ codigo,
+ * anchoM, metros? }] }. Cada rollo trae SU ancho (cada rollo mide distinto, decidido con el
+ * dueño el 2026-12-01; el ancho de referencia y su tolerancia del panel solo avisan). `metros`
+ * es opcional (2026-12-02): si un rollo sin medir no lo trae, se tiende igual y se mide en la
+ * orden de corte; en uno ya medido se ignora (no se re-mide). `idMesa` también es opcional.
+ * Devuelve { datos } o { error }.
+ */
+export function validarMedirYTender(body = {}) {
+    // La mesa es opcional (2026-12-02: el modal del panel ya no la pide); si viene, válida.
+    const sinMesa = body.idMesa === undefined || body.idMesa === null || body.idMesa === '';
+    const idMesa = sinMesa ? null : Number(body.idMesa);
+    if (!sinMesa && (!Number.isInteger(idMesa) || idMesa < 1)) return { error: 'La mesa no es válida: recarga la página.' };
+    // Horas de reposo de ESTE tendido (2026-12-02): sin valor, las de la tela.
+    const sinReposo = body.reposoHoras === undefined || body.reposoHoras === null || String(body.reposoHoras).trim() === '';
+    const reposoHoras = sinReposo ? null : Number(String(body.reposoHoras).trim());
+    if (!sinReposo && (!/^\d{1,3}$/.test(String(body.reposoHoras).trim()) || reposoHoras > REPOSO_HORAS_MAX)) {
+        return { error: `Las horas de reposo van en horas enteras, de 0 a ${REPOSO_HORAS_MAX}.` };
+    }
+    const lista = Array.isArray(body.rollos) ? body.rollos : [];
+    if (!lista.length) return { error: 'Elige al menos un rollo para tender.' };
+    if (lista.length > ROLLOS_POR_LINEA_MAX) return { error: `Máximo ${ROLLOS_POR_LINEA_MAX} rollos a la vez.` };
+    const vistos = new Set();
+    const rollos = [];
+    for (const r of lista) {
+        const codigo = String(r?.codigo ?? '').trim().slice(0, 20);
+        if (!/^R-\d+$/.test(codigo)) return { error: 'Uno de los rollos no es válido: recarga la página.' };
+        if (vistos.has(codigo)) return { error: `${codigo} está dos veces.` };
+        vistos.add(codigo);
+        const sinMetros = r?.metros === undefined || r?.metros === null || String(r.metros).trim() === '';
+        const [metrajeCm] = sinMetros ? [null] : (metrajesDesdeMetros([r.metros]) || [undefined]);
+        if (metrajeCm === undefined) return { error: `Los metros de ${codigo} no son válidos (mayor a 0, hasta ${METRAJE_ROLLO_MAX_M.toLocaleString('es-CO')} m, máximo 2 decimales).` };
+        const anchoCm = anchoDesdeMetros(r?.anchoM);
+        if (!anchoCm) return { error: `Escribe el ancho de ${codigo} en metros (entre ${ANCHO_MIN_M} y ${ANCHO_MAX_M}, máximo 2 decimales).` };
+        rollos.push({ codigo, metrajeCm, anchoCm });
+    }
+    return { datos: { idMesa, reposoHoras, rollos } };
+}
+
+/**
+ * Mide y tiende rollos de un lote en una mesa (panel de corte, decidido con el dueño el
+ * 2026-12-01): el cortador escribe los metros de cada rollo sin medir (nace su capa,
+ * medirRollo), el ancho de cada rollo, y quedan tendidos en esa mesa reposando las horas del
+ * material. La mesa tiene que estar activa y libre: se bloquea (FOR UPDATE) para que dos
+ * tablets no tiendan dos lotes en la misma. Dentro de la transacción del llamador.
+ */
+export async function medirYTenderLote({ lote, idMesa = null, reposoHoras = null, rollos, actor, transaction, ahora = new Date() }) {
+    if (!transaction) throw new Error('medirYTenderLote: va dentro de una transacción');
+    const mesa = idMesa === null ? null : await MesaCorte.findOne({ where: { idMesa, activa: true }, lock: transaction.LOCK.UPDATE, transaction });
+    if (idMesa !== null && !mesa) throw errorPublico('Esa mesa no existe o está desactivada.', 404);
+    if (mesa && await InsumoRollo.count({ where: { idMesa, estado: 'tendido' }, transaction })) {
+        throw errorPublico(`${mesa.nombre} ya tiene tela tendida: elige otra mesa.`, 409);
+    }
+
+    const codigos = rollos.map(r => r.codigo);
+    const filas = await InsumoRollo.findAll({ where: { lote, codigoRollo: codigos }, lock: transaction.LOCK.UPDATE, transaction });
+    if (filas.length !== codigos.length) throw errorPublico('Alguno de los rollos no es de este lote: recarga la página.', 404);
+    const ocupados = filas.filter(r => r.estado !== 'sin_tender');
+    if (ocupados.length) throw errorPublico(`${ocupados.map(r => r.codigoRollo).join(', ')} ya se tendió: recarga la página.`, 409);
+    const idMaterial = filas[0].idMaterial;
+
+    const porCodigo = new Map(filas.map(r => [r.codigoRollo, r]));
+    for (const { codigo, metrajeCm, anchoCm } of rollos) {
+        const rollo = porCodigo.get(codigo);
+        // Sin metros sigue sin medir: se mide al elegirlo en la orden de corte.
+        if (!estaMedido(rollo) && metrajeCm) await medirRollo({ idRollo: rollo.idRollo, idMaterial, metrajeCm, actor, transaction });
+        await InsumoRollo.update({ anchoCm: anchoCm.toFixed(2) }, { where: { idRollo: rollo.idRollo }, transaction });
+    }
+    await tenderRollos({ idMaterial, idsRollo: filas.map(r => r.idRollo), mesa, reposoHoras, actor, transaction, ahora });
+    return { mesa: mesa?.nombre ?? null, rollos: filas.length };
 }
 
 // ── Salida por ajuste ────────────────────────────────────────────────────────────────────
@@ -270,6 +381,8 @@ export async function rollosEnBodega(idMaterial, ahora = new Date()) {
         metrajeCm: estaMedido(r) ? a4(r.metrajeActualCm) : null,
         metrajeInicialCm: estaMedido(r) ? a4(r.metrajeInicialCm) : null,
         pesoKg: r.pesoKg === null ? null : Number(r.pesoKg),
+        // El ancho medido al tender (panel de corte); null si se tendió sin medirlo.
+        anchoCm: r.anchoCm === null || r.anchoCm === undefined ? null : Number(r.anchoCm),
         estado: estadoVisible(r, ahora),
         tendidoEn: r.tendidoEn,
         listoDesde: r.listoDesde,
@@ -290,7 +403,7 @@ export async function datosEtiquetasRollos(ids) {
     const unicos = [...new Set(ids.map(String))].slice(0, ETIQUETAS_POR_PDF_MAX);
     if (!unicos.length) return [];
     const filas = await InsumoRollo.sequelize.query(`
-        SELECT r.idRollo, r.codigoRollo, r.metrajeInicialCm, r.pesoKg, r.createdAt,
+        SELECT r.idRollo, r.codigoRollo, r.lote, r.metrajeInicialCm, r.pesoKg, r.createdAt,
                m.nombre material, a.valor color, o.numeroOrden
         FROM INSUMOS_ROLLOS r
         JOIN MATERIAL m ON m.idMaterial = r.idMaterial
@@ -313,10 +426,11 @@ export async function datosEtiquetasRollos(ids) {
  */
 export const enviarExcelRollos = (res, rollos, nombreArchivo) => enviarExcelCodigos(res, {
     nombreArchivo,
-    columnas: [{ titulo: 'TELA', ancho: 46 }, { titulo: 'CODIGO', ancho: 22 }, { titulo: 'FECHA', ancho: 14 }],
+    columnas: [{ titulo: 'TELA', ancho: 46 }, { titulo: 'CODIGO', ancho: 22 }, { titulo: 'LOTE', ancho: 16 }, { titulo: 'FECHA', ancho: 14 }],
     filas: rollos.map(f => [
         f.color ? `${f.material} · ${f.color}` : f.material,
         codigoEtiquetaRollo(f.codigoRollo, f.numeroOrden),
+        f.lote || '',
         fechaEtiquetaRollo(f.createdAt)
     ])
 });
@@ -336,6 +450,7 @@ export const lineasEtiquetaRollo = (f) => {
     return [
         { texto: f.color ? `${codigo} · ${f.color}` : codigo, tamano: 8.5, negrita: true, alto: 10, recortar: true },
         { texto: `${f.material} · ${medida}`, tamano: 7, alto: 9, recortar: true },
-        { texto: fecha, tamano: 6.5, alto: 8, recortar: true }
+        // El lote en negrita (2026-12-02): es la referencia que el cortador busca en el panel.
+        { texto: f.lote ? `${f.lote} · ${fecha}` : fecha, tamano: f.lote ? 7 : 6.5, negrita: Boolean(f.lote), alto: 8, recortar: true }
     ];
 };

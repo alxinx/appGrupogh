@@ -9,7 +9,7 @@ import {
 } from '../helpers/despachosProveedor.js';
 import { plantillaDespacho, leerExcelDespacho } from '../helpers/excelDespacho.js';
 import { enviarCorreoDelEnlace, enviarDespachoRecibido } from '../helpers/mailPedidoProveedor.js';
-import { broadcast, addClient, removeClient, cuantosClientes } from '../helpers/sseManager.js';
+import { broadcast, abrirCanalSse } from '../helpers/sseManager.js';
 
 // Portal de pedidos de tela para proveedores (CLAUDE.md §6.3). Las reglas viven en
 // helpers/portalProveedor.js; acá solo se recibe, se valida la forma y se responde.
@@ -145,24 +145,8 @@ const datosDespacho = async (orden) => ({
 const MAX_CONEXIONES_POR_ORDEN = 10;
 const VIDA_CANAL_MS = 30 * 60 * 1000;
 export function eventosPedidoPortal(req, res) {
-    const canal = canalPortal(req.ordenPortal.idOrdenCompra);
-    if (cuantosClientes(canal) >= MAX_CONEXIONES_POR_ORDEN) {
-        return res.status(429).json({ success: false, mensaje: 'Hay demasiadas ventanas abiertas con este pedido.' });
-    }
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.flushHeaders();
-    res.write('event: conectado\ndata: {}\n\n');
-
-    addClient(canal, res);
-    const latido = setInterval(() => res.write(': ping\n\n'), 25000);
-    const fin = setTimeout(() => res.end(), VIDA_CANAL_MS);
-    req.on('close', () => {
-        clearInterval(latido);
-        clearTimeout(fin);
-        removeClient(canal, res);
+    return abrirCanalSse(req, res, canalPortal(req.ordenPortal.idOrdenCompra), {
+        maxConexiones: MAX_CONEXIONES_POR_ORDEN, vidaMs: VIDA_CANAL_MS, mensajeLleno: 'Hay demasiadas ventanas abiertas con este pedido.'
     });
 }
 

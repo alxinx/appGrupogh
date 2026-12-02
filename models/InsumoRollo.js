@@ -25,6 +25,12 @@ const InsumoRollo = db.define('INSUMOS_ROLLOS', {
         unique: true
     },
     // NULL mientras el rollo está sin medir: su capa nace al medirlo (medirRollo).
+    // Tela + color de una recepción (LOT-AAAA-NNN): los rollos de una misma línea que
+    // entraron juntos. NULL en los que no vienen de una compra (ajuste de entrada).
+    lote: {
+        type: DataTypes.STRING(20),
+        allowNull: true
+    },
     idCapa: {
         type: DataTypes.UUID,
         allowNull: true,
@@ -64,6 +70,11 @@ const InsumoRollo = db.define('INSUMOS_ROLLOS', {
     },
     // Lo que necesita un rollo sin medir para crear su capa al medirlo: la línea de compra y
     // su costo por rollo, sin IVA y el IVA aparte (como la capa).
+    // El ancho medido al tender (en cm; el portal lo pide en metros).
+    anchoCm: {
+        type: DataTypes.DECIMAL(8, 2),
+        allowNull: true
+    },
     idDetalleOrdenCompra: {
         type: DataTypes.INTEGER,
         allowNull: true,
@@ -85,6 +96,12 @@ const InsumoRollo = db.define('INSUMOS_ROLLOS', {
         type: DataTypes.ENUM('sin_tender', 'tendido', 'en_corte', 'agotado'),
         allowNull: false,
         defaultValue: 'sin_tender'
+    },
+    // La mesa en que está tendido (MESAS_CORTE). NULL si no está tendido o se tendió sin mesa.
+    idMesa: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        references: { model: 'MESAS_CORTE', key: 'idMesa' }
     },
     tendidoEn: {
         type: DataTypes.DATE,

@@ -1,4 +1,5 @@
 import { UniqueConstraintError, Op } from 'sequelize';
+import { avisarPanelCorte } from '../helpers/tableroCorte.js';
 import { Upload } from '@aws-sdk/lib-storage';
 import s3Client from '../config/r2.js';
 import { Material, FichaConfeccion, Familia, Categorias, Provedores, CategoriasDeProvedores, Atributos } from '../models/index.js';
@@ -580,6 +581,7 @@ const ajustarExistenciaInsumo = async (req, res) => {
             const capa = await registrarEntrada({ idMaterial: material.idMaterial, idAtributoColor, cantidad, costoUnitario, origen: 'ajuste', motivo, actor, transaction });
             if (porRollo) await crearRollos({ capa, metrajesCm: [capa.cantidadInicial], actor, transaction });
         });
+        if (porRollo) avisarPanelCorte();
         return res.json({ success: true, mensaje: tipo === 'entrada' ? 'Entrada registrada.' : 'Salida registrada.' });
     } catch (e) {
         if (e.publico) return res.status(e.status || 400).json({ success: false, mensaje: e.message });

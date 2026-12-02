@@ -1,4 +1,5 @@
 import db from '../config/bd.js';
+import { avisarPanelCorte } from '../helpers/tableroCorte.js';
 import {
     OrdenCorte, OrdenCorteReferencia, OrdenCortePieza, OrdenCorteRollo, OrdenCorteEstado,
     FichaConfeccion, FichaConfeccionDxf, Material, InsumoRollo, Atributos, OrdenProduccion, Familia,
@@ -327,6 +328,7 @@ const crearCorte = async (req, res) => {
 
         // El PDF de cada ficha base no se genera acá: se arma la primera vez que alguien lo abre
         // (verFichaPdf). Generarlos en fila hacía esperar ~1 s por ficha nueva.
+        avisarPanelCorte();   // pudo medir rollos
         return res.status(201).json({ success: true, numeroCorte: orden.numeroCorte, url: `${BASE}/${orden.idOrdenCorte}` });
     } catch (e) {
         return fallo(res, e, 'crear', 'No se pudo crear la orden de corte.');
@@ -339,6 +341,7 @@ const registrarCorteHandler = async (req, res) => {
         const { corte, ordenes } = await db.transaction((transaction) => registrarCorte({
             idOrdenCorte: req.params.idOrdenCorte, actor: actorDelPanel(req), idUsuario: req.usuario.idUsuario, transaction
         }));
+        avisarPanelCorte();
         return res.json({
             success: true,
             mensaje: ordenes.length

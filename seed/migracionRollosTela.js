@@ -106,6 +106,9 @@ const migrar = async () => {
 
     const [ins] = await db.query("INSERT IGNORE INTO SECUENCIAS (nombre, valor) VALUES ('rollo_tela', 0)");
     console.log((ins?.affectedRows ?? 0) > 0 ? "✓ SECUENCIAS 'rollo_tela' sembrada en 0" : "· SECUENCIAS 'rollo_tela' ya existe");
+    // Los lotes de recepción (LOT-AAAA-NNN) también son de los rollos; su migración propia es
+    // db:migrar-mesas-corte, pero la secuencia se siembra acá para que exista con los rollos.
+    await db.query("INSERT IGNORE INTO SECUENCIAS (nombre, valor) VALUES ('lote_tela', 0)");
 
     // Telas que ya tenían existencias: una pieza sin tender por capa con saldo.
     const capas = await db.query(`

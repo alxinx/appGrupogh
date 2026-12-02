@@ -328,6 +328,11 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
         const max = capasMaxDe(r);
         return max === null ? '—' : max < 1 ? '<span class="text-rose-600 text-xs font-semibold">No le cabe una capa</span>' : String(max);
     };
+    // El ancho medido al tender, contra el del trazo (2026-12-02): más angosto no se usa; sin
+    // medir se puede usar, con su nota. El servidor revisa lo mismo (anchoMasAngosto).
+    const notaAncho = (r) => (r.anchoCm === null || r.anchoCm === undefined
+        ? '<span class="block text-[11px] text-slate-400">Ancho sin medir</span>'
+        : `<span class="block text-[11px] ${r.anchoCorto ? 'text-rose-600 font-semibold' : 'text-slate-500'}">Ancho ${metros(r.anchoCm)}</span>`);
     const celdaTiene = (r, elegido) => (r.sinMedir
         ? `<span class="inline-flex flex-col items-end gap-0.5">
                <span class="relative">
@@ -336,8 +341,37 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
                    <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-400">m</span>
                </span>
                <span class="text-[11px] text-amber-600 font-semibold">Sin medir${r.pesoKg ? ` · ${num(r.pesoKg, 3)} kg` : ''}</span>
+               ${notaAncho(r)}
            </span>`
-        : metros(r.metrajeCm));
+        : `${metros(r.metrajeCm)}${notaAncho(r)}`);
+
+    // Los tendidos que todavía reposan: no se eligen; se ve cuánto les falta y a qué hora
+    // quedan listos. Se refresca solo cada minuto (repintarReposo), sin tocar la tabla.
+    const faltaPara = (iso) => {
+        const min = Math.max(0, Math.ceil((new Date(iso) - Date.now()) / 60000));
+        const h = Math.floor(min / 60);
+        return h ? `${h} h ${String(min % 60).padStart(2, '0')} min` : `${min} min`;
+    };
+    const listaReposo = () => {
+        const lista = estado.analisis?.enReposo || [];
+        if (!lista.length) return '';
+        return `
+            <div class="mt-5">
+                <p class="text-xs font-bold uppercase tracking-wide text-slate-500 mb-2 flex items-center gap-1.5"><i class="fi fi-rr-hourglass-end" aria-hidden="true"></i> En reposo · todavía no se pueden cortar</p>
+                <ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    ${lista.map(r => `
+                        <li class="rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2 flex items-center justify-between gap-3">
+                            <span class="flex items-center gap-2 min-w-0"><b class="font-mono text-slate-800">${esc(r.codigo)}</b> <span class="text-slate-600 truncate">${chip(r.colorHex, r.color)}</span></span>
+                            <span class="text-right flex-shrink-0">
+                                <span class="block text-sm font-bold text-amber-700 tabular-nums">Falta ${faltaPara(r.listoDesde)}</span>
+                                <span class="block text-[11px] text-slate-500">Listo ${new Date(r.listoDesde).toLocaleString('es-CO', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span>
+                            </span>
+                        </li>`).join('')}
+                </ul>
+            </div>`;
+    };
+    const repintarReposo = () => { const c = $('rollos-en-reposo'); if (c) c.innerHTML = listaReposo(); };
+    setInterval(repintarReposo, 60000);
 
     function pintarRollos() {
         const cont = $('paso-rollos');
@@ -348,7 +382,7 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
             const capas = estado.rollos.get(r.idRollo);
             const sinColor = !r.idAtributoColor;
             const sinTela = !sinColor && !r.sinMedir && r.capasMax < 1;
-            const motivo = sinColor ? 'Sin color' : sinTela ? 'No le cabe una capa' : '';
+            const motivo = sinColor ? 'Sin color' : r.anchoCorto ? 'Más angosto que el trazo' : sinTela ? 'No le cabe una capa' : '';
             const invalido = elegido && !capasValidas(r, capas);
             return `
                 <tr class="border-b border-slate-100 last:border-0 ${elegido ? 'bg-gh-primarySoft/30' : ''} ${motivo ? 'text-slate-400' : ''}" data-rollo="${esc(r.idRollo)}" data-codigo="${esc(r.codigo)}">
@@ -396,7 +430,8 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
             : `<div class="rounded-xl bg-amber-50 border border-amber-100 px-4 py-6 text-center">
                     <p class="text-sm font-semibold text-amber-800">No hay rollos de ${esc(tela.nombre)} listos para cortar.</p>
                     <p class="text-xs text-amber-700 mt-1">${rollosEnReposo ? `${rollosEnReposo} rollo(s) siguen en reposo o sin tender.` : 'No hay rollos en bodega.'} <a class="font-bold underline" href="/admin/insumos/${encodeURIComponent(tela.idMaterial)}">Ir a la tela</a></p>
-               </div>`}`;
+               </div>`}
+            <div id="rollos-en-reposo">${listaReposo()}</div>`;
         pintarTotales();
         $('escanear-rollo')?.addEventListener('keydown', (e) => {
             if (e.key !== 'Enter') return;
@@ -408,6 +443,7 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
             const aviso = (texto, clase) => { estado.escaneo = { texto, clase }; };
             if (!rollo) aviso(`${codigo} no está entre los rollos listos para cortar de esta tela.`, 'text-rose-600');
             else if (!rollo.idAtributoColor) aviso(`${rollo.codigo} no tiene color: no se puede usar.`, 'text-rose-600');
+            else if (rollo.anchoCorto) aviso(`${rollo.codigo} es más angosto que el trazo: no se puede usar.`, 'text-rose-600');
             else if (!rollo.sinMedir && rollo.capasMax < 1) aviso(`A ${rollo.codigo} no le cabe ni una capa del trazo.`, 'text-rose-600');
             else if (estado.rollos.has(rollo.idRollo)) aviso(`${rollo.codigo} ya estaba en el tendido.`, 'text-slate-500');
             else if (rollo.sinMedir) {

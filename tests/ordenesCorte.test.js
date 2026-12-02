@@ -381,3 +381,47 @@ test('un rollo sin medir se elige con sus metros y se mide al crear el corte', a
     assert.equal(Number(capa.cantidadInicial), 1240);
     assert.equal(Number(capa.costoUnitario), 100, '$124.000 del rollo ÷ 1.240 cm');
 });
+
+test('un rollo más angosto que el trazo no se puede usar; uno sin ancho medido sí', async () => {
+    // Decidido con el dueño el 2026-12-02: el ancho se mide al tender (panel de corte).
+    const a = await analizarTrazo(TRAZO);
+    const trazoCm = a.trazo.anchoCm;
+    const con = (cambios) => validarCorte(respuestas({
+        referencias: { [SEUL]: { modo: 'despues', faltanPiezas: true, piezasSueltas: 'excluir' }, [AGATA]: { modo: 'despues', piezasSueltas: null } },
+        rollos: [{ idRollo: rolloBlanco.idRollo, capas: 1 }], ...cambios
+    }), a, usuario.idUsuario);
+
+    await InsumoRollo.update({ anchoCm: (trazoCm - 2).toFixed(2) }, { where: { idRollo: rolloBlanco.idRollo } });
+    const angosto = await analizarTrazo(TRAZO);
+    const enAnalisis = angosto.rollos.find(r => r.idRollo === rolloBlanco.idRollo);
+    assert.equal(enAnalisis.anchoCm, Number((trazoCm - 2).toFixed(2)));
+    assert.equal(enAnalisis.anchoCorto, true);
+    assert.match((await validarCorte(respuestas({
+        referencias: { [SEUL]: { modo: 'despues', faltanPiezas: true, piezasSueltas: 'excluir' }, [AGATA]: { modo: 'despues', piezasSueltas: null } },
+        rollos: [{ idRollo: rolloBlanco.idRollo, capas: 1 }]
+    }), angosto, usuario.idUsuario)).error, /más angosto que el trazo/);
+
+    await InsumoRollo.update({ anchoCm: (trazoCm + 3).toFixed(2) }, { where: { idRollo: rolloBlanco.idRollo } });
+    assert.equal((await analizarTrazo(TRAZO)).rollos.find(r => r.idRollo === rolloBlanco.idRollo).anchoCorto, false);
+
+    await InsumoRollo.update({ anchoCm: null }, { where: { idRollo: rolloBlanco.idRollo } });
+    const sinAncho = (await analizarTrazo(TRAZO)).rollos.find(r => r.idRollo === rolloBlanco.idRollo);
+    assert.equal(sinAncho.anchoCm, null);
+    assert.equal(sinAncho.anchoCorto, false);
+    // A este rollo ya no le cabe una capa (se cortó en un test anterior): solo se revisa que el ancho no lo bloquee.
+    assert.doesNotMatch((await con()).error ?? '', /angosto/);
+});
+
+test('los rollos en reposo salen aparte con cuándo quedan listos', async () => {
+    const [r] = await db.transaction(t => crearRollosSinMedir({
+        detalle: { idMaterial: tela.idMaterial, idAtributoColor: negro.idAtributo, idDetalleOrdenCompra: null },
+        rollos: [{ codigo: null, pesoKg: '20' }], costoRollo: dec(1000), ivaRollo: dec(0), actor: ACTOR, transaction: t
+    }));
+    await db.transaction(t => tenderRollos({ idMaterial: tela.idMaterial, idsRollo: [r.idRollo], actor: ACTOR, transaction: t }));
+    const a = await analizarTrazo(TRAZO);
+    assert.ok(!a.rollos.some(x => x.idRollo === r.idRollo), 'no se puede elegir');
+    const enReposo = a.enReposo.find(x => x.codigo === r.codigoRollo);
+    assert.ok(enReposo, 'sale en la lista de reposo');
+    assert.ok(new Date(enReposo.listoDesde) > new Date(), 'con la hora en que queda listo');
+    assert.equal(enReposo.color, negro.valor);
+});

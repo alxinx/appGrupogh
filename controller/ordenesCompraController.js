@@ -1,4 +1,5 @@
 import { Op, QueryTypes, UniqueConstraintError } from 'sequelize';
+import { avisarPanelCorte } from '../helpers/tableroCorte.js';
 import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
 import path from 'path';
@@ -17,7 +18,7 @@ import { TIPOS_INSUMO, UNIDADES_COMPRA, LIMITES_INSUMO } from '../helpers/insumo
 import { errorPublico } from '../helpers/helpers.js';
 import { dec, a4, convertirRecepcion, factorFijo, UNIDAD_CONSUMO_CORTA, UNIDADES_CONSUMO, CONVERSIONES_FIJAS } from '../helpers/unidadesInsumo.js';
 import { registrarEntrada, recordarPresentacion, presentacionesRecordadas, actorDelPanel } from '../helpers/inventarioInsumos.js';
-import { crearRollos, crearRollosSinMedir, esTelaPorRollo, enviarExcelRollos } from '../helpers/rollosTela.js';
+import { crearRollos, crearRollosSinMedir, esTelaPorRollo, enviarExcelRollos, nuevoLote } from '../helpers/rollosTela.js';
 import { estadoPortalDeOrden, crearEnlacePedido, avisarPortal, MOTIVO_REVOCACION_MAX, DIAS_VIGENCIA_ENLACE } from '../helpers/portalProveedor.js';
 import { enviarCorreoDelEnlace } from '../helpers/mailPedidoProveedor.js';
 import { despachosDeOrden, totalesPorLinea, reubicarRollosBorrador, datosEtiquetasDespacho, lineasEtiquetaDeclarado, seDeclaraEnPortal } from '../helpers/despachosProveedor.js';
@@ -411,6 +412,7 @@ const crearOrdenCompra = async (req, res) => {
         });
 
         // Después del commit (CLAUDE.md §9): el correo nunca tumba la orden ya creada.
+        if (rollos.length) avisarPanelCorte();
         const portal = enlace ? await enviarCorreoDelEnlace({ idOrdenCompra: ordenes[0].idOrdenCompra, enlace }) : null;
         return res.json({
             success: true,
@@ -1016,7 +1018,7 @@ const convertirACompra = async (req, res) => {
 // línea. Una sola consulta. Son los que "Recibir orden" confirma con el interruptor.
 const codigosReservados = async ({ idOrdenCompra, idDetalleOrdenCompra }, transaction) => {
     const filas = await db.query(`
-        SELECT r.idDetalleOrdenCompra, r.codigoRollo, r.pesoKg FROM DESPACHOS_PROVEEDOR_ROLLOS r
+        SELECT r.idDetalleOrdenCompra, r.codigoRollo, r.pesoKg, r.lote FROM DESPACHOS_PROVEEDOR_ROLLOS r
         JOIN DESPACHOS_PROVEEDOR d ON d.idDespacho = r.idDespacho
         LEFT JOIN INSUMOS_ROLLOS i ON i.codigoRollo = r.codigoRollo
         WHERE ${idDetalleOrdenCompra ? 'r.idDetalleOrdenCompra = :idDetalle' : 'd.idOrdenCompra = :idOrden'}
@@ -1025,7 +1027,7 @@ const codigosReservados = async ({ idOrdenCompra, idDetalleOrdenCompra }, transa
         { replacements: { idDetalle: idDetalleOrdenCompra, idOrden: idOrdenCompra }, type: QueryTypes.SELECT, transaction });
     const porLinea = new Map();
     for (const f of filas) {
-        porLinea.set(f.idDetalleOrdenCompra, [...(porLinea.get(f.idDetalleOrdenCompra) || []), { codigo: f.codigoRollo, pesoKg: Number(f.pesoKg) }]);
+        porLinea.set(f.idDetalleOrdenCompra, [...(porLinea.get(f.idDetalleOrdenCompra) || []), { codigo: f.codigoRollo, pesoKg: Number(f.pesoKg), lote: f.lote }]);
     }
     return porLinea;
 };
@@ -1099,8 +1101,8 @@ const recibirEnTransaccion = async ({ orden, lineasBody, req, transaction }) => 
         if (esTelaPorRollo(d.material)) {
             // Pedida por metro o kilo entra en una sola pieza, con el primer código que el
             // operador imprimió del despacho declarado (si hay; si no, uno nuevo).
-            const codigos = (declarados.get(d.idDetalleOrdenCompra) || []).map(r => r.codigo);
-            const rollos = await crearRollos({ capa, metrajesCm: [capa.cantidadInicial], codigos, actor, transaction });
+            const reservados = declarados.get(d.idDetalleOrdenCompra) || [];
+            const rollos = await crearRollos({ capa, metrajesCm: [capa.cantidadInicial], codigos: reservados.map(r => r.codigo), lote: reservados[0]?.lote || await nuevoLote(transaction), actor, transaction });
             rollosCreados.push(...rollos.map(r => ({ idRollo: r.idRollo, codigo: r.codigoRollo })));
         }
         // El contenido confirmado queda como sugerencia para la próxima recepción.
@@ -1159,6 +1161,7 @@ const recibirOrden = async (req, res) => {
             if (!orden) throw errorPublico('Esa orden no existe.', 404);
             return recibirEnTransaccion({ orden, lineasBody: req.body?.lineas, req, transaction });
         });
+        if (recibido.rollos.length) avisarPanelCorte();
         return res.json({ success: true, mensaje: 'Recepción registrada: entró al inventario.', estado: 'recibida', rollos: recibido.rollos });
     } catch (e) {
         if (e.publico) return res.status(e.status || 400).json({ success: false, mensaje: e.message, errores: e.errores });

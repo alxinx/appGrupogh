@@ -503,7 +503,7 @@ const rollosQueLlegan = (cuerpo, declarados) => {
             if (!d) return { error: `el rollo ${String(r.codigo).slice(0, 20)} no está en lo que declaró el proveedor o ya entró: recarga la página.` };
             if (vistos.has(d.codigo)) return { error: `${d.codigo} está dos veces.` };
             vistos.add(d.codigo);
-            rollos.push({ codigo: d.codigo, pesoKg: d.pesoKg });
+            rollos.push({ codigo: d.codigo, pesoKg: d.pesoKg, lote: d.lote ?? null });
             continue;
         }
         const kg = pesoRolloDesdeTexto(r?.pesoKg);

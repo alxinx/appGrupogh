@@ -141,7 +141,7 @@ test('una tela pedida por rollo se recibe confirmando rollos, sin metros', () =>
 
     const ok = recibir([{ codigo: 'R-11', pesoKg: '99' }, { pesoKg: '20,5' }]);
     assert.equal(ok.errores, undefined);
-    assert.deepEqual(ok.datos.lineas[0].rollosSinMedir, [{ codigo: 'R-11', pesoKg: 23.1 }, { codigo: null, pesoKg: '20.5' }]);
+    assert.deepEqual(ok.datos.lineas[0].rollosSinMedir, [{ codigo: 'R-11', pesoKg: 23.1, lote: null }, { codigo: null, pesoKg: '20.5' }]);
     assert.equal(ok.datos.lineas[0].contenido, null);
 
     assert.match(recibir([{ codigo: 'R-99' }]).errores[0].mensaje, /no está en lo que declaró/);

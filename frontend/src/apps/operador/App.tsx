@@ -4,7 +4,7 @@ import { TarjetaAuth } from '../../compartido/TarjetaAuth';
 import { Aviso, Boton } from '../../compartido/formulario';
 import { consultarSesion, type Sesion } from './api';
 import { Ingreso } from './Ingreso';
-import { Inicio } from './Inicio';
+import { Tablero } from './Tablero';
 
 // Portal del operador: la sesión decide la pantalla. La verdad la tiene el servidor
 // (GET /operador/api/sesion); al entrar o salir se vuelve a preguntar en vez de suponer.
@@ -36,6 +36,6 @@ export function App() {
     if (!sesion) return null;
 
     return sesion.usuario
-        ? <Inicio operador={sesion.usuario} alSalir={cargar} />
+        ? <Tablero operador={sesion.usuario} alSalir={cargar} />
         : <Ingreso enlaceOlvido={sesion.enlaceOlvido} alEntrar={cargar} />;
 }

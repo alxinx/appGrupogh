@@ -226,6 +226,8 @@ const pintarFilas = (cont, lineas) => {
                     <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1">
                         ${color}
                         <span class="text-sm font-semibold text-slate-600 tabular-nums">Pedido: ${window.mostrarDecimal(l.cantidad)} ${esc(unidad)}${recibido ? ` · Ya recibido: ${window.mostrarDecimal(recibido)} ${esc(unidad)}` : ''}</span>
+                        ${[...new Set((l.rollosDeclarados || []).map(r => r.lote).filter(Boolean))].map(lote =>
+                            `<span class="font-mono text-xs font-bold text-gh-primaryHover bg-gh-primarySoft border border-pink-200 rounded-md px-2 py-0.5">${esc(lote)}</span>`).join('')}
                     </div>
                 </div>
                 ${l.porRollo ? `

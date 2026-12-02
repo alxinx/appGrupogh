@@ -25,7 +25,7 @@ before(async () => {
     await prepararBaseDePrueba();
     await migrarTablaAppendOnly({ modelo: DespachoProveedorEstado, tabla: 'DESPACHOS_PROVEEDOR_ESTADOS', mensaje: 'DESPACHOS_PROVEEDOR_ESTADOS es append-only: no se edita ni se borra.', argv: [] });
     // El clon de prueba no trae las secuencias: los rollos enviados toman su código R-N de aquí.
-    await db.query("INSERT IGNORE INTO SECUENCIAS (nombre, valor) VALUES ('rollo_tela', 0)");
+    await db.query("INSERT IGNORE INTO SECUENCIAS (nombre, valor) VALUES ('rollo_tela', 0), ('lote_tela', 0)");
     const { idUsuario } = await crearEmpleadoConUsuario();
     proveedor = await Provedores.create({
         razonSocial: 'Telas del Valle', tipoDocumento: 'NIT', taxIdSupplier: String(Date.now()).slice(-10), nombreContacto: 'Carlos',
@@ -273,6 +273,11 @@ test('al enviar, cada rollo toma su código de bodega: el panel lo ve e imprime,
     const panel = await despachosDeOrden(orden.idOrdenCompra, { paraPanel: true });
     const codigos = panel.enviados[0].rollos.map(r => r.codigoRollo);
     assert.ok(codigos.every(c => /^R-\d+$/.test(c)), 'todos con código R-N');
+    // El lote se reserva al enviar: uno por línea (tela + color) del despacho.
+    const lotes = panel.enviados[0].rollos.map(r => r.lote);
+    assert.ok(lotes.every(l => /^LOT-\d{4}-\d{3,}$/.test(l)), 'todos con lote');
+    assert.equal(lotes[0], lotes[1], 'los dos rollos camel comparten lote');
+    assert.notEqual(lotes[0], lotes[2], 'el negro va en otro lote');
     assert.equal(new Set(codigos).size, 3, 'códigos distintos');
 
     const portal = await despachosDeOrden(orden.idOrdenCompra);
@@ -281,13 +286,18 @@ test('al enviar, cada rollo toma su código de bodega: el panel lo ve e imprime,
     // La etiqueta sale solo de lo que ya llegó (2026-12-01): antes de recibir, ninguna.
     assert.equal((await datosEtiquetasDespacho(orden.idOrdenCompra)).length, 0, 'sin recibir no se imprime');
     const actor = { origen: 'panel', idUsuario: null, nombreUsuario: 'test', empleado: null };
+    await db.query("INSERT IGNORE INTO SECUENCIAS (nombre, valor) VALUES ('lote_tela', 0)");
     await db.transaction(async (transaction) => {
         for (const [linea, codigo] of [[lineaCamel, codigos[0]], [lineaCamel, codigos[1]], [lineaNegro, codigos[2]]]) {
-            await crearRollosSinMedir({ detalle: linea, rollos: [{ codigo, pesoKg: '20' }], costoRollo: 1000, ivaRollo: 0, actor, transaction });
+            const lote = panel.enviados[0].rollos.find(r => r.codigoRollo === codigo).lote;
+            await crearRollosSinMedir({ detalle: linea, rollos: [{ codigo, pesoKg: '20', lote }], costoRollo: 1000, ivaRollo: 0, actor, transaction });
         }
     });
     const todas = await datosEtiquetasDespacho(orden.idOrdenCompra);
     assert.equal(todas.length, 3);
+    assert.equal(todas[0].lote, lotes[0], 'la etiqueta lleva el lote');
+    const { InsumoRollo } = await import('../models/index.js');
+    assert.equal((await InsumoRollo.findOne({ where: { codigoRollo: codigos[0] } })).lote, lotes[0], 'el rollo nace en bodega con el lote reservado');
     const una = await datosEtiquetasDespacho(orden.idOrdenCompra, [String(panel.enviados[0].rollos[2].idRolloDeclarado)]);
     assert.deepEqual(una.map(f => f.codigoRollo), [codigos[2]], 'solo la pedida');
     const ajena = await datosEtiquetasDespacho(randomUUID(), [String(panel.enviados[0].rollos[0].idRolloDeclarado)]);

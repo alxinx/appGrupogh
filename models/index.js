@@ -74,6 +74,7 @@ import OrdenProduccionInsumo from './OrdenProduccionInsumo.js'
 import OrdenProduccionInsumoColor from './OrdenProduccionInsumoColor.js'
 import OrdenProduccionEstado from './OrdenProduccionEstado.js'
 import InsumoRollo from './InsumoRollo.js'
+import MesaCorte from './MesaCorte.js'
 import InsumoRolloEstado from './InsumoRolloEstado.js'
 import FichaConfeccionDxfPieza from './FichaConfeccionDxfPieza.js'
 import OrdenCorte from './OrdenCorte.js'
@@ -509,6 +510,8 @@ InsumoRollo.belongsTo(InsumoCapa, { foreignKey: 'idCapa', as: 'capa' });
 Material.hasMany(InsumoRollo, { foreignKey: 'idMaterial', as: 'rollos' });
 InsumoRollo.belongsTo(Material, { foreignKey: 'idMaterial', as: 'material' });
 InsumoRollo.belongsTo(Atributos, { foreignKey: 'idAtributoColor', as: 'color' });
+InsumoRollo.belongsTo(MesaCorte, { foreignKey: 'idMesa', as: 'mesa' });
+MesaCorte.hasMany(InsumoRollo, { foreignKey: 'idMesa', as: 'rollos' });
 InsumoRollo.hasMany(InsumoRolloEstado, { foreignKey: 'idRollo', as: 'cambiosEstado' });
 InsumoRolloEstado.belongsTo(InsumoRollo, { foreignKey: 'idRollo', as: 'rollo' });
 
@@ -739,6 +742,7 @@ export {
   OrdenProduccionInsumoColor,
   OrdenProduccionEstado,
   InsumoRollo,
+  MesaCorte,
   InsumoRolloEstado,
   FichaConfeccionDxfPieza,
   OrdenCorte,

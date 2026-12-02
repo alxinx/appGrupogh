@@ -94,6 +94,7 @@
     "db:migrar-area-operativa": "node ./seed/migracionAreaOperativa.js",
     "db:migrar-precio-por-definir": "node ./seed/migracionPrecioPorDefinir.js",
     "db:migrar-rollo-sin-medir": "node ./seed/migracionRolloSinMedir.js",
+    "db:migrar-mesas-corte": "node ./seed/migracionMesasCorte.js",
     "test": "DB_NAME=grupogh_test DB_HOST=127.0.0.1 REDIS_HOST= node --test --test-concurrency=1 --test-force-exit \"tests/**/*.test.js\""
   },
   "keywords": [

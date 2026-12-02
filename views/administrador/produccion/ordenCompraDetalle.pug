@@ -424,6 +424,9 @@ block contenedor
                                                                         p(class="text-sm font-bold text-slate-800 flex items-center gap-2")
                                                                             i(class="fi fi-rr-scale text-gh-primaryHover")
                                                                             = `Rollos declarados · ${f.nombreMaterial}${f.colorNombre ? ` ${f.colorNombre}` : ''}`
+                                                                            //- El lote se reserva al enviar el despacho (uno por tela + color de cada despacho).
+                                                                            each lote in [...new Set(f.rollos.map(function (r) { return r.lote }).filter(Boolean))]
+                                                                                span(class="font-mono text-xs font-bold text-gh-primaryHover bg-gh-primarySoft border border-pink-200 rounded-md px-2 py-0.5")= lote
                                                                         +exportarEtiquetas(llegaron.length ? `${urlEtiquetas}?ids=${llegaron.map(function (r) { return r.idRolloDeclarado }).join(',')}` : null, llegaron.length ? `Imprimir ${llegaron.length === 1 ? 'la que llegó' : `las ${llegaron.length} que llegaron`}` : 'Imprimir etiquetas', 'btn-secondary', 'Ningún rollo de esta tela ha llegado todavía')
                                                                     div(class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5")
                                                                         each r in f.rollos

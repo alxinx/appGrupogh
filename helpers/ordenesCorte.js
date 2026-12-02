@@ -177,12 +177,19 @@ export async function analizarTrazo(buffer) {
         fichas: todas.map(f => presentarFicha(f, tela.codigoMaterial)),
         // Un rollo sin medir (tela pedida por rollo) se elige igual: sus metros se escriben acá
         // y se mide al crear el corte. Hasta entonces no se sabe cuántas capas le caben.
+        // Ancho (2026-12-02): un rollo más angosto que el trazo no se puede usar (anchoCorto);
+        // uno sin ancho medido sí, con su nota. La regla es anchoMasAngosto, una sola copia.
         rollos: rollos.filter(r => r.estado === 'listo').map(r => ({
             idRollo: r.idRollo, codigo: r.codigo, color: r.color, colorHex: r.colorHex, idAtributoColor: r.idAtributoColor,
-            sinMedir: r.sinMedir, pesoKg: r.pesoKg,
+            sinMedir: r.sinMedir, pesoKg: r.pesoKg, anchoCm: r.anchoCm,
+            anchoCorto: anchoMasAngosto(r.anchoCm, lectura.anchoCm),
             metrajeCm: r.sinMedir ? null : Number(r.metrajeCm),
             capasMax: r.sinMedir ? null : Math.floor(Number(r.metrajeCm) / largo)
         })),
+        // Los tendidos que todavía reposan: no se eligen, pero se ve cuándo quedan listos.
+        enReposo: rollos.filter(r => r.estado === 'en_reposo')
+            .map(r => ({ codigo: r.codigo, color: r.color, colorHex: r.colorHex, listoDesde: r.listoDesde }))
+            .sort((x, y) => new Date(x.listoDesde) - new Date(y.listoDesde)),
         rollosEnReposo: rollos.filter(r => ['en_reposo', 'sin_tender'].includes(r.estado)).length
     };
 }
@@ -190,10 +197,14 @@ export async function analizarTrazo(buffer) {
 /** Lo que ve el navegador del análisis: sin la lectura interna (geometría). */
 export const analisisParaNavegador = (a) => ({
     tela: a.tela, trazo: a.trazo, preguntasEspejo: a.preguntasEspejo, referencias: a.referencias,
-    fichas: a.fichas, rollos: a.rollos, rollosEnReposo: a.rollosEnReposo,
+    fichas: a.fichas, rollos: a.rollos, enReposo: a.enReposo, rollosEnReposo: a.rollosEnReposo,
     // Las piezas tal como vienen, para que la pantalla calcule con helpers/trazo.js.
     piezas: a.lectura.piezas.map(({ estilo, nombre, talla, porPrenda, areaCm2 }) => ({ estilo, nombre, talla, porPrenda, areaCm2 }))
 });
+
+/** ¿El rollo es más angosto que el trazo? Sin ancho medido no se sabe: no lo bloquea. */
+export const anchoMasAngosto = (anchoRolloCm, anchoTrazoCm) =>
+    anchoRolloCm !== null && anchoRolloCm !== undefined && Number(anchoRolloCm) < Number(anchoTrazoCm);
 
 // ── Validación ───────────────────────────────────────────────────────────────────────────
 
@@ -311,6 +322,9 @@ export async function validarCorte(body, analisis, idUsuario) {
         if (vistos.has(idRollo)) return { error: `${rollo.codigo} está dos veces.` };
         vistos.add(idRollo);
         if (!rollo.idAtributoColor) return { error: `${rollo.codigo} no tiene color: las prendas salen del color del rollo.` };
+        if (anchoMasAngosto(rollo.anchoCm, analisis.trazo.anchoCm)) {
+            return { error: `${rollo.codigo} mide ${(rollo.anchoCm / 100).toLocaleString('es-CO')} m de ancho: es más angosto que el trazo (${(analisis.trazo.anchoCm / 100).toLocaleString('es-CO')} m).` };
+        }
         // Sin medir: los metros que se escriben ahora son su medida (se mide al crear el corte).
         let medido = rollo;
         if (rollo.sinMedir) {
