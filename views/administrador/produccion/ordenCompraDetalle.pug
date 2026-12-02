@@ -10,6 +10,44 @@ block contenedor
     include ../../components/selectBuscable.pug
     include ../../components/modalInsumoOrden.pug
     include ../../components/modalRecepcionOrden.pug
+    include ../../components/notaPrecioPorDefinir.pug
+
+    //- "Recibir y verificar": bajo la conciliación cuando el proveedor ya declaró su despacho,
+    //- o en el resumen si no. Una sola copia del botón (src/js/ordenCompraDetalle.js lo escucha).
+    mixin botonRecibirOrden()
+        p(class="text-xs text-slate-400") Registra lo que de verdad llegó; entra al inventario de insumos.
+        button#btn-recibir-orden(type="button" class="btn btn-danger justify-center py-3")
+            i(class="fi fi-rr-scale text-sm")
+            | Recibir y verificar
+
+    //- "Imprimir etiquetas" de los rollos que llegaron: un botón con sus dos salidas en un
+    //- desplegable (details, cerrado al tocar afuera en ordenCompraDetalle.js): la lista en PDF
+    //- (una etiqueta por página, ?format implícito) y los códigos en Excel (la planilla del
+    //- listado de inventario, ?format=excel). Sin `url` (nada llegó) va apagado.
+    mixin exportarEtiquetas(url, texto, clase, motivoApagado)
+        if url
+            - const urlExcel = `${url}${url.includes('?') ? '&' : '?'}format=excel`
+            details(class="relative" data-menu-etiquetas)
+                summary(class=`btn ${clase} btn-sm text-xs whitespace-nowrap list-none cursor-pointer [&::-webkit-details-marker]:hidden`)
+                    i(class="fi fi-rr-barcode-read text-xs")
+                    = texto
+                    i(class="fi fi-rr-angle-small-down text-xs")
+                div(class="absolute right-0 top-[calc(100%+6px)] w-60 bg-white rounded-xl shadow-lg border border-slate-100 py-1.5 z-20 text-left")
+                    a(href=urlExcel download class="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50")
+                        i(class="fi fi-rr-file-excel w-4 text-[#217346]")
+                        span
+                            | Código en Excel
+                            span(class="block text-[11px] font-normal text-slate-400") Tela, código y fecha
+                    a(href=url target="_blank" rel="noopener" class="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50")
+                        i(class="fi fi-rr-file-pdf w-4 text-red-500")
+                        span
+                            | Lista en PDF
+                            span(class="block text-[11px] font-normal text-slate-400") Una etiqueta por página, para la impresora
+        else
+            button(type="button" disabled title=motivoApagado class=`btn ${clase} btn-sm text-xs whitespace-nowrap opacity-50 cursor-not-allowed`)
+                i(class="fi fi-rr-barcode-read text-xs")
+                = texto
+                i(class="fi fi-rr-angle-small-down text-xs")
 
     //- Historial de movimientos: va a la derecha, o bajo las notas cuando la conciliación
     //- ocupa todo el ancho arriba (así las dos columnas quedan parejas).
@@ -313,10 +351,10 @@ block contenedor
                                                 span(class=`table-badge ${c.coinciden === c.calificadas ? 'table-badge-active' : 'table-badge-pending'}`)
                                                     span(class="table-badge-dot")
                                                     = `${c.coinciden} de ${c.calificadas} ${c.calificadas === 1 ? 'ítem coincide' : 'ítems coinciden'}`
-                                            if c.conCodigo
-                                                a(href=urlEtiquetas target="_blank" rel="noopener" class="btn btn-danger btn-sm text-xs whitespace-nowrap")
-                                                    i(class="fi fi-rr-barcode-read text-xs")
-                                                    = `Imprimir ${c.conCodigo} ${c.conCodigo === 1 ? 'etiqueta' : 'etiquetas'}`
+                                            //- La etiqueta se imprime solo de los rollos que ya llegaron (2026-12-01):
+                                            //- hasta confirmar al menos uno en "Recibir y verificar", el botón va apagado.
+                                            if c.recibidos || c.rollosDeclarados
+                                                +exportarEtiquetas(c.recibidos ? urlEtiquetas : null, c.recibidos ? `Imprimir ${c.recibidos} ${c.recibidos === 1 ? 'etiqueta' : 'etiquetas'}` : 'Imprimir etiquetas', 'btn-danger', 'Se habilita cuando confirmes en «Recibir y verificar» al menos un rollo que llegó')
                                     div(class="overflow-x-auto")
                                         table(class="w-full text-sm")
                                             thead
@@ -365,12 +403,12 @@ block contenedor
                                                             else
                                                                 span(class="table-badge bg-sky-50 text-sky-700 border-sky-200")= `${f.porcentaje}%`
                                                         td(class="py-3.5 px-3 text-right whitespace-nowrap")
-                                                            p(class="font-mono text-slate-700")= pesos(f.valorUnitario)
+                                                            p(class="font-mono text-slate-700")= precioOPorDefinir(f.valorUnitario, pesos)
                                                             if f.valorKg !== null
                                                                 p(class="font-mono text-[11px] text-slate-400")= `(${pesos(f.valorKg)}/kg declarado)`
                                                             else if f.valorKgVaria
                                                                 p(class="font-mono text-[11px] text-slate-400") (varía por kilo)
-                                                        td(class="py-3.5 px-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap")= pesos(f.valorTotal)
+                                                        td(class="py-3.5 px-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap")= precioOPorDefinir(f.valorTotal, pesos)
                                                         td(class="py-3.5 pl-3 pr-6 text-right")
                                                             if conRollos
                                                                 button(type="button" data-desglose=f.idDetalleOrdenCompra aria-expanded="false" aria-controls=`desglose-${f.idDetalleOrdenCompra}`
@@ -378,7 +416,7 @@ block contenedor
                                                                     span(data-texto) Ver rollos
                                                                     i(class="fi fi-rr-angle-small-down text-xs transition-transform")
                                                     if conRollos
-                                                        - const conCodigo = f.rollos.filter(function (r) { return r.codigoRollo })
+                                                        - const llegaron = f.rollos.filter(function (r) { return r.recibido })
                                                         tr(id=`desglose-${f.idDetalleOrdenCompra}` class="hidden border-b border-slate-100 bg-slate-50/60")
                                                             td(colspan="9" class="px-6 py-4")
                                                                 div(class="rounded-xl border border-slate-200 bg-white p-4 flex flex-col gap-3")
@@ -386,11 +424,7 @@ block contenedor
                                                                         p(class="text-sm font-bold text-slate-800 flex items-center gap-2")
                                                                             i(class="fi fi-rr-scale text-gh-primaryHover")
                                                                             = `Rollos declarados · ${f.nombreMaterial}${f.colorNombre ? ` ${f.colorNombre}` : ''}`
-                                                                        if conCodigo.length
-                                                                            a(href=`${urlEtiquetas}?ids=${conCodigo.map(function (r) { return r.idRolloDeclarado }).join(',')}` target="_blank" rel="noopener"
-                                                                                class="btn btn-secondary btn-sm text-xs whitespace-nowrap")
-                                                                                i(class="fi fi-rr-print text-xs")
-                                                                                = `Imprimir las ${conCodigo.length} de esta tela`
+                                                                        +exportarEtiquetas(llegaron.length ? `${urlEtiquetas}?ids=${llegaron.map(function (r) { return r.idRolloDeclarado }).join(',')}` : null, llegaron.length ? `Imprimir ${llegaron.length === 1 ? 'la que llegó' : `las ${llegaron.length} que llegaron`}` : 'Imprimir etiquetas', 'btn-secondary', 'Ningún rollo de esta tela ha llegado todavía')
                                                                     div(class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5")
                                                                         each r in f.rollos
                                                                             div(class="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2.5 flex items-center justify-between gap-3")
@@ -400,15 +434,21 @@ block contenedor
                                                                                 div(class="flex items-center gap-1.5 flex-shrink-0")
                                                                                     if r.codigoRollo
                                                                                         span(class="font-mono text-xs font-semibold text-slate-600 bg-slate-200/70 rounded px-1.5 py-0.5")= r.codigoRollo
-                                                                                        a(href=`${urlEtiquetas}?ids=${r.idRolloDeclarado}` target="_blank" rel="noopener" title=`Imprimir la etiqueta de ${r.codigoRollo}` aria-label=`Imprimir la etiqueta de ${r.codigoRollo}`
-                                                                                            class="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-500 flex items-center justify-center hover:text-gh-primaryHover hover:border-gh-primary transition-colors")
-                                                                                            i(class="fi fi-rr-print text-xs")
+                                                                                        if r.recibido
+                                                                                            span(class="table-badge table-badge-active") Llegó
+                                                                                            a(href=`${urlEtiquetas}?ids=${r.idRolloDeclarado}` target="_blank" rel="noopener" title=`Imprimir la etiqueta de ${r.codigoRollo}` aria-label=`Imprimir la etiqueta de ${r.codigoRollo}`
+                                                                                                class="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-500 flex items-center justify-center hover:text-gh-primaryHover hover:border-gh-primary transition-colors")
+                                                                                                i(class="fi fi-rr-print text-xs")
+                                                                                        else
+                                                                                            button(type="button" disabled title=`${r.codigoRollo} no ha llegado: su etiqueta se imprime al recibirlo` aria-label=`Etiqueta de ${r.codigoRollo}: disponible al recibirlo`
+                                                                                                class="w-7 h-7 rounded-lg border border-slate-200 bg-slate-50 text-slate-300 flex items-center justify-center cursor-not-allowed")
+                                                                                                i(class="fi fi-rr-print text-xs")
                                                                     p(class="text-xs text-slate-500 text-right")
                                                                         | Total declarado: 
                                                                         strong(class="text-slate-800")= `${kgTxt(f.kg)} kg`
                                                                         if c.firmantes.length
                                                                             |  · Firmó #{c.firmantes.join(', ')}
-                                                                        |  · Al recibir, cada rollo se pesa y se mide.
+                                                                        |  · Al recibir se confirma cada rollo; se mide al cortarlo.
                                             tfoot
                                                 tr(class="bg-slate-50 border-t border-slate-200 text-sm")
                                                     td(colspan="3" class="py-3.5 pl-6 pr-3 text-slate-600")
@@ -421,6 +461,11 @@ block contenedor
                                                     td(class="py-3.5 px-3 text-right font-mono text-xs text-slate-500") Subtotal
                                                     td(class="py-3.5 px-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap")= pesos(orden.subtotal)
                                                     td
+                                    //- Con despacho declarado, recibir va bajo la conciliación: se verifica
+                                    //- contra lo que se acaba de leer.
+                                    if permiteRecibir
+                                        div(class="px-6 py-4 border-t border-slate-100 flex flex-wrap items-center justify-end gap-x-4 gap-y-2")
+                                            +botonRecibirOrden()
 
                             div(class="col-span-12 grid grid-cols-1 lg:grid-cols-[1fr_380px] gap-4 items-start")
 
@@ -464,7 +509,7 @@ block contenedor
                                                                 th(class="py-2 font-semibold text-right")
                                                     tbody#tabla-lineas-orden
                                                         each l, i in lineas
-                                                            tr(class="border-b border-slate-100" data-uid=l.idDetalleOrdenCompra data-origen="existente" data-valor-total=l.valorTotal data-rollos=l.unidadCompra === 'rollo' ? l.cantidad : 0)
+                                                            tr(class="border-b border-slate-100" data-uid=l.idDetalleOrdenCompra data-origen="existente" data-valor-total=l.valorTotal data-sin-precio=l.valorUnitario === null ? '' : false data-rollos=l.unidadCompra === 'rollo' ? l.cantidad : 0)
                                                                 td(class="py-3 pr-3 text-slate-400 tabular-nums")= i + 1
                                                                 td(class="py-3 pr-3")
                                                                     p(class="font-semibold text-slate-800")= l.nombreMaterial
@@ -484,8 +529,8 @@ block contenedor
                                                                             = c
                                                                     else
                                                                         span(class="text-slate-400") —
-                                                                td(class="py-3 pr-3 text-right tabular-nums")= `$ ${Math.round(l.valorUnitario).toLocaleString('es-CO')}`
-                                                                td(class="py-3 pr-3 text-right font-semibold tabular-nums")= `$ ${Math.round(l.valorTotal).toLocaleString('es-CO')}`
+                                                                td(class="py-3 pr-3 text-right tabular-nums")= precioOPorDefinir(l.valorUnitario, (n) => `$ ${Math.round(n).toLocaleString('es-CO')}`)
+                                                                td(class="py-3 pr-3 text-right font-semibold tabular-nums")= precioOPorDefinir(l.valorTotal, (n) => `$ ${Math.round(n).toLocaleString('es-CO')}`)
                                                                 if permiteEditarLineas
                                                                     td(class="py-3 text-right")
                                                                         div(class="flex items-center justify-end gap-2.5")
@@ -627,13 +672,11 @@ block contenedor
                                                 span#resumen-total(class="font-mono text-3xl font-black text-gh-primaryHover tabular-nums")= `$ ${Math.round(orden.total).toLocaleString('es-CO')}`
                                                 span(class="font-mono text-xs font-bold text-gh-primaryHover/70") COP
                                             if kgDeclarados
-                                                p(class="text-xs text-gh-primaryHover/80") El precio es el de la orden. Al recibir, cada rollo se pesa y se mide.
-                                        if permiteRecibir
-                                            div(class="flex flex-col gap-1.5")
-                                                button#btn-recibir-orden(type="button" class="btn btn-danger w-full justify-center py-3")
-                                                    i(class="fi fi-rr-scale text-sm")
-                                                    | Recibir y verificar
-                                                p(class="text-xs text-slate-400 text-center") Registra lo que de verdad llegó; entra al inventario de insumos.
+                                                p(class="text-xs text-gh-primaryHover/80") El precio es el de la orden. Al recibir se confirma cada rollo; se mide al cortarlo.
+                                        +notaPrecioPorDefinir(sinPrecio)
+                                        if permiteRecibir && !conciliacionArriba
+                                            div(class="flex flex-col-reverse gap-1.5 items-stretch text-center")
+                                                +botonRecibirOrden()
 
                                     //- ── COTIZACIÓN: PEDIDA TAMBIÉN A ──────────────────────────
                                     if hermanas.length

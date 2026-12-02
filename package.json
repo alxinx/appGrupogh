@@ -7,6 +7,10 @@
     "start": "nodemon index.js",
     "css": "tailwindcss -i ./public/css/input.css -o ./public/css/output.css --watch",
     "js": "webpack",
+    "front:build": "tsc -p frontend && vite build",
+    "front:watch": "vite build --watch",
+    "front:dev": "vite",
+    "front:tipos": "tsc -p frontend",
     "db:importar": "node ./seed/seeder.js -i",
     "db:ver-productos": "node ./seed/limpiarProductos.js",
     "db:limpiar-productos": "node ./seed/limpiarProductos.js --borrar",
@@ -88,6 +92,8 @@
     "db:migrar-rollos-tela": "node ./seed/migracionRollosTela.js",
     "db:migrar-ordenes-corte": "node seed/migracionOrdenesCorte.js",
     "db:migrar-area-operativa": "node ./seed/migracionAreaOperativa.js",
+    "db:migrar-precio-por-definir": "node ./seed/migracionPrecioPorDefinir.js",
+    "db:migrar-rollo-sin-medir": "node ./seed/migracionRolloSinMedir.js",
     "test": "DB_NAME=grupogh_test DB_HOST=127.0.0.1 REDIS_HOST= node --test --test-concurrency=1 --test-force-exit \"tests/**/*.test.js\""
   },
   "keywords": [
@@ -126,6 +132,8 @@
     "pdfkit": "^0.17.2",
     "pug": "^3.0.3",
     "qrcode": "^1.5.4",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
     "sanitize-html": "^2.17.0",
     "sequelize": "^6.37.7",
     "sharp": "^0.35.3",
@@ -138,7 +146,12 @@
     ]
   },
   "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
     "daisyui": "^5.5.14",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.0",
     "webpack": "^5.104.1",
     "webpack-cli": "^6.0.1"
   }

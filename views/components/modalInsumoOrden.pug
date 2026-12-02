@@ -43,7 +43,7 @@ mixin modalInsumoOrden(materiales, colores, altaInsumo, presentaciones)
                         select#li-material.field-text.appearance-none.pr-10
                             option(value="") Selecciona un insumo...
                             each m in materiales
-                                option(value=m.idMaterial data-unidad=m.unidadCompra || '' data-consumo=m.unidadConsumo data-tipo=m.tipo data-nombre=m.nombre data-codigo=m.codigoMaterial data-imagen=m.imagenUrl || m.icono data-sin-foto=m.imagenUrl ? false : '' data-requiere-color=m.requiereColor ? '' : false)= `${m.nombre} · código ${m.codigoMaterial}`
+                                option(value=m.idMaterial data-unidad=m.unidadCompra || '' data-consumo=m.unidadConsumo data-tipo=m.tipo data-nombre=m.nombre data-codigo=m.codigoMaterial data-imagen=m.imagenUrl || m.icono data-sin-foto=m.imagenUrl ? false : '' data-requiere-color=m.requiereColor ? '' : false data-precio-opcional=m.precioOpcional ? '' : false)= `${m.nombre} · código ${m.codigoMaterial}`
                         span(class="select-icon")
                             i(class="fi-rr-chevron-double-down")
                     p#error-li-material(class="label-error text-xs hidden")
@@ -89,10 +89,12 @@ mixin modalInsumoOrden(materiales, colores, altaInsumo, presentaciones)
                             span#li-unidad-suffix(class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400")
                         p#error-li-cantidad(class="label-error text-xs hidden")
                     div(class="col-span-6 flex flex-col gap-1")
-                        label(class="label label-required" for="li-valorUnitario") Valor unitario
+                        label#li-valorUnitario-label(class="label label-required" for="li-valorUnitario") Valor unitario
                         div(class="relative")
                             span(class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm") $
                             input#li-valorUnitario(type="text" inputmode="numeric" autocomplete="off" placeholder="0" class="field-text pl-6")
+                        //- Materia prima: el precio es opcional (lo pone el proveedor). src/js/modalLineaInsumo.js
+                        p#li-valor-ayuda(class="text-xs text-slate-500 hidden") Opcional: si lo dejas vacío, lo pone el proveedor con su valor por kilo.
                         p#error-li-valorUnitario(class="label-error text-xs hidden")
 
                 //- Dos colores o más: una fila por color, cada una con su propia

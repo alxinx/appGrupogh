@@ -70,6 +70,17 @@ export const avisoConfirmacion = ({ variante, icono, badge, contexto = '' }) => 
     confirmButtonText: 'Entendido'
 });
 
+/**
+ * Interruptor (switch) del panel, rosa de marca al prenderse. `atributos` va tal cual en el
+ * <input type="checkbox"> (id, data-*, checked, disabled): quien lo llama escapa lo suyo. Va
+ * dentro de un <label> para que todo el renglón lo prenda.
+ */
+export const interruptorHtml = (atributos = '') => `
+            <span class="relative inline-flex items-center flex-shrink-0">
+                <input type="checkbox" class="sr-only peer" ${atributos}>
+                <span class="w-9 h-5 bg-slate-200 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-gh-primary peer-focus-visible:ring-2 peer-focus-visible:ring-gh-primary peer-focus-visible:ring-offset-2 peer-disabled:opacity-60"></span>
+            </span>`;
+
 export const filaConfirmacion = ({ icono, fondo, color, titulo, sub, derecha = '' }) => `
     <div class="gh-conf-item">
         <div class="gh-conf-item-icono" style="background:${fondo};color:${color};">

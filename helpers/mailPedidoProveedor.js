@@ -1,5 +1,5 @@
 import { SOPORTE_EMAIL, WHATSAPP_URL } from '../config/marca.js';
-import { money } from './formatMoney.js';
+import { money, precioOPorDefinir } from './formatMoney.js';
 import {
     plantillaMarca, ICONO_CORREO, filaCorreo, tarjetaCorreo, datosCorreo, avisoCorreo,
     tablaProductosCorreo, botonCorreo, botonContactoCorreo, fmtFechaCorta
@@ -38,6 +38,10 @@ export function construirHtmlPedidoProveedor({ pedido, url, reenvio = false }) {
             valorUnidad: l.valorUnitario,
             subTotal: l.valorTotal
         })))),
+        // Materia prima pedida sin precio: el proveedor la cotiza con su valor por kilo al despachar.
+        ...(pedido.lineas.some(l => l.valorUnitario === null)
+            ? [filaCorreo(avisoCorreo('Precios por definir', 'Las telas marcadas "Por definir" las cotizas tú: escribe tu valor por kilo en cada rollo cuando registres el despacho.'))]
+            : []),
         filaCorreo(botonCorreo(url, 'Ver mi pedido'), { arriba: 26 }),
         filaCorreo(avisoCorreo('Este enlace es solo para ti', `
             Quien lo tenga puede ver este pedido, así que no lo reenvíes.
@@ -64,7 +68,7 @@ export function construirHtmlPedidoProveedor({ pedido, url, reenvio = false }) {
 /** Texto plano del mismo correo, para los clientes que no muestran HTML. */
 function textoPedidoProveedor({ pedido, url }) {
     const lineas = pedido.lineas.map(l =>
-        `- ${l.material}${l.color ? ` (${l.color.nombre})` : ''}: ${cantidadTexto(l.cantidad, l.unidad)} a $${money(l.valorUnitario)}`);
+        `- ${l.material}${l.color ? ` (${l.color.nombre})` : ''}: ${cantidadTexto(l.cantidad, l.unidad)} a ${precioOPorDefinir(l.valorUnitario)}`);
     return [
         `Hola, ${pedido.proveedor.contacto || pedido.proveedor.razonSocial}.`,
         `Te enviamos la orden de compra ${pedido.numeroOrden} de ${pedido.comprador}.`,

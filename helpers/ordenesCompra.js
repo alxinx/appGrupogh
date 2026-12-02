@@ -1,9 +1,9 @@
 import { Op } from 'sequelize';
-import { Atributos, Material, Provedores, OrdenesCompraHistorial } from '../models/index.js';
+import { Atributos, Material, Provedores, OrdenesCompra, DetallesOrdenCompra, OrdenesCompraHistorial } from '../models/index.js';
 import { round2 } from './formatMoney.js';
 import { cantidadValida, resolverContenido, dec } from './unidadesInsumo.js';
-import { esTelaPorRollo, metrajesDesdeMetros, ROLLOS_POR_LINEA_MAX, METRAJE_ROLLO_MAX_M } from './rollosTela.js';
-import { presentarMaterial, UNIDADES_COMPRA } from './insumos.js';
+import { esTelaPorRollo, ROLLOS_POR_LINEA_MAX, PESO_ROLLO_MAX_KG, pesoRolloDesdeTexto } from './rollosTela.js';
+import { presentarMaterial, UNIDADES_COMPRA, seDeclaraEnPortal } from './insumos.js';
 import { materialesConColor } from './inventarioInsumos.js';
 
 // Orden de compra de insumos (admin/insumos/compra). Una sola fuente para la validación
@@ -90,10 +90,10 @@ export const materialesDisponibles = async () => {
     });
     const pidenColor = await materialesQuePidenColor(materiales);
     return materiales.map(m => {
-        const { imagenUrl, icono } = presentarMaterial(m);
+        const { imagenUrl, icono, precioOpcional } = presentarMaterial(m);
         return {
             idMaterial: m.idMaterial, codigoMaterial: m.codigoMaterial, nombre: m.nombre, tipo: m.tipo,
-            unidadCompra: m.unidadCompra, unidadConsumo: m.unidadConsumo, imagenUrl, icono,
+            unidadCompra: m.unidadCompra, unidadConsumo: m.unidadConsumo, imagenUrl, icono, precioOpcional,
             requiereColor: pidenColor.has(m.idMaterial)
         };
     });
@@ -205,8 +205,14 @@ export const validarLineaOrden = async (linea = {}) => {
         errores.unidadCompra = 'Elige una presentación de la lista.';
     }
 
-    const valorUnitario = enteroPositivo(linea.valorUnitario);
-    if (valorUnitario === null) errores.valorUnitario = 'El valor unitario debe ser mayor a 0.';
+    // La materia prima puede ir SIN precio (seDeclaraEnPortal, helpers/insumos.js): lo pone el
+    // proveedor con su valor por kilo al despachar, o se escribe al recibir. Si se escribe,
+    // tiene que ser mayor a 0 igual que en cualquier otra línea.
+    const valorVacio = String(linea.valorUnitario ?? '').trim() === '';
+    const valorUnitario = valorVacio ? null : enteroPositivo(linea.valorUnitario);
+    if (valorUnitario === null && !(valorVacio && seDeclaraEnPortal(material))) {
+        errores.valorUnitario = 'El valor unitario debe ser mayor a 0.';
+    }
 
     let idAtributoColor = null;
     const colorTxt = String(linea.idAtributoColor ?? '').trim();
@@ -228,7 +234,7 @@ export const validarLineaOrden = async (linea = {}) => {
 
     if (Object.keys(errores).length) return { errores };
 
-    const valorTotal = round2(cantidad * valorUnitario);
+    const valorTotal = valorUnitario === null ? null : round2(cantidad * valorUnitario);
     return {
         datos: {
             idMaterial: material.idMaterial,
@@ -247,11 +253,61 @@ export const validarLineaOrden = async (linea = {}) => {
 // Suma las líneas ya validadas (ver validarLineaOrden) en los totales de la cabecera.
 // round2 en cada paso, nunca al final sobre una suma ya arrastrando error de punto
 // flotante — mismo patrón que storeControllers.js (_round2 por línea).
+// Una línea con precio POR DEFINIR (valorTotal null) no suma: el total de la orden es el de
+// lo que ya tiene precio, y la pantalla avisa cuántas líneas faltan (lineasSinPrecio).
 export const calcularTotalesOrden = (lineasValidas, porcentajeIva = IVA_PORCENTAJE_DEFECTO) => {
-    const subtotal = round2(lineasValidas.reduce((acc, l) => acc + l.valorTotal, 0));
+    const subtotal = round2(lineasValidas.reduce((acc, l) => acc + (Number(l.valorTotal) || 0), 0));
     const valorIva = round2(subtotal * (Number(porcentajeIva) / 100));
     const total = round2(subtotal + valorIva);
     return { subtotal, valorIva, total };
+};
+
+/** Cuántas líneas tienen el precio por definir (materia prima sin valor todavía). */
+export const lineasSinPrecio = (lineas) => lineas.filter(l => l.valorUnitario === null || l.valorUnitario === undefined).length;
+
+/** Totales de la orden recalculados sobre lo que de verdad está en la base, nunca sobre el navegador. */
+export const totalesDesdeBase = async (idOrdenCompra, porcentajeIva, transaction) => {
+    const lineas = await DetallesOrdenCompra.findAll({ where: { idOrdenCompra }, attributes: ['valorTotal'], transaction, raw: true });
+    return calcularTotalesOrden(lineas, porcentajeIva);
+};
+
+/** Recalcula y guarda los totales de la cabecera (dentro de la transacción del llamador). */
+export const actualizarTotalesOrden = async (orden, transaction) => {
+    const totales = await totalesDesdeBase(orden.idOrdenCompra, orden.porcentajeIva, transaction);
+    await OrdenesCompra.update(totales, { where: { idOrdenCompra: orden.idOrdenCompra }, transaction });
+    return totales;
+};
+
+/**
+ * Fija el precio de una línea que lo tenía POR DEFINIR. Update condicionado a que siga en
+ * NULL (CLAUDE.md §9): si alguien ya lo puso, no se pisa. Devuelve si lo fijó.
+ */
+export const fijarPrecioLinea = async (detalle, valorUnitario, transaction) => {
+    const [filas] = await DetallesOrdenCompra.update(
+        { valorUnitario, valorTotal: round2(Number(detalle.cantidad) * valorUnitario) },
+        { where: { idDetalleOrdenCompra: detalle.idDetalleOrdenCompra, valorUnitario: { [Op.is]: null } }, transaction }
+    );
+    return filas > 0;
+};
+
+/**
+ * Precio de la línea según el valor por kilo que el proveedor declaró en sus rollos
+ * (decidido con el dueño el 2026-12-01). Solo se puede traducir cuando la línea se pidió:
+ *  - por kilo: el promedio del valor por kilo, ponderado por el peso de cada rollo;
+ *  - por rollo: lo que cobra por los rollos declarados (Σ peso × valor) entre cuántos son.
+ * Por metro (u otra presentación) el kilo no se traduce —el portal no pide metros—: null, y el
+ * precio se escribe al recibir. Solo cuentan los rollos que traen valor. En pesos enteros.
+ */
+export const precioDesdeRollos = (unidadCompra, rollos) => {
+    const conValor = rollos.filter(r => Number(r.valorKg) > 0 && Number(r.pesoKg) > 0);
+    if (!conValor.length) return null;
+    const cobrado = conValor.reduce((acc, r) => acc.plus(dec(r.pesoKg).times(dec(r.valorKg))), dec(0));
+    let precio = null;
+    if (unidadCompra === 'kg') precio = cobrado.div(conValor.reduce((acc, r) => acc.plus(dec(r.pesoKg)), dec(0)));
+    else if (unidadCompra === 'rollo') precio = cobrado.div(conValor.length);
+    if (!precio) return null;
+    const entero = precio.toDecimalPlaces(0).toNumber();
+    return entero > 0 ? entero : null;
 };
 
 // Cabecera de la orden: proveedor(es), tipo, fechas, notas. El estado y los totales los
@@ -433,6 +489,30 @@ export const validarColorNuevo = async (body = {}) => {
 // insumos, y una cotización todavía no es una compra (se convierte primero, convertirACompra).
 export const permiteRecibirOrden = (orden) => orden.tipo === 'orden_compra' && orden.estado !== 'cancelada';
 
+// Los rollos que llegan de una línea por rollo: los declarados que se confirmaron (por código,
+// con los kilos del despacho) y los que no venían en él (con los kilos escritos).
+const rollosQueLlegan = (cuerpo, declarados) => {
+    if (!Array.isArray(cuerpo) || !cuerpo.length) return { error: 'confirma los rollos que llegaron.' };
+    if (cuerpo.length > ROLLOS_POR_LINEA_MAX) return { error: `máximo ${ROLLOS_POR_LINEA_MAX} rollos por recepción.` };
+    const porCodigo = new Map(declarados.map(d => [d.codigo, d]));
+    const vistos = new Set();
+    const rollos = [];
+    for (const r of cuerpo) {
+        if (r?.codigo !== undefined && r?.codigo !== null) {
+            const d = porCodigo.get(String(r.codigo));
+            if (!d) return { error: `el rollo ${String(r.codigo).slice(0, 20)} no está en lo que declaró el proveedor o ya entró: recarga la página.` };
+            if (vistos.has(d.codigo)) return { error: `${d.codigo} está dos veces.` };
+            vistos.add(d.codigo);
+            rollos.push({ codigo: d.codigo, pesoKg: d.pesoKg });
+            continue;
+        }
+        const kg = pesoRolloDesdeTexto(r?.pesoKg);
+        if (!kg) return { error: `escribe los kilos de cada rollo que no venía en el despacho (mayor a 0, hasta ${PESO_ROLLO_MAX_KG} kg).` };
+        rollos.push({ codigo: null, pesoKg: kg.toString() });
+    }
+    return { rollos };
+};
+
 // Recepción de una orden = entrada al inventario de insumos (PLAN_COSTEO_PRODUCCION.md §2).
 // Es ACUMULATIVA: cada recepción dice cuánto llega AHORA de cada línea, se suma a lo ya
 // recibido y entra como su propia capa de inventario (con su costo). Corregir hacia abajo
@@ -443,7 +523,13 @@ export const permiteRecibirOrden = (orden) => orden.tipo === 'orden_compra' && o
 // presentación no tiene conversión fija a la unidad de consumo, `contenido` (cuánto trae
 // cada una). Whitelist contra las líneas reales (CLAUDE.md §12): un id ajeno se ignora.
 // `detalles` trae cada línea con su `material` (unidadConsumo).
-export const validarRecepcionOrden = (body = {}, detalles = []) => {
+//
+// Tela pedida POR ROLLO (decidido con el dueño el 2026-12-01): no se miden al recibir. Llega
+// `rollos`: [{ codigo }] por cada rollo declarado por el proveedor que se confirmó con el
+// interruptor (sus kilos los pone el despacho, nunca el navegador) y [{ pesoKg }] por cada
+// uno que no venía en el despacho. `declarados`: Map idDetalle → [{ codigo, pesoKg }], los
+// rollos declarados de esa línea que todavía no entraron (codigosReservados).
+export const validarRecepcionOrden = (body = {}, detalles = [], declarados = new Map()) => {
     const porId = new Map(detalles.map(d => [d.idDetalleOrdenCompra, d]));
     const vistas = new Set();
     const cuerpoLineas = Array.isArray(body.lineas) ? body.lineas : [];
@@ -463,21 +549,30 @@ export const validarRecepcionOrden = (body = {}, detalles = []) => {
         }
         if (llega.eq(0)) continue;   // de esta línea no llegó nada ahora
 
-        // Tela comprada por rollo: cada rollo con su metraje (en metros, como su etiqueta),
-        // porque no miden igual. Lo que entra es la suma; el contenido "por rollo" queda como
-        // el promedio, solo de referencia (helpers/rollosTela.js).
+        // Línea con precio por definir (materia prima sin valor y sin el del proveedor): se
+        // escribe ahora, porque de él sale el costo del inventario y nunca entra a $0
+        // (decidido con el dueño el 2026-12-01).
+        let valorUnitario = null;
+        if (detalle.valorUnitario === null) {
+            valorUnitario = enteroPositivo(l?.valorUnitario);
+            if (valorUnitario === null) {
+                errores.push({ idDetalleOrdenCompra: id, mensaje: `${detalle.nombreMaterial}: escribe su valor unitario (mayor a 0); la línea no tiene precio y de él sale el costo del inventario.` });
+                continue;
+            }
+        }
+
+        // Tela comprada por rollo: entra cada rollo confirmado, SIN MEDIR (helpers/rollosTela.js).
         if (detalle.unidadCompra === 'rollo' && esTelaPorRollo(detalle.material)) {
-            if (!llega.isInteger() || llega.gt(ROLLOS_POR_LINEA_MAX)) {
-                errores.push({ idDetalleOrdenCompra: id, mensaje: `${detalle.nombreMaterial}: los rollos se reciben enteros (máximo ${ROLLOS_POR_LINEA_MAX}).` });
+            const r = rollosQueLlegan(l?.rollos, declarados.get(id) || []);
+            if (r.error) {
+                errores.push({ idDetalleOrdenCompra: id, mensaje: `${detalle.nombreMaterial}: ${r.error}` });
                 continue;
             }
-            const metrajesCm = metrajesDesdeMetros(l?.rollos);
-            if (!metrajesCm || metrajesCm.length !== llega.toNumber()) {
-                errores.push({ idDetalleOrdenCompra: id, mensaje: `${detalle.nombreMaterial}: escribe los metros de cada uno de los ${llega.toNumber()} rollos (mayor a 0, hasta ${METRAJE_ROLLO_MAX_M.toLocaleString('es-CO')} m).` });
+            if (!llega.eq(r.rollos.length)) {
+                errores.push({ idDetalleOrdenCompra: id, mensaje: `${detalle.nombreMaterial}: llegan ${r.rollos.length} rollo(s) confirmados, no ${llega.toString()}.` });
                 continue;
             }
-            const totalCm = metrajesCm.reduce((s2, m) => s2.plus(m), dec(0));
-            lineas.push({ detalle, llega, contenido: totalCm.div(llega), fijo: false, metrajesCm, totalCm });
+            lineas.push({ detalle, llega, contenido: null, fijo: false, rollosSinMedir: r.rollos, valorUnitario });
             continue;
         }
 
@@ -487,7 +582,7 @@ export const validarRecepcionOrden = (body = {}, detalles = []) => {
             contenidoCrudo: l?.contenido
         });
         if (r.error) errores.push({ idDetalleOrdenCompra: id, mensaje: `${detalle.nombreMaterial}: ${r.error}` });
-        else lineas.push({ detalle, llega, contenido: r.contenido, fijo: r.fijo });
+        else lineas.push({ detalle, llega, contenido: r.contenido, fijo: r.fijo, valorUnitario });
     }
 
     if (!errores.length && !lineas.length) errores.push({ mensaje: 'Escribe cuánto llegó de al menos un insumo.' });

@@ -13,6 +13,7 @@ import {
     datosEtiquetasDespacho
 } from '../helpers/despachosProveedor.js';
 import { plantillaDespacho, leerExcelDespacho } from '../helpers/excelDespacho.js';
+import { crearRollosSinMedir } from '../helpers/rollosTela.js';
 import { migrarTablaAppendOnly } from '../seed/tablaAppendOnly.js';
 
 // Portal de proveedores, entrega 2 (2026-11-25): el proveedor declara rollo por rollo lo que
@@ -277,6 +278,14 @@ test('al enviar, cada rollo toma su código de bodega: el panel lo ve e imprime,
     const portal = await despachosDeOrden(orden.idOrdenCompra);
     assert.ok(portal.enviados[0].rollos.every(r => !('codigoRollo' in r) && !('idRolloDeclarado' in r)), 'el portal no recibe código ni id');
 
+    // La etiqueta sale solo de lo que ya llegó (2026-12-01): antes de recibir, ninguna.
+    assert.equal((await datosEtiquetasDespacho(orden.idOrdenCompra)).length, 0, 'sin recibir no se imprime');
+    const actor = { origen: 'panel', idUsuario: null, nombreUsuario: 'test', empleado: null };
+    await db.transaction(async (transaction) => {
+        for (const [linea, codigo] of [[lineaCamel, codigos[0]], [lineaCamel, codigos[1]], [lineaNegro, codigos[2]]]) {
+            await crearRollosSinMedir({ detalle: linea, rollos: [{ codigo, pesoKg: '20' }], costoRollo: 1000, ivaRollo: 0, actor, transaction });
+        }
+    });
     const todas = await datosEtiquetasDespacho(orden.idOrdenCompra);
     assert.equal(todas.length, 3);
     const una = await datosEtiquetasDespacho(orden.idOrdenCompra, [String(panel.enviados[0].rollos[2].idRolloDeclarado)]);

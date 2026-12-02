@@ -198,7 +198,7 @@ block contenedor
 
                                         //- Datos para la ventana "Ajustar existencia" (src/js/insumoPerfil.js).
                                         if puede('Insumos', 'EDIT')
-                                            - const datosAjusteJson = JSON.stringify({ idMaterial: material.idMaterial, unidad: inventario.unidad, colores: inventario.colores, porRollo: porRollo, rollos: rollos.filter(function (r) { return r.estado !== 'en_corte'; }).map(function (r) { return { idRollo: r.idRollo, codigo: r.codigo, color: r.color, metrajeCm: r.metrajeCm }; }) }).replace(/</g, '\\u003c')
+                                            - const datosAjusteJson = JSON.stringify({ idMaterial: material.idMaterial, unidad: inventario.unidad, colores: inventario.colores, porRollo: porRollo, rollos: rollos.filter(function (r) { return r.estado !== 'en_corte' && !r.sinMedir; }).map(function (r) { return { idRollo: r.idRollo, codigo: r.codigo, color: r.color, metrajeCm: r.metrajeCm }; }) }).replace(/</g, '\\u003c')
                                             script#datos-ajuste-existencia(type="application/json")!= datosAjusteJson
 
 
@@ -261,9 +261,15 @@ block contenedor
                                                                                 span(class="w-2.5 h-2.5 rounded-full ring-1 ring-black/10" style=`background:${r.colorHex || '#ccc'}`)
                                                                             = r.color || '—'
                                                                     td(class="py-2.5 pr-3 text-right tabular-nums text-slate-700")
-                                                                        = metros(r.metrajeCm)
-                                                                        if Number(r.metrajeCm) < Number(r.metrajeInicialCm)
-                                                                            span(class="block text-[11px] text-slate-400")= `de ${metros(r.metrajeInicialCm)}`
+                                                                        //- Tela pedida por rollo: entra sin medir, con los kilos del proveedor; se mide al cortarla.
+                                                                        if r.sinMedir
+                                                                            span(class="text-[11px] font-bold text-amber-600") Sin medir
+                                                                            if r.pesoKg
+                                                                                span(class="block text-[11px] text-slate-400")= `${r.pesoKg.toLocaleString('es-CO', { maximumFractionDigits: 3 })} kg`
+                                                                        else
+                                                                            = metros(r.metrajeCm)
+                                                                            if Number(r.metrajeCm) < Number(r.metrajeInicialCm)
+                                                                                span(class="block text-[11px] text-slate-400")= `de ${metros(r.metrajeInicialCm)}`
                                                                     td(class="py-2.5 pr-3")
                                                                         span(class=`text-[11px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${claseRollo[r.estado] || ''}`)= etiquetaEstadoRollo[r.estado]
                                                                         if r.estado === 'en_reposo'
@@ -414,8 +420,8 @@ block contenedor
                                                                 span(class=`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap flex-shrink-0 ${h.estadoClase}`)= h.estadoEtiqueta
                                                             p(class="text-xs text-slate-400")= `${h.numeroOrden} · ${h.fecha} · ${h.cantidad.toLocaleString('es-CO')} ${h.unidad}`
                                                         div(class="text-right flex-shrink-0")
-                                                            p(class="text-sm font-bold text-slate-800 tabular-nums")= `$${h.total.toLocaleString('es-CO')}`
-                                                            p(class="text-xs text-slate-400 tabular-nums")= `$${h.precioUnit.toLocaleString('es-CO')} / ${h.unidad}`
+                                                            p(class="text-sm font-bold text-slate-800 tabular-nums")= h.totalTexto
+                                                            p(class="text-xs text-slate-400 tabular-nums")= `${h.precioTexto} / ${h.unidad}`
                                             else
                                                 p(class="px-5 py-6 text-center text-sm text-slate-400") Todavía no hay compras confirmadas de este insumo.
 

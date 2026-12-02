@@ -7,6 +7,10 @@ import { errorPublico } from './helpers.js';
 import { siguienteNumero } from './secuencias.js';
 import { codigoEtiquetaRollo } from './etiquetaCodigo.js';
 import { dec, a4 } from './unidadesInsumo.js';
+import { seDeclaraEnPortal } from './insumos.js';
+import { precioDesdeRollos, fijarPrecioLinea, actualizarTotalesOrden } from './ordenesCompra.js';
+import { money } from './formatMoney.js';
+import { PESO_ROLLO_MAX_KG, DECIMALES_PESO_ROLLO } from './rollosTela.js';
 
 // Despacho que el proveedor declara en el portal (entrega 2, CLAUDE.md §6.3). Única copia de
 // las reglas: el navegador recibe LIMITES_DESPACHO y valida con lo mismo mientras se escribe,
@@ -64,8 +68,8 @@ export async function reubicarRollosBorrador({ idOrdenCompra, idsQuitadas, trans
 
 export const LIMITES_DESPACHO = {
     maxRollos: 500,          // por despacho
-    maxPesoKg: 150,          // un rollo de tela de más de 150 kg no se carga a mano
-    decimalesPeso: 3,
+    maxPesoKg: PESO_ROLLO_MAX_KG,   // helpers/rollosTela.js: el mismo tope al recibir
+    decimalesPeso: DECIMALES_PESO_ROLLO,
     maxMetros: 2000,
     decimalesMetros: 2,
     maxCodigo: 40,
@@ -105,14 +109,9 @@ function numeroPositivo(valor, { maximo, decimales, nombre }) {
     return { valor: d.toFixed(decimales) };
 }
 
-/** Las líneas de la orden en las que el proveedor puede declarar rollos: las telas. */
-/**
- * Qué se declara rollo por rollo en el portal (decidido con el dueño el 2026-11-26): toda
- * MATERIA PRIMA —las telas que se gastan en cm, las que se compran por kilo (Rib, Burda…) y
- * Blonda—. Los insumos (argollas, cierres, elásticos) solo se muestran. No es la regla del
- * inventario de rollos (esTelaPorRollo, helpers/rollosTela.js), que sigue siendo solo telas en cm.
- */
-export const seDeclaraEnPortal = (material) => material?.tipo === 'materia_prima';
+// Qué se declara en el portal: vive en helpers/insumos.js (también decide qué línea de una
+// orden puede ir sin precio); se reexporta acá, donde lo importan el portal y el controlador.
+export { seDeclaraEnPortal };
 
 export const lineasDeclarables = (detalles) => detalles.filter(d => seDeclaraEnPortal(d.material));
 
@@ -325,6 +324,19 @@ export async function enviarDespacho({ idOrdenCompra, firmadoPor, confirmo, razo
     const enOrden = [...despacho.rollos].sort((a, b) => a.idDetalleOrdenCompra - b.idDetalleOrdenCompra || a.consecutivo - b.consecutivo);
     await reservarCodigosRollos(enOrden.map(r => r.idRolloDeclarado), transaction);
 
+    // Una línea de materia prima que GH pidió SIN precio toma el valor por kilo que el
+    // proveedor declaró en sus rollos (decidido con el dueño el 2026-12-01). Si GH sí puso
+    // precio, se respeta el de GH: el del proveedor solo se compara.
+    const preciosFijados = [];
+    for (const linea of lineasDeclarables(orden.detalles)) {
+        if (linea.valorUnitario !== null) continue;
+        const precio = precioDesdeRollos(linea.unidadCompra, despacho.rollos.filter(r => r.idDetalleOrdenCompra === linea.idDetalleOrdenCompra));
+        if (precio && await fijarPrecioLinea(linea, precio, transaction)) {
+            preciosFijados.push(`${linea.nombreMaterial} a $${money(precio)} por ${linea.unidadCompra === 'kg' ? 'kilo' : 'rollo'}`);
+        }
+    }
+    if (preciosFijados.length) await actualizarTotalesOrden(orden, transaction);
+
     const resumen = resumenRollos(despacho.rollos);
     await DespachoProveedorEstado.create({
         idDespacho: despacho.idDespacho, accion: 'enviado',
@@ -338,7 +350,8 @@ export async function enviarDespacho({ idOrdenCompra, firmadoPor, confirmo, razo
     await OrdenesCompraHistorial.create({
         idOrdenCompra,
         accion: 'despacho_proveedor',
-        resumen: cortar(`El proveedor envió el despacho ${despacho.numero} desde el portal: ${resumen}. Firmó ${firma.valor}.`, 500),
+        resumen: cortar(`El proveedor envió el despacho ${despacho.numero} desde el portal: ${resumen}. Firmó ${firma.valor}.`
+            + (preciosFijados.length ? ` Precio tomado de su valor por kilo: ${preciosFijados.join('; ')}.` : ''), 500),
         idUsuario: null,
         usuarioNombre: cortar(`Proveedor · ${razonSocial} (portal)`, 150)
     }, { transaction });
@@ -354,15 +367,19 @@ export const ETIQUETAS_DESPACHO_MAX = 300;
  * Los rollos declarados de una orden que ya tienen código (despachos enviados), para su
  * etiqueta: todos, o solo `ids` en ese orden. Una sola consulta (CLAUDE.md §7).
  */
+// Solo de rollos que YA llegaron (decidido con el dueño el 2026-12-01): la etiqueta se
+// imprime después de confirmar el rollo en "Recibir y verificar", cuando su código ya está
+// en bodega (INSUMOS_ROLLOS). Uno que no llegó no tiene etiqueta.
 export async function datosEtiquetasDespacho(idOrdenCompra, ids = []) {
     const filtro = [...new Set(ids.map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, ETIQUETAS_DESPACHO_MAX);
     const filas = await db.query(`
-        SELECT r.idRolloDeclarado, r.codigoRollo, r.consecutivo, r.pesoKg, d.numero numeroDespacho,
+        SELECT r.idRolloDeclarado, r.codigoRollo, r.consecutivo, r.pesoKg, d.numero numeroDespacho, i.createdAt,
                l.nombreMaterial material, a.valor color, o.numeroOrden
         FROM DESPACHOS_PROVEEDOR_ROLLOS r
         JOIN DESPACHOS_PROVEEDOR d ON d.idDespacho = r.idDespacho
         JOIN DETALLES_ORDEN_COMPRA l ON l.idDetalleOrdenCompra = r.idDetalleOrdenCompra
         JOIN ORDENES_COMPRA o ON o.idOrdenCompra = d.idOrdenCompra
+        JOIN INSUMOS_ROLLOS i ON i.codigoRollo = r.codigoRollo
         LEFT JOIN ATRIBUTOS a ON a.idAtributo = l.idAtributoColor
         WHERE d.idOrdenCompra = :idOrdenCompra AND d.estado = 'enviado' AND r.codigoRollo IS NOT NULL
               ${filtro.length ? 'AND r.idRolloDeclarado IN (:ids)' : ''}

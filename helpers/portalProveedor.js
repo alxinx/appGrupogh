@@ -8,6 +8,7 @@ import { RE_EMAIL } from './registroWeb.js';
 import { errorPublico } from './helpers.js';
 import { registrarMovimientoOrden, ESTADOS_ORDEN } from './ordenesCompra.js';
 import { a4 } from './unidadesInsumo.js';
+import { numeroONull } from './formatMoney.js';
 import { UNIDAD_COMPRA_CORTA } from './insumos.js';
 import { seDeclaraEnPortal, rollosPedidos } from './despachosProveedor.js';
 import { CIFRADO_DISPONIBLE, cifrar, descifrar } from './cifrado.js';
@@ -246,8 +247,9 @@ export function presentarPedidoProveedor(orden) {
             unidad: d.unidadCompra,
             // La etiqueta corta viaja hecha: la página no guarda su propia copia de la lista.
             unidadCorta: UNIDAD_COMPRA_CORTA[d.unidadCompra] || d.unidadCompra,
-            valorUnitario: Number(d.valorUnitario),
-            valorTotal: Number(d.valorTotal),
+            // null = precio por definir: lo pone el proveedor con su valor por kilo al despachar.
+            valorUnitario: numeroONull(d.valorUnitario),
+            valorTotal: numeroONull(d.valorTotal),
             cantidadRecibida: num(d.cantidadRecibida),
             // Solo en la materia prima se declaran rollos (seDeclaraEnPortal, helpers/despachosProveedor.js).
             declarable: seDeclaraEnPortal(d.material),

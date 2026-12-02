@@ -4,7 +4,7 @@ import bwipjs from 'bwip-js';
 import { formatearFecha } from '../helpers/helpers.js';
 import db from '../config/bd.js';
 import { Op } from 'sequelize';
-import ExcelJS from 'exceljs';
+import { enviarExcelCodigos } from '../helpers/excelCodigos.js';
 import {
     bloquearYValidarPacks, registrarEnvio, registrarRechazo, TrasladoRechazadoError,
     ESTADOS_PACK_TRASLADABLE_DOSIFICACION, agruparInsidencias, vistaHistorial, INCLUDE_INSIDENCIA, esOrigenProduccion
@@ -536,39 +536,13 @@ const imprimirEtiquetasLote = async (req, res) => {
         // consulta de arriba — lo único distinto es el formato de salida, igual que en
         // `imprimirEtiquetaSKU` del listado de productos.
         if (req.query.format === 'excel') {
-            res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-            res.setHeader('Content-Disposition', `attachment; filename="etiquetas_${rotulo}.xlsx"`);
-
-            // Streaming sobre la respuesta, nunca el archivo entero en memoria (§11).
-            const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: res, useStyles: true, useSharedStrings: false });
-            wb.creator = 'Grupo GH';
-            wb.created = new Date();
-
-            const ws = wb.addWorksheet('CODIGOS');
-            ws.columns = [
-                { key: 'lote',   width: 18 },
-                { key: 'codigo', width: 26 }
-            ];
-
-            const encabezado = ws.addRow({ lote: 'NRO LOTE', codigo: 'CODIGO' });
-            encabezado.font = { bold: true };
-            encabezado.commit();
-
-            for (const pack of packs) {
-                // El lote sale de cada bulto y no del parámetro: así la misma planilla sirve
-                // para un lote solo y para la dosificación entera.
-                const fila = ws.addRow({ lote: `Lote - ${pack.numLote}`, codigo: pack.codigoEtiqueta });
-                // El código va como texto: uno de solo dígitos perdería los ceros a la
-                // izquierda si Excel lo tomara por número. (El lote ya es texto por el
-                // rótulo "Lote - ", pero se declara igual para no depender de eso.)
-                fila.getCell('lote').numFmt = '@';
-                fila.getCell('codigo').numFmt = '@';
-                fila.getCell('lote').alignment = { horizontal: 'left' };
-                fila.commit();
-            }
-
-            await ws.commit();
-            await wb.commit();
+            // El lote sale de cada bulto y no del parámetro: así la misma planilla sirve para
+            // un lote solo y para la dosificación entera (helpers/excelCodigos.js).
+            await enviarExcelCodigos(res, {
+                nombreArchivo: `etiquetas_${rotulo}.xlsx`,
+                columnas: [{ titulo: 'NRO LOTE', ancho: 18 }, { titulo: 'CODIGO', ancho: 26 }],
+                filas: packs.map(pack => [`Lote - ${pack.numLote}`, pack.codigoEtiqueta])
+            });
             return;
         }
 

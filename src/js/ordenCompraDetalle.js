@@ -2,7 +2,7 @@ import { opcionesConfirmacion, cabeceraConfirmacion, activarVerificacionCodigo }
 import { campoCodigoEmpleado, codigoRequerido } from './codigoCajitas.js';
 import { escaparHtml as esc } from './escaparHtml.js';
 import { initFechaInput } from './fechaInput.js';
-import { iniciarModalLineaInsumo, UNIDAD_ETIQUETA, aPayloadLinea } from './modalLineaInsumo.js';
+import { iniciarModalLineaInsumo, UNIDAD_ETIQUETA, aPayloadLinea, textoPrecio, pintarSinPrecio } from './modalLineaInsumo.js';
 import { pedirRecepcion, avisoRecepcion } from './recepcionOrden.js';
 
 // Detalle/edición de UNA orden de compra o cotización ya creada
@@ -68,7 +68,9 @@ if (form) {
     // el texto formateado de la celda.
     const lineasExistentesBase = Array.from(tabla.querySelectorAll('tr[data-origen="existente"]')).map(tr => ({
         idDetalleOrdenCompra: Number(tr.dataset.uid),
-        valorTotal: Number(tr.dataset.valorTotal),
+        // Sin precio (materia prima por definir) el servidor no pinta data-valor-total: suma 0.
+        valorTotal: Number(tr.dataset.valorTotal) || 0,
+        sinPrecio: tr.dataset.sinPrecio !== undefined,
         rollos: Number(tr.dataset.rollos) || 0
     }));
     let idsLineasEliminar = [];
@@ -88,7 +90,9 @@ if (form) {
         const subtotalExistente = lineasExistentesBase
             .filter(l => !idsLineasEliminar.includes(l.idDetalleOrdenCompra))
             .reduce((acc, l) => acc + l.valorTotal, 0);
-        const subtotalNuevas = lineasNuevas.reduce((acc, l) => acc + l.valorTotal, 0);
+        const subtotalNuevas = lineasNuevas.reduce((acc, l) => acc + (l.valorTotal ?? 0), 0);
+        pintarSinPrecio(lineasExistentesBase.filter(l => l.sinPrecio && !idsLineasEliminar.includes(l.idDetalleOrdenCompra)).length
+            + lineasNuevas.filter(l => l.valorUnitario === null).length);
         const subtotal = round2(subtotalExistente + subtotalNuevas);
         const valorIva = PORCENTAJE_IVA > 0 ? round2(subtotal * (PORCENTAJE_IVA / 100)) : 0;
         const total = round2(subtotal + valorIva);
@@ -120,7 +124,7 @@ if (form) {
         tr.className = 'border-b border-slate-100';
         tr.dataset.uid = l.uid;
         tr.dataset.origen = 'nueva';
-        tr.dataset.valorTotal = l.valorTotal;
+        tr.dataset.valorTotal = l.valorTotal ?? '';
         tr.innerHTML = `
             <td class="py-3 pr-3 text-slate-400 tabular-nums"></td>
             <td class="py-3 pr-3">
@@ -130,8 +134,8 @@ if (form) {
             </td>
             <td class="py-3 pr-3 text-center tabular-nums">${l.cantidad.toLocaleString('es-CO')} ${esc(UNIDAD_ETIQUETA[l.unidadCompra] || '')}</td>
             <td class="py-3 pr-3 text-xs text-slate-600 leading-relaxed">${caracTexto}</td>
-            <td class="py-3 pr-3 text-right tabular-nums">${money(l.valorUnitario)}</td>
-            <td class="py-3 pr-3 text-right font-semibold tabular-nums">${money(l.valorTotal)}</td>
+            <td class="py-3 pr-3 text-right tabular-nums">${textoPrecio(l.valorUnitario, money)}</td>
+            <td class="py-3 pr-3 text-right font-semibold tabular-nums">${textoPrecio(l.valorTotal, money)}</td>
             <td class="py-3 text-right">
                 <div class="flex items-center justify-end gap-2.5">
                     <button type="button" data-editar-linea="${l.uid}" class="text-slate-300 hover:text-gh-primaryHover transition-colors cursor-pointer">
@@ -381,7 +385,7 @@ if (form) {
         document.getElementById('btn-recibir-orden')?.addEventListener('click', async () => {
             const recepcion = await pedirRecepcion(lineasRecibir);
             if (!recepcion) return;
-            const payloadLineas = recepcion.map(r => ({ idDetalleOrdenCompra: r.clave, cantidadLlega: r.cantidadLlega, contenido: r.contenido, rollos: r.rollos }));
+            const payloadLineas = recepcion.map(r => ({ idDetalleOrdenCompra: r.clave, cantidadLlega: r.cantidadLlega, contenido: r.contenido, rollos: r.rollos, valorUnitario: r.valorUnitario }));
 
             const CODIGO_ID = 'oc-recibir-codigo';
             const ESTADO_ID = 'oc-recibir-estado';
@@ -463,4 +467,19 @@ document.getElementById('card-conciliacion')?.addEventListener('click', (ev) => 
     };
     notas.addEventListener('input', pintar);
     pintar();
+})();
+
+// ── "Imprimir etiquetas": desplegable con Lista en PDF / Código en Excel ────────────────
+// Es un <details> (abre y cierra solo, con teclado incluido); acá solo se cierra al tocar
+// afuera, al elegir una opción o con Escape, y se deja uno abierto a la vez.
+(function () {
+    const menus = () => document.querySelectorAll('details[data-menu-etiquetas]');
+    if (!menus().length) return;
+    const cerrar = (excepto) => menus().forEach(m => { if (m !== excepto) m.open = false; });
+    document.addEventListener('click', (e) => {
+        const menu = e.target.closest('details[data-menu-etiquetas]');
+        if (menu && e.target.closest('a')) { menu.open = false; return; }
+        cerrar(menu);
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') cerrar(null); });
 })();

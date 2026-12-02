@@ -10,9 +10,9 @@ const redireccion = (rol)=>{
         return '/store'
 
     }else if(rol === 'OPERADOR'){
-        // Personal de corte: su portal (routes/operadorRoutes.js). En producción también
-        // tiene subdominio propio, operador.grupogh.co (config/marca.js OPERADOR_URL).
-        return '/operador/inicio'
+        // Personal de corte: su portal, una app de React (routes/operadorRoutes.js). En
+        // producción también tiene subdominio propio, operador.grupogh.co (config/marca.js).
+        return '/operador/'
     }
     return null
 }

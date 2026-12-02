@@ -21,6 +21,7 @@ import { verificarTrasladosExpirados } from "./controller/storeControllers.js";
 import { cargarContadoresAdmin } from './middlewares/adminMenuMiddleware.js';
 import { tituloLista } from './helpers/textoLista.js';
 import { AREAS_OPERATIVAS, ETIQUETA_AREA_OPERATIVA } from './helpers/empleados.js';
+import { precioOPorDefinir } from './helpers/formatMoney.js';
 
 
 dotenv.config();
@@ -60,6 +61,8 @@ app.locals.tiposCuentaBancaria = TIPOS_CUENTA_BANCARIA;
 app.locals.tiposLlaveBreb = TIPOS_LLAVE_BREB;
 app.locals.formatosNumeroCuenta = FORMATOS_NUMERO_CUENTA;
 // Sub-áreas de un operario, en el orden del ENUM de EMPLEADOS (formulario de Personal).
+// Un precio que puede faltar (materia prima en una orden de compra): el monto o "Por definir".
+app.locals.precioOPorDefinir = precioOPorDefinir;
 app.locals.areasOperativas = AREAS_OPERATIVAS.map(codigo => ({ codigo, nombre: ETIQUETA_AREA_OPERATIVA[codigo] || codigo }));
 
 // Conexión a la Base de Datos

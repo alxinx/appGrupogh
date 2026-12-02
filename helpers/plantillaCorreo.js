@@ -1,5 +1,5 @@
 import { COLORES_CORREO as C, LOGO_URL, BILLWARE_URL } from '../config/marca.js';
-import { money } from './formatMoney.js';
+import { money, precioOPorDefinir } from './formatMoney.js';
 
 // La estructura de TODOS los correos de la webapp (plantillaMarca) y sus piezas, más los
 // formatos de fecha. Antes convivían tres diseños: plantillaSimple() para los avisos, uno
@@ -146,8 +146,8 @@ function filaProducto(item, idx) {
             </tr></table>
         </td>
         <td style="padding:14px 0;border-bottom:1px solid #ece8f3;text-align:right;font-family:Helvetica,Arial,sans-serif;font-size:13.5px;">${item.cantidad}</td>
-        <td style="padding:14px 0;border-bottom:1px solid #ece8f3;text-align:right;font-family:Helvetica,Arial,sans-serif;font-size:13.5px;">$${money(item.valorUnidad)}</td>
-        <td style="padding:14px 0;border-bottom:1px solid #ece8f3;text-align:right;font-family:Helvetica,Arial,sans-serif;font-size:13.5px;font-weight:700;">$${money(item.subTotal)}</td>
+        <td style="padding:14px 0;border-bottom:1px solid #ece8f3;text-align:right;font-family:Helvetica,Arial,sans-serif;font-size:13.5px;">${precioOPorDefinir(item.valorUnidad)}</td>
+        <td style="padding:14px 0;border-bottom:1px solid #ece8f3;text-align:right;font-family:Helvetica,Arial,sans-serif;font-size:13.5px;font-weight:700;">${precioOPorDefinir(item.subTotal)}</td>
     </tr>`;
 }
 

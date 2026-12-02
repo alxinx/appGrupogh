@@ -1,6 +1,6 @@
 import { escaparHtml as esc } from './escaparHtml.js';
 import { UNIDAD_ETIQUETA } from './modalLineaInsumo.js';
-import { opcionesConfirmacion, cabeceraConfirmacion } from './modalConfirmacion.js';
+import { opcionesConfirmacion, cabeceraConfirmacion, interruptorHtml } from './modalConfirmacion.js';
 
 // Ventana "Recibir orden" (views/components/modalRecepcionOrden.pug): cuánto llega de cada
 // línea y, si su presentación no tiene conversión fija a la unidad de consumo (bolsa →
@@ -9,10 +9,16 @@ import { opcionesConfirmacion, cabeceraConfirmacion } from './modalConfirmacion.
 //
 // `pedirRecepcion(lineas)` abre la ventana y resuelve con el arreglo para el servidor
 // ([{ clave, cantidadLlega, contenido, rollos? }], en el orden de `lineas`) o con null si se
-// cancela. Una línea con `porRollo` (tela comprada por rollo) pide los metros de cada rollo y
-// devuelve `rollos` (metros, uno por rollo) en vez de `contenido`.
-// Cada línea trae: clave, nombreMaterial, colorNombre, cantidad, unidadCompra,
+// cancela. Una línea con `porRollo` (tela comprada por rollo) NO pide metros (decidido con el
+// dueño el 2026-12-01): muestra cada rollo que declaró el proveedor (`rollosDeclarados`:
+// código impreso y kilos) con un interruptor para confirmar que llegó, y deja agregar los que
+// no venían en el despacho con sus kilos. Devuelve `rollos`: [{ codigo }] o [{ pesoKg }].
+// Entran sin medir: los metros se escriben al usarlos en un corte.
+// Cada línea trae: clave, nombreMaterial, colorNombre, colorHex (opcional), cantidad, unidadCompra,
 // cantidadRecibida, unidadConsumo, factorFijo (número o null), contenidoSugerido, valorUnitario.
+// Una línea con valorUnitario null (materia prima con el precio por definir) pide el valor:
+// de él sale el costo del inventario, que nunca entra en $0 (decidido con el dueño el
+// 2026-12-01). Ese valor vuelve como `valorUnitario` y el servidor lo exige igual.
 // Lo que se muestra es solo una ayuda: el servidor recalcula todo con decimal.js
 // (ordenesCompraController.js recibirEnTransaccion).
 
@@ -20,25 +26,46 @@ const CONSUMO = { cm: 'cm', g: 'g', unidad: 'uds' };
 const PRESENTACION_SINGULAR = { kg: 'kg', metro: 'metro', rollo: 'rollo', unidad: 'unidad', bolsa: 'bolsa', caja: 'caja' };
 const dinero = (n) => `$${window.mostrarDecimal(Math.round(n * 100) / 100)}`;
 
-// Metros de cada rollo de una línea por rollo, ya leídos (null el que no sirve).
-const metrosDeRollos = (fila) => [...fila.querySelectorAll('[data-metros-rollo]')].map(i => window.leerDecimal(i.value));
+/** Precio de la línea: el de la orden, o el que se escribe ahora si estaba por definir (null si falta). */
+const precioDe = (fila, l) => {
+    if (l.valorUnitario !== null && l.valorUnitario !== undefined) return l.valorUnitario;
+    const n = parseInt(String(fila.querySelector('[data-valor-recibir]')?.value || '').replace(/[^0-9]/g, ''), 10);
+    return n > 0 ? n : null;
+};
+const costoTexto = (texto) => (texto ? ` · ${texto}` : '');
+
+// Los rollos que llegan de una línea por rollo: los declarados con el interruptor prendido y
+// los agregados a mano (con sus kilos, null si no sirven). En el orden en que se ven.
+const rollosQueLlegan = (fila, l) => [...fila.querySelectorAll('[data-rollo-llega]')].flatMap(el => {
+    if (el.matches('[data-codigo]')) {
+        return el.checked ? [{ codigo: el.dataset.codigo, kg: l.rollosDeclarados[Number(el.dataset.i)].pesoKg }] : [];
+    }
+    const kg = window.leerDecimal(el.value);
+    return [{ inp: el, pesoKg: kg, kg: Number(kg) > 0 ? Number(kg) : 0 }];
+});
+const kgTexto = (kg) => `${window.mostrarDecimal(Math.round(kg * 1000) / 1000)} kg`;
 
 const pintarResumen = (fila, l) => {
-    const llega = Number(window.leerDecimal(fila.querySelector('[data-cantidad-llega]').value));
     if (l.porRollo) {
-        const el = fila.querySelector('[data-resumen-entrada]');
-        const metros = metrosDeRollos(fila).map(Number);
-        const total = metros.reduce((s, m) => s + (m > 0 ? m : 0), 0);
-        el.textContent = llega && total
-            ? `Entran ${window.mostrarDecimal(total)} m (${window.mostrarDecimal(total * 100)} cm) en ${metros.length} rollo${metros.length === 1 ? '' : 's'} sin tender · ${dinero(llega * l.valorUnitario / (total * 100))} por cm`
+        const rollos = rollosQueLlegan(fila, l);
+        const kg = rollos.reduce((t, r) => t + r.kg, 0);
+        const total = l.rollosDeclarados.length + rollos.filter(r => !r.codigo).length;
+        fila.querySelector('[data-cuenta-rollos]').textContent = `${rollos.length} de ${total}`;
+        const precio = precioDe(fila, l);
+        fila.querySelector('[data-resumen-entrada]').textContent = rollos.length
+            ? `Entran ${rollos.length} rollo${rollos.length === 1 ? '' : 's'}${kg ? ` (${kgTexto(kg)})` : ''} sin medir: los metros se escriben al usarlos en un corte`
+                + costoTexto(precio && `${dinero(precio)} por rollo`)
             : '';
         return;
     }
+    const llega = Number(window.leerDecimal(fila.querySelector('[data-cantidad-llega]').value));
     const contenido = l.factorFijo ?? Number(window.leerDecimal(fila.querySelector('[data-contenido]')?.value));
     const el = fila.querySelector('[data-resumen-entrada]');
     if (!llega || !contenido) { el.textContent = ''; return; }
     const u = CONSUMO[l.unidadConsumo] || 'uds';
-    el.textContent = `Entran ${window.mostrarDecimal(llega * contenido)} ${u} al inventario · ${dinero(l.valorUnitario / contenido)} por ${u === 'uds' ? 'unidad' : u}`;
+    const precio = precioDe(fila, l);
+    el.textContent = `Entran ${window.mostrarDecimal(llega * contenido)} ${u} al inventario`
+        + costoTexto(precio && `${dinero(precio / contenido)} por ${u === 'uds' ? 'unidad' : u}`);
 };
 
 // Cuando la presentación no se convierte sola a la unidad en que se gasta (bolsa → unidades,
@@ -61,66 +88,220 @@ const filaContenido = (l) => {
                 : `Ej.: ${esc(EJEMPLO_CONTENIDO[l.unidadCompra] || 'cuánto trae cada una')}. Se recuerda para la próxima.`}</p>`;
 };
 
-// Tela comprada por rollo: un campo de metros por cada rollo que llega, porque no miden
-// igual (Casatextil vende rollos de 200,6, 212 y 259,6 m). Al cambiar cuántos llegan se
-// rehacen los campos conservando lo ya escrito. El sugerido es el promedio de la última vez.
+// Tela comprada por rollo: una tarjeta por cada rollo que declaró el proveedor (el código que
+// se le imprimió y sus kilos) con un interruptor para confirmar que llegó. Arrancan apagados:
+// se prenden al tener el rollo en la mano. Un rollo que no venía en el despacho se agrega con
+// sus kilos. Sin despacho declarado (p. ej. "La mercancía ya llegó") arranca con una tarjeta
+// por cada rollo pendiente. Lo mismo valida el servidor (validarRecepcionOrden).
 const MAX_ROLLOS = 200;
+const tarjetaDeclarado = (r, i) => `
+               <label class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5 cursor-pointer transition-colors has-[:checked]:border-gh-primary/50 has-[:checked]:bg-gh-primarySoft/50">
+                   <span class="min-w-0">
+                       <!-- El peso va primero y grande: es lo que el operador busca en la etiqueta del rollo. -->
+                       <span class="block text-2xl font-black text-slate-900 tabular-nums leading-tight">${esc(kgTexto(r.pesoKg))}</span>
+                       <span class="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500">
+                           <span class="font-mono font-semibold text-slate-600 bg-slate-100 rounded px-1.5 py-0.5">${esc(r.codigo)}</span>
+                           según el proveedor
+                       </span>
+                   </span>
+                   ${interruptorHtml(`data-rollo-llega data-codigo="${esc(r.codigo)}" data-i="${i}" aria-label="Llegó ${esc(r.codigo)}"`)}
+               </label>`;
+const tarjetaNueva = () => `
+               <div class="flex items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2" data-rollo-nuevo>
+                   <span class="min-w-0 flex-1">
+                       <span class="block text-xs font-bold text-slate-700">Rollo nuevo</span>
+                       <span class="block text-[11px] text-slate-400">Toma su código al recibir</span>
+                   </span>
+                   <span class="relative w-24">
+                       <input type="text" inputmode="decimal" autocomplete="off" data-rollo-llega class="field-text text-sm text-right pr-8" placeholder="0" aria-label="Kilos del rollo nuevo">
+                       <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-400">kg</span>
+                   </span>
+                   <button type="button" data-quitar-rollo class="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer" aria-label="Quitar este rollo"><i class="fi fi-rr-cross-small"></i></button>
+               </div>`;
 const pintarRollos = (fila, l) => {
-    const caja = fila.querySelector('[data-rollos]');
-    const llega = Number(window.leerDecimal(fila.querySelector('[data-cantidad-llega]').value));
-    const n = Number.isInteger(llega) && llega > 0 ? Math.min(llega, MAX_ROLLOS) : 0;
-    const previos = [...caja.querySelectorAll('[data-metros-rollo]')].map(i => i.value);
-    const sugerido = l.contenidoSugerido ? window.mostrarDecimal(Math.round(l.contenidoSugerido) / 100) : '';
-    caja.innerHTML = n
-        ? `<p class="text-xs text-slate-500">Metros de cada rollo, como los trae su etiqueta. Entran sin tender${l.codigosRollos?.length ? ', con el código que se les imprimió' : ''}.</p>
-           <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">${Array.from({ length: n }, (_, i) => `
-               <label class="flex items-center gap-1.5 text-xs text-slate-500"><span class="whitespace-nowrap font-mono">${esc(l.codigosRollos?.[i] || `Rollo ${i + 1}`)}</span>
-                   <input type="text" inputmode="decimal" autocomplete="off" data-metros-rollo class="field-text text-sm text-right w-full" value="${esc(previos[i] ?? sugerido)}" placeholder="0">
-                   m</label>`).join('')}</div>`
-        : (llega > 0 ? '<p class="text-[11px] font-semibold text-rose-600">Los rollos se reciben enteros.</p>' : '');
+    const declarados = l.rollosDeclarados || [];
+    const pendientes = Math.max(Math.round(l.cantidad - (l.cantidadRecibida || 0)), 0);
+    const nuevas = declarados.length ? 0 : Math.min(pendientes, MAX_ROLLOS);
+    fila.querySelector('[data-rollos]').innerHTML = `
+           <div class="flex flex-wrap items-center justify-between gap-2">
+               <p class="text-xs text-slate-500">${declarados.length
+                   ? 'Prende cada rollo que llegó, con la etiqueta que se le imprimió.'
+                   : 'El proveedor no declaró rollos: escribe los kilos de cada uno.'} Entran sin medir; los metros se escriben al usarlos en un corte.</p>
+               ${declarados.length > 1 ? '<button type="button" data-todos-rollos class="text-xs font-bold text-gh-primaryHover hover:underline cursor-pointer">Llegaron todos</button>' : ''}
+           </div>
+           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2" data-lista-rollos>
+               ${declarados.map(tarjetaDeclarado).join('')}${tarjetaNueva().repeat(nuevas)}
+           </div>
+           <button type="button" data-agregar-rollo class="self-start inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-gh-primaryHover cursor-pointer">
+               <i class="fi fi-rr-add"></i> ${declarados.length ? 'Rollo que no venía en el despacho' : 'Otro rollo'}</button>`;
+};
+
+// Línea sin precio (materia prima por definir que el proveedor no cotizó): se escribe acá.
+const filaPrecio = (l) => `
+            <label class="flex items-center justify-end gap-2 text-xs text-slate-500">
+                Valor unitario por ${esc(PRESENTACION_SINGULAR[l.unidadCompra] || 'unidad')}
+                <span class="relative w-36">
+                    <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">$</span>
+                    <input type="text" inputmode="numeric" autocomplete="off" class="field-text text-sm text-right pl-6" data-valor-recibir placeholder="0">
+                </span>
+            </label>
+            <p class="text-[11px] text-right text-amber-600 font-semibold">Esta línea no tiene precio: escríbelo para que el inventario entre con su costo.</p>`;
+
+// Muestra de color en círculo (hex del atributo; gris si no lo trae). La usan el encabezado
+// de cada línea y el filtro por color.
+const hexValido = (hex) => (/^#[0-9a-f]{3,8}$/i.test(hex || '') ? hex : null);
+const muestraColor = (hex, tam = 'w-6 h-6') =>
+    `<span class="${tam} rounded-full border-2 border-white ring-1 ring-slate-300 shadow-sm flex-shrink-0" style="background:${hexValido(hex) || '#e2e8f0'}" aria-hidden="true"></span>`;
+const claveColor = (l) => l.colorNombre || '';
+
+// Filtro por color: un botón por cada color que viene en la orden (y "Sin color" si hay
+// líneas sin él). Al tocar uno solo se ven las líneas —y sus rollos— de ese color; lo ya
+// marcado en las ocultas se conserva y se envía igual. Con un solo color no aparece.
+const pintarFiltroColores = (barra, cont, lineas) => {
+    const colores = [];
+    for (const l of lineas) {
+        const clave = claveColor(l);
+        let c = colores.find(x => x.clave === clave);
+        if (!c) colores.push(c = { clave, nombre: l.colorNombre || 'Sin color', hex: l.colorHex, lineas: 0 });
+        c.lineas++;
+    }
+    if (colores.length < 2) { barra.innerHTML = ''; barra.classList.add('hidden'); return; }
+    const boton = (clave, contenido) => `
+        <button type="button" data-filtro-color="${esc(clave)}" aria-pressed="false"
+            class="inline-flex items-center gap-2 h-10 pl-2 pr-3.5 rounded-full border border-slate-200 bg-white text-sm font-bold text-slate-700 cursor-pointer transition-colors hover:border-gh-primary aria-pressed:border-gh-primary aria-pressed:bg-gh-primarySoft aria-pressed:text-gh-primaryHover">
+            ${contenido}</button>`;
+    barra.classList.remove('hidden');
+    barra.innerHTML = `
+        <span class="text-[10px] font-bold uppercase tracking-wide text-slate-400 mr-1">Filtrar por color</span>
+        ${boton('*', '<i class="fi fi-rr-apps text-xs ml-1.5"></i> Todos')}
+        ${colores.map(c => boton(`=${c.clave}`, `${muestraColor(c.hex, 'w-6 h-6')} ${esc(c.nombre)} <span class="text-xs font-semibold text-slate-400 tabular-nums" data-cuenta-color="${esc(c.clave)}"></span>`)).join('')}`;
+    const elegir = (filtro) => {
+        barra.querySelectorAll('[data-filtro-color]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.filtroColor === filtro)));
+        cont.querySelectorAll('[data-fila-recibir]').forEach(f => {
+            f.classList.toggle('hidden', filtro !== '*' && `=${f.dataset.colorClave}` !== filtro);
+        });
+    };
+    barra.onclick = (e) => {
+        const b = e.target.closest('[data-filtro-color]');
+        if (b) elegir(b.dataset.filtroColor);
+    };
+    elegir('*');
+    contarPorColor(barra, cont);
+};
+
+// Cuántos rollos van confirmados de cada color ("2/3"), o cuántos ítems si no son rollos.
+const contarPorColor = (barra, cont) => {
+    if (!barra || barra.classList.contains('hidden')) return;
+    barra.querySelectorAll('[data-cuenta-color]').forEach(el => {
+        const filas = [...cont.querySelectorAll('[data-fila-recibir]')].filter(f => f.dataset.colorClave === el.dataset.cuentaColor);
+        const conRollos = filas.filter(f => f.querySelector('[data-rollos]'));
+        if (!conRollos.length) { el.textContent = String(filas.length); return; }
+        const total = conRollos.reduce((t, f) => t + f.querySelectorAll('[data-rollo-llega]').length, 0);
+        const llegan = conRollos.reduce((t, f) => t + [...f.querySelectorAll('[data-rollo-llega]')].filter(i => (i.type === 'checkbox' ? i.checked : true)).length, 0);
+        el.textContent = `${llegan}/${total}`;
+    });
 };
 
 const pintarFilas = (cont, lineas) => {
     cont.innerHTML = '';
+    const barra = document.getElementById('filtro-colores-recibir');
     lineas.forEach((l, i) => {
         const unidad = UNIDAD_ETIQUETA[l.unidadCompra] || '';
         const recibido = l.cantidadRecibida || 0;
         const pendiente = Math.max(l.cantidad - recibido, 0);
-        const color = l.colorNombre ? `Color: ${l.colorNombre} · ` : '';
+        // El color va grande y con su muestra: el operador busca el rollo por color y por peso.
+        const color = l.colorNombre ? `
+                    <span class="inline-flex items-center gap-2">
+                        ${muestraColor(l.colorHex)}
+                        <span class="text-base font-bold text-slate-900">${esc(l.colorNombre)}</span>
+                    </span>` : '';
         const fila = document.createElement('div');
         fila.className = 'flex flex-col gap-2 p-3 rounded-xl bg-slate-50';
         fila.dataset.filaRecibir = i;
+        fila.dataset.colorClave = claveColor(l);
         fila.innerHTML = `
             <div class="flex items-center gap-3">
                 <div class="flex-1 min-w-0">
                     <p class="text-sm font-semibold text-slate-800 truncate">${esc(l.nombreMaterial)}</p>
-                    <p class="text-xs text-slate-400">${esc(color)}Pedido: ${window.mostrarDecimal(l.cantidad)} ${esc(unidad)}${recibido ? ` · Ya recibido: ${window.mostrarDecimal(recibido)} ${esc(unidad)}` : ''}</p>
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1">
+                        ${color}
+                        <span class="text-sm font-semibold text-slate-600 tabular-nums">Pedido: ${window.mostrarDecimal(l.cantidad)} ${esc(unidad)}${recibido ? ` · Ya recibido: ${window.mostrarDecimal(recibido)} ${esc(unidad)}` : ''}</span>
+                    </div>
                 </div>
+                ${l.porRollo ? `
+                <div class="flex flex-col items-end gap-0.5 flex-shrink-0">
+                    <span class="text-[10px] font-bold text-slate-400 uppercase">Llegan</span>
+                    <span class="text-sm font-bold text-slate-800 tabular-nums"><span data-cuenta-rollos></span> rollos</span>
+                </div>` : `
                 <label class="flex flex-col items-end gap-0.5 flex-shrink-0">
                     <span class="text-[10px] font-bold text-slate-400 uppercase">Llega ahora</span>
                     <span class="relative w-36">
                         <input type="text" inputmode="decimal" autocomplete="off" class="field-text text-sm text-right pr-14" data-cantidad-llega value="${window.mostrarDecimal(pendiente)}">
                         <span class="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-400">${esc(unidad)}</span>
                     </span>
-                </label>
+                </label>`}
             </div>
-            ${l.porRollo ? '<div data-rollos class="flex flex-col gap-2"></div>' : (l.factorFijo === null ? filaContenido(l) : '')}
+            ${l.porRollo ? '<div data-rollos class="flex flex-col gap-2.5"></div>' : (l.factorFijo === null ? filaContenido(l) : '')}
+            ${l.valorUnitario === null || l.valorUnitario === undefined ? filaPrecio(l) : ''}
             <p class="text-[11px] font-semibold text-emerald-600 text-right" data-resumen-entrada></p>`;
         cont.appendChild(fila);
-        fila.addEventListener('input', (e) => {
-            if (l.porRollo && e.target.matches('[data-cantidad-llega]')) pintarRollos(fila, l);
-            pintarResumen(fila, l);
-        });
+        window.initMoneyInput?.(fila.querySelector('[data-valor-recibir]'));
+        const alCambiar = () => { pintarResumen(fila, l); contarPorColor(barra, cont); };
+        fila.addEventListener('input', alCambiar);
+        fila.addEventListener('change', alCambiar);
+        if (l.porRollo) {
+            fila.addEventListener('click', (e) => {
+                const lista = fila.querySelector('[data-lista-rollos]');
+                if (e.target.closest('[data-agregar-rollo]')) {
+                    if (lista.querySelectorAll('[data-rollo-llega]').length >= MAX_ROLLOS) return;
+                    lista.insertAdjacentHTML('beforeend', tarjetaNueva());
+                    lista.lastElementChild.querySelector('input').focus();
+                } else if (e.target.closest('[data-quitar-rollo]')) {
+                    e.target.closest('[data-rollo-nuevo]').remove();
+                } else if (e.target.closest('[data-todos-rollos]')) {
+                    const todos = [...lista.querySelectorAll('[data-codigo]')];
+                    const prender = todos.some(i => !i.checked);
+                    todos.forEach(i => { i.checked = prender; });
+                } else return;
+                alCambiar();
+            });
+        }
         if (l.porRollo) pintarRollos(fila, l);
         pintarResumen(fila, l);
     });
+    if (barra) pintarFiltroColores(barra, cont, lineas);
 };
 
 // Lee y valida las filas; marca en rojo lo que falta. null si hay algo mal.
 const leerFilas = (cont, lineas) => {
     let huboError = false;
+    // El precio que se escribe en una línea sin precio: obligatorio solo si de ella llega algo.
+    const precioLeido = (fila, l, cantidadLlega) => {
+        const inp = fila.querySelector('[data-valor-recibir]');
+        if (!inp) return {};
+        const valorUnitario = precioDe(fila, l);
+        const mal = Number(cantidadLlega) > 0 && valorUnitario === null;
+        inp.classList.toggle('field-text-error', mal);
+        if (mal) huboError = true;
+        return { valorUnitario };
+    };
     const datos = [...cont.querySelectorAll('[data-fila-recibir]')].map(fila => {
         const l = lineas[Number(fila.dataset.filaRecibir)];
+        if (l.porRollo) {
+            // Cada rollo nuevo con sus kilos (los declarados traen los del proveedor).
+            const rollos = rollosQueLlegan(fila, l);
+            for (const r of rollos.filter(x => x.inp)) {
+                const mal = !(r.kg > 0);
+                r.inp.classList.toggle('field-text-error', mal);
+                if (mal) huboError = true;
+            }
+            const cantidadLlega = String(rollos.length);
+            return {
+                clave: l.clave, cantidadLlega, contenido: null,
+                rollos: rollos.map(r => (r.codigo ? { codigo: r.codigo } : { pesoKg: r.pesoKg })),
+                ...precioLeido(fila, l, cantidadLlega)
+            };
+        }
         const inpLlega = fila.querySelector('[data-cantidad-llega]');
         const inpContenido = fila.querySelector('[data-contenido]');
         const cantidadLlega = window.leerDecimal(inpLlega.value);
@@ -131,30 +312,19 @@ const leerFilas = (cont, lineas) => {
         inpLlega.classList.toggle('field-text-error', llegaMal);
         inpContenido?.classList.toggle('field-text-error', contenidoMal);
         if (llegaMal || contenidoMal) huboError = true;
-        if (l.porRollo) {
-            // Rollos enteros y cada uno con sus metros.
-            const llegaN = Number(cantidadLlega);
-            const enterosMal = llegaN > 0 && !Number.isInteger(llegaN);
-            inpLlega.classList.toggle('field-text-error', llegaMal || enterosMal);
-            const metros = metrosDeRollos(fila);
-            fila.querySelectorAll('[data-metros-rollo]').forEach((inp, i) => {
-                const mal = !(Number(metros[i]) > 0);
-                inp.classList.toggle('field-text-error', mal);
-                if (mal) huboError = true;
-            });
-            if (enterosMal) huboError = true;
-            return { clave: l.clave, cantidadLlega, contenido: null, rollos: llegaN > 0 ? metros : [] };
-        }
-        return { clave: l.clave, cantidadLlega, contenido };
+        return { clave: l.clave, cantidadLlega, contenido, ...precioLeido(fila, l, cantidadLlega) };
     });
     if (!huboError && !datos.some(d => Number(d.cantidadLlega) > 0)) {
         cont.querySelectorAll('[data-cantidad-llega]').forEach(i => i.classList.add('field-text-error'));
+        // Con rollos, el aviso va en el texto de la línea: no hay campo que marcar.
+        cont.querySelectorAll('[data-cuenta-rollos]').forEach(el => el.closest('div').classList.add('text-rose-600'));
         huboError = true;
     }
     return huboError ? null : datos;
 };
 
-export function pedirRecepcion(lineas) {
+export function pedirRecepcion(lineasRecibidas) {
+    const lineas = lineasRecibidas.map(l => ({ ...l, rollosDeclarados: l.rollosDeclarados || [] }));
     const modal = document.getElementById('modal-recibir-orden');
     const cont = document.getElementById('filas-recibir-orden');
     if (!modal || !cont) return Promise.resolve(null);
@@ -190,6 +360,7 @@ export const urlEtiquetasRollos = (rollos) => `/admin/insumos/rollos/etiquetas?i
 
 /**
  * Aviso de "recepción registrada". Si entraron rollos de tela, ofrece imprimir sus etiquetas
+ * (PDF) o exportar sus códigos de barras (Excel, la planilla del listado de inventario)
  * (5,5 × 2,5 cm, la impresora del SKU). Va como enlace y no con window.open: después del
  * await el navegador ya no lo cuenta como un clic y puede bloquear la pestaña nueva.
  */
@@ -198,9 +369,13 @@ export const avisoRecepcion = ({ badge, contexto = '', rollos = [] }) => Swal.fi
         variante: 'ingreso',
         html: `<div class="gh-conf-html">${cabeceraConfirmacion({ icono: 'fi-rr-check', badge, contexto: esc(contexto) })}
             ${rollos.length ? `<div class="px-7 pb-5 flex flex-col items-center gap-2">
-                <p class="text-xs text-slate-500">${rollos.length === 1 ? 'Entró 1 rollo' : `Entraron ${rollos.length} rollos`} sin tender: ${esc(rollos.map(r => r.codigo).join(', '))}.</p>
-                <a href="${urlEtiquetasRollos(rollos)}" target="_blank" rel="noopener" class="btn btn-secondary text-xs">
-                    <i class="fi fi-rr-barcode-read"></i> Imprimir ${rollos.length === 1 ? 'su etiqueta' : `las ${rollos.length} etiquetas`}</a>
+                <p class="text-xs text-slate-500">${rollos.length === 1 ? 'Entró 1 rollo' : `Entraron ${rollos.length} rollos`} sin tender: ${esc(rollos.map(r => r.codigo).join(', '))}. Imprime ${rollos.length === 1 ? 'su etiqueta' : 'sus etiquetas'}:</p>
+                <div class="flex flex-wrap justify-center gap-2">
+                    <a href="${urlEtiquetasRollos(rollos)}" target="_blank" rel="noopener" class="btn btn-secondary text-xs">
+                        <i class="fi fi-rr-file-pdf text-red-500"></i> Lista en PDF</a>
+                    <a href="${urlEtiquetasRollos(rollos)}&format=excel" download class="btn btn-secondary text-xs" title="Los códigos de barras en Excel">
+                        <i class="fi fi-rr-file-excel text-[#217346]"></i> Código en Excel</a>
+                </div>
             </div>` : ''}</div>`
     }),
     showCancelButton: false,

@@ -11,13 +11,13 @@ import {
 import { crearConCodigo } from '../helpers/secuencias.js';
 import { empleadoTienePermiso } from '../middlewares/verificarPermisoEmpleado.js';
 import { resolverUbicacionesProveedores, inicialesProveedor, PROVEEDOR_ACTIVO } from '../helpers/proveedores.js';
-import { money } from '../helpers/formatMoney.js';
+import { money, numeroONull, precioOPorDefinir } from '../helpers/formatMoney.js';
 import { TIPOS_DOCUMENTO_PROVEEDOR } from '../helpers/tiposDocumento.js';
 import { TIPOS_INSUMO, UNIDADES_COMPRA, LIMITES_INSUMO } from '../helpers/insumos.js';
 import { errorPublico } from '../helpers/helpers.js';
 import { dec, a4, convertirRecepcion, factorFijo, UNIDAD_CONSUMO_CORTA, UNIDADES_CONSUMO, CONVERSIONES_FIJAS } from '../helpers/unidadesInsumo.js';
 import { registrarEntrada, recordarPresentacion, presentacionesRecordadas, actorDelPanel } from '../helpers/inventarioInsumos.js';
-import { crearRollos, esTelaPorRollo } from '../helpers/rollosTela.js';
+import { crearRollos, crearRollosSinMedir, esTelaPorRollo, enviarExcelRollos } from '../helpers/rollosTela.js';
 import { estadoPortalDeOrden, crearEnlacePedido, avisarPortal, MOTIVO_REVOCACION_MAX, DIAS_VIGENCIA_ENLACE } from '../helpers/portalProveedor.js';
 import { enviarCorreoDelEnlace } from '../helpers/mailPedidoProveedor.js';
 import { despachosDeOrden, totalesPorLinea, reubicarRollosBorrador, datosEtiquetasDespacho, lineasEtiquetaDeclarado, seDeclaraEnPortal } from '../helpers/despachosProveedor.js';
@@ -26,7 +26,7 @@ import {
     TIPOS_ORDEN, ESTADOS_ORDEN, IVA_PORCENTAJE_DEFECTO, UNIDAD_ETIQUETA_CORTA, coloresSimplesDisponibles, materialesDisponibles,
     validarLineaOrden, calcularTotalesOrden, validarCabeceraOrden, validarColorNuevo, revisarLineasOrden, mensajeErrorLineas,
     validarEdicionOrden, permiteEditarLineasOrden, permiteRecibirOrden, validarRecepcionOrden, registrarMovimientoOrden,
-    CAMINO_ORDEN, fechasDelCamino
+    CAMINO_ORDEN, fechasDelCamino, totalesDesdeBase, actualizarTotalesOrden, fijarPrecioLinea, lineasSinPrecio
 } from '../helpers/ordenesCompra.js';
 
 const SECUENCIA_ORDEN = 'orden_compra_insumo';
@@ -584,12 +584,14 @@ const cargarOrdenParaDetalle = (idOrdenCompra) => OrdenesCompra.findOne({
 // línea, lo pedido y lo declarado (rollos, kg y cada rollo con su código para la etiqueta).
 // Coincide cuando lo declarado llega a lo pedido en su unidad (rollos o kg); por metro no se
 // puede decir (el proveedor declara kilos), así que esa línea no se califica. Solo informa.
-const conciliarDespachos = (lineas, enviados) => {
+// `pendientes`: códigos declarados que todavía no entraron a bodega (codigosReservados). Un
+// rollo con código que no está ahí ya se recibió: solo ése imprime su etiqueta.
+const conciliarDespachos = (lineas, enviados, pendientes = new Set()) => {
     const rollosPorLinea = new Map();
     for (const d of enviados) {
         for (const r of d.rollos) {
             const lista = rollosPorLinea.get(r.idLinea) || [];
-            lista.push({ ...r, despacho: d.numero });
+            lista.push({ ...r, despacho: d.numero, recibido: Boolean(r.codigoRollo) && !pendientes.has(r.codigoRollo) });
             rollosPorLinea.set(r.idLinea, lista);
         }
     }
@@ -617,7 +619,7 @@ const conciliarDespachos = (lineas, enviados) => {
         rollosDeclarados: filas.reduce((s, f) => s + f.rollos.length, 0),
         kgDeclarados: filas.reduce((s, f) => s.plus(dec(f.kg)), dec(0)).toNumber(),
         faltanRollos: filas.reduce((s, f) => s + f.faltanRollos, 0),
-        conCodigo: filas.reduce((s, f) => s + f.rollos.filter(r => r.codigoRollo).length, 0)
+        recibidos: filas.reduce((s, f) => s + f.rollos.filter(r => r.recibido).length, 0)
     };
 };
 
@@ -641,8 +643,9 @@ const verOrdenCompra = async (req, res) => {
             codigoMaterialDxf: d.codigoMaterialDxf,
             cantidad: Number(d.cantidad),
             unidadCompra: d.unidadCompra,
-            valorUnitario: Number(d.valorUnitario),
-            valorTotal: Number(d.valorTotal),
+            // null = precio por definir (materia prima): la vista dice "Por definir", nunca $0.
+            valorUnitario: numeroONull(d.valorUnitario),
+            valorTotal: numeroONull(d.valorTotal),
             idAtributoColor: d.idAtributoColor,
             colorNombre: d.color?.valor || null,
             colorHex: d.color?.codigo1 || null,
@@ -652,7 +655,7 @@ const verOrdenCompra = async (req, res) => {
             // que se sugiere (el último de esta línea o el último confirmado de ese material).
             unidadConsumo: d.material?.unidadConsumo || 'unidad',
             factorFijo: factorFijo(d.unidadCompra || 'unidad', d.material?.unidadConsumo || 'unidad'),
-            // Tela comprada por rollo: la recepción pide los metros de cada rollo.
+            // Tela comprada por rollo: la recepción confirma cada rollo (sin medir).
             porRollo: d.unidadCompra === 'rollo' && esTelaPorRollo(d.material),
             // Se declara rollo por rollo en el portal (materia prima): entra a la conciliación.
             declarable: seDeclaraEnPortal(d.material),
@@ -740,11 +743,12 @@ const verOrdenCompra = async (req, res) => {
             })
         };
 
-        // Recibir: cada rollo de tela lleva el código que se le imprimió del despacho declarado.
+        // Recibir: los rollos que declaró el proveedor (código impreso y kilos), para confirmarlos.
         const reservados = await codigosReservados({ idOrdenCompra: orden.idOrdenCompra });
-        for (const l of lineas) l.codigosRollos = reservados.get(l.idDetalleOrdenCompra) || [];
+        for (const l of lineas) l.rollosDeclarados = reservados.get(l.idDetalleOrdenCompra) || [];
 
-        const conciliacion = enviados.length ? conciliarDespachos(lineas, enviados) : null;
+        const pendientes = new Set([...reservados.values()].flat().map(r => r.codigo));
+        const conciliacion = enviados.length ? conciliarDespachos(lineas, enviados, pendientes) : null;
 
         return res.render('./administrador/produccion/ordenCompraDetalle', {
             conciliacion,
@@ -780,6 +784,8 @@ const verOrdenCompra = async (req, res) => {
             },
             proveedor,
             lineas,
+            // Materia prima con el precio por definir: el total de la orden todavía no las suma.
+            sinPrecio: lineasSinPrecio(lineas),
             hermanas,
             historial,
             permiteEditarLineas: permiteLineas,
@@ -868,15 +874,7 @@ const guardarEdicionOrden = async (req, res) => {
 
                 // Totales recalculados sobre lo que de verdad quedó en la base, no sobre lo
                 // que mandó el navegador — misma garantía que cualquier total de factura.
-                const lineasVigentes = await DetallesOrdenCompra.findAll({
-                    where: { idOrdenCompra: ordenActual.idOrdenCompra },
-                    attributes: ['valorTotal'],
-                    transaction, raw: true
-                });
-                totales = calcularTotalesOrden(
-                    lineasVigentes.map(l => ({ valorTotal: Number(l.valorTotal) })),
-                    ordenActual.porcentajeIva
-                );
+                totales = await totalesDesdeBase(ordenActual.idOrdenCompra, ordenActual.porcentajeIva, transaction);
 
                 // Condicional al estado leído al abrir la pantalla (CLAUDE.md §9): si otra
                 // pestaña ya la cambió mientras tanto, esta escritura no la pisa en silencio.
@@ -1013,12 +1011,12 @@ const convertirACompra = async (req, res) => {
 // la orden en 'recibida' y escribe la bitácora. Lo usan "Recibir orden" y la creación de una
 // orden con "La mercancía ya llegó" — una sola implementación de la entrada al inventario.
 // `orden` tiene que venir bloqueada (FOR UPDATE) o recién creada en esta transacción.
-// Los códigos reservados de los rollos que el proveedor declaró (despachos enviados, en
-// orden) que todavía no se usaron en bodega: Map idDetalleOrdenCompra → [códigos]. De toda
-// la orden o de una línea. Una sola consulta.
+// Los rollos que el proveedor declaró (despachos enviados, en orden) cuyo código todavía no
+// entró a bodega: Map idDetalleOrdenCompra → [{ codigo, pesoKg }]. De toda la orden o de una
+// línea. Una sola consulta. Son los que "Recibir orden" confirma con el interruptor.
 const codigosReservados = async ({ idOrdenCompra, idDetalleOrdenCompra }, transaction) => {
     const filas = await db.query(`
-        SELECT r.idDetalleOrdenCompra, r.codigoRollo FROM DESPACHOS_PROVEEDOR_ROLLOS r
+        SELECT r.idDetalleOrdenCompra, r.codigoRollo, r.pesoKg FROM DESPACHOS_PROVEEDOR_ROLLOS r
         JOIN DESPACHOS_PROVEEDOR d ON d.idDespacho = r.idDespacho
         LEFT JOIN INSUMOS_ROLLOS i ON i.codigoRollo = r.codigoRollo
         WHERE ${idDetalleOrdenCompra ? 'r.idDetalleOrdenCompra = :idDetalle' : 'd.idOrdenCompra = :idOrden'}
@@ -1026,7 +1024,9 @@ const codigosReservados = async ({ idOrdenCompra, idDetalleOrdenCompra }, transa
         ORDER BY d.numero, r.consecutivo`,
         { replacements: { idDetalle: idDetalleOrdenCompra, idOrden: idOrdenCompra }, type: QueryTypes.SELECT, transaction });
     const porLinea = new Map();
-    for (const f of filas) porLinea.set(f.idDetalleOrdenCompra, [...(porLinea.get(f.idDetalleOrdenCompra) || []), f.codigoRollo]);
+    for (const f of filas) {
+        porLinea.set(f.idDetalleOrdenCompra, [...(porLinea.get(f.idDetalleOrdenCompra) || []), { codigo: f.codigoRollo, pesoKg: Number(f.pesoKg) }]);
+    }
     return porLinea;
 };
 
@@ -1041,19 +1041,43 @@ const recibirEnTransaccion = async ({ orden, lineasBody, req, transaction }) => 
         include: [{ model: Material, as: 'material', attributes: ['idMaterial', 'unidadConsumo', 'tipo'] }],
         transaction
     });
-    const { errores, datos } = validarRecepcionOrden({ lineas: lineasBody }, detalles);
+    const declarados = await codigosReservados({ idOrdenCompra: orden.idOrdenCompra }, transaction);
+    const { errores, datos } = validarRecepcionOrden({ lineas: lineasBody }, detalles, declarados);
     if (errores) throw Object.assign(errorPublico(errores[0]?.mensaje || 'Revisa las cantidades recibidas.'), { errores });
 
     const actor = actorDelPanel(req);
     const pctIva = dec(orden.porcentajeIva).div(100);
     const partes = [];
     const rollosCreados = [];   // para imprimir sus etiquetas al terminar
-    for (const { detalle: d, llega, contenido, fijo, metrajesCm, totalCm } of datos.lineas) {
-        // Por rollo: entra exactamente la suma de los metrajes, al valor de la línea repartido
-        // en esos cm (rollo × valor ÷ cm). Si no, la conversión de siempre.
-        const { cantidadConsumo, costoUnitario } = metrajesCm
-            ? { cantidadConsumo: totalCm, costoUnitario: llega.times(dec(d.valorUnitario)).div(totalCm) }
-            : convertirRecepcion({ cantidad: llega, contenido, valorUnitario: d.valorUnitario });
+    let preciosFijados = 0;
+    for (const { detalle: d, llega, contenido, fijo, rollosSinMedir, valorUnitario: precioEscrito } of datos.lineas) {
+        // Línea con precio por definir: el que se escribió al recibir queda como su precio
+        // (validarRecepcionOrden ya lo exigió). Si otra pestaña lo fijó un instante antes, gana ése.
+        let precio = d.valorUnitario;
+        if (precio === null) {
+            if (await fijarPrecioLinea(d, precioEscrito, transaction)) {
+                precio = precioEscrito;
+                preciosFijados++;
+                partes.push(`${d.nombreMaterial}: precio fijado al recibir en ${precioOPorDefinir(precioEscrito)}`);
+            } else {
+                await d.reload({ transaction });
+                precio = d.valorUnitario;
+            }
+        }
+        // Tela pedida por rollo: entran los rollos confirmados SIN MEDIR, cada uno con sus kilos
+        // y su costo (el valor por rollo de la línea). No hay capa ni cm todavía: nacen al
+        // medirlo en un corte (helpers/rollosTela.js medirRollo).
+        if (rollosSinMedir) {
+            await DetallesOrdenCompra.update({ cantidadRecibida: a4(dec(d.cantidadRecibida).plus(llega)) },
+                { where: { idDetalleOrdenCompra: d.idDetalleOrdenCompra }, transaction });
+            const costoRollo = dec(precio);
+            const rollos = await crearRollosSinMedir({ detalle: d, rollos: rollosSinMedir, costoRollo, ivaRollo: costoRollo.times(pctIva), actor, transaction });
+            rollosCreados.push(...rollos.map(r => ({ idRollo: r.idRollo, codigo: r.codigoRollo })));
+            const kg = rollosSinMedir.reduce((t, r) => t.plus(dec(r.pesoKg)), dec(0));
+            partes.push(`${d.nombreMaterial}: llegaron ${fmtCantidad(llega)} rollo${llega.eq(1) ? '' : 's'} (${fmtCantidad(kg)} kg, sin medir: se miden al cortar)`);
+            continue;
+        }
+        const { cantidadConsumo, costoUnitario } = convertirRecepcion({ cantidad: llega, contenido, valorUnitario: precio });
         await DetallesOrdenCompra.update({
             cantidadRecibida: a4(dec(d.cantidadRecibida).plus(llega)),
             cantidadConsumoRecibida: a4(dec(d.cantidadConsumoRecibida).plus(cantidadConsumo)),
@@ -1071,13 +1095,12 @@ const recibirEnTransaccion = async ({ orden, lineasBody, req, transaction }) => 
             actor,
             transaction
         });
-        // Una tela entra en rollos sin tender: uno por rollo, o una sola pieza si se compró
-        // por metro o por kilo (helpers/rollosTela.js).
+        // Una tela (pedida por metro o kilo) entra como una pieza sin tender (helpers/rollosTela.js).
         if (esTelaPorRollo(d.material)) {
-            // Los rollos llegan con la etiqueta que el operador imprimió del despacho declarado:
-            // nacen con esos códigos, en el orden del despacho (los que no alcancen, uno nuevo).
-            const codigos = (await codigosReservados({ idDetalleOrdenCompra: d.idDetalleOrdenCompra }, transaction)).get(d.idDetalleOrdenCompra) || [];
-            const rollos = await crearRollos({ capa, metrajesCm: metrajesCm || [capa.cantidadInicial], codigos, actor, transaction });
+            // Pedida por metro o kilo entra en una sola pieza, con el primer código que el
+            // operador imprimió del despacho declarado (si hay; si no, uno nuevo).
+            const codigos = (declarados.get(d.idDetalleOrdenCompra) || []).map(r => r.codigo);
+            const rollos = await crearRollos({ capa, metrajesCm: [capa.cantidadInicial], codigos, actor, transaction });
             rollosCreados.push(...rollos.map(r => ({ idRollo: r.idRollo, codigo: r.codigoRollo })));
         }
         // El contenido confirmado queda como sugerencia para la próxima recepción.
@@ -1089,6 +1112,8 @@ const recibirEnTransaccion = async ({ orden, lineasBody, req, transaction }) => 
             + (fijo && d.unidadCompra === 'unidad' ? '' : ` (${fmtCantidad(cantidadConsumo)} ${uConsumo})`));
     }
 
+    // Los precios que se escribieron al recibir cambian el total de la orden.
+    if (preciosFijados) await actualizarTotalesOrden(orden, transaction);
     if (orden.estado !== 'recibida') await orden.update({ estado: 'recibida' }, { transaction });
     await registrarMovimientoOrden({
         idOrdenCompra: orden.idOrdenCompra,
@@ -1109,10 +1134,13 @@ const etiquetasDespacho = async (req, res) => {
     try {
         const ids = String(req.query.ids ?? '').split(',').map(s => s.trim()).filter(Boolean);
         const rollos = await datosEtiquetasDespacho(req.params.idOrdenCompra, ids);
-        if (!rollos.length) return res.status(404).send('No hay rollos declarados con código en esta orden.');
+        if (!rollos.length) return res.status(404).send('Ningún rollo de esta orden ha llegado todavía.');
+        const nombre = `${rollos[0].numeroOrden}_rollos_${rollos.length === 1 ? rollos[0].codigoRollo : rollos.length}`;
+        // ?format=excel: los mismos códigos en la planilla del listado de inventario.
+        if (req.query.format === 'excel') return await enviarExcelRollos(res, rollos, `${nombre}.xlsx`);
         const doc = nuevoDocEtiquetas();
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `inline; filename="${rollos[0].numeroOrden}_rollos_${rollos.length === 1 ? rollos[0].codigoRollo : rollos.length}.pdf"`);
+        res.setHeader('Content-Disposition', `inline; filename="${nombre}.pdf"`);
         doc.pipe(res);
         for (const f of rollos) await paginaEtiqueta(doc, { codigo: codigoEtiquetaRollo(f.codigoRollo, f.numeroOrden), lineas: lineasEtiquetaDeclarado(f) });
         doc.end();
@@ -1217,7 +1245,7 @@ const pdfOrdenCompra = async (req, res) => {
         orden.detalles.forEach(d => {
             if (y > 740) { doc.addPage(); y = MARGIN; }
             const cantidadTxt = `${Number(d.cantidad).toLocaleString('es-CO')} ${d.unidadCompra || ''}`.trim();
-            filaTabla(y, [d.nombreMaterial, d.color?.valor || '—', cantidadTxt, pesos(d.valorUnitario), pesos(d.valorTotal)]);
+            filaTabla(y, [d.nombreMaterial, d.color?.valor || '—', cantidadTxt, precioOPorDefinir(d.valorUnitario, pesos), precioOPorDefinir(d.valorTotal, pesos)]);
             y += 16;
         });
         doc.y = y + 8;
@@ -1239,6 +1267,13 @@ const pdfOrdenCompra = async (req, res) => {
             Number(orden.porcentajeIva) > 0 ? pesos(orden.valorIva) : 'Incluido'
         );
         filaTotal('Total', pesos(orden.total), true);
+        const faltan = lineasSinPrecio(orden.detalles.map(d => ({ valorUnitario: numeroONull(d.valorUnitario) })));
+        if (faltan) {
+            doc.moveDown(0.4);
+            doc.font('Helvetica-Oblique').fontSize(8).fillColor('#64748b')
+                .text(`${faltan} línea${faltan === 1 ? '' : 's'} con precio por definir: el proveedor lo indica al despachar. El total no la${faltan === 1 ? '' : 's'} incluye.`, MARGIN, doc.y, { width: CW, align: 'right' });
+            doc.fillColor('#000');
+        }
 
         if (orden.notas) {
             doc.moveDown(1.2);

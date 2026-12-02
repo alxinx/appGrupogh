@@ -16,6 +16,7 @@ block contenedor
     include ../../components/modalNuevoProveedor.pug
     //- "La mercancía ya llegó": misma ventana que "Recibir orden" del detalle.
     include ../../components/modalRecepcionOrden.pug
+    include ../../components/notaPrecioPorDefinir.pug
 
     //- Orden de compra de insumos a un proveedor REGISTRADO (admin/insumos/compra).
     //- Proveedor y colores son reales (helpers/ordenesCompra.js, controller/
@@ -202,6 +203,7 @@ block contenedor
                                         div(class="flex items-center justify-between pt-3 border-t border-slate-100")
                                             span(class="text-base font-bold text-slate-800") Total
                                             span#resumen-total(class="text-xl font-black text-gh-primaryHover tabular-nums") $ 0
+                                        +notaPrecioPorDefinir(0)
 
                                     //- ── HISTORIAL DE ÓRDENES CON ESTE PROVEEDOR (real) ──────
                                     //- Vacío mientras no haya proveedor elegido o no tenga órdenes

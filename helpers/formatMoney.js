@@ -16,3 +16,14 @@ export const moneyCOP = (n) => `$${money(Math.round(Number(n) || 0))} COP`;
 export const round2 = (n) => parseFloat((Math.round((n + Number.EPSILON) * 100) / 100).toFixed(2));
 
 
+
+/**
+ * Un DECIMAL que puede venir NULL de la base, como número o null. `Number(null)` da 0, y un
+ * precio por definir (helpers/ordenesCompra.js) mostrado o sumado como $0 es justo el error
+ * que hay que evitar.
+ */
+export const numeroONull = (v) => (v === null || v === undefined ? null : Number(v));
+
+/** Texto de un precio que puede faltar: el monto con su formato, o "Por definir". */
+export const PRECIO_POR_DEFINIR = 'Por definir';
+export const precioOPorDefinir = (v, formato = (n) => `$${money(n)}`) => (v === null || v === undefined ? PRECIO_POR_DEFINIR : formato(Number(v)));

@@ -1,0 +1,11 @@
+//- Aviso bajo el total de una orden de compra: líneas de materia prima con el precio por
+//- definir (lo pone el proveedor con su valor por kilo, o se escribe al recibir). No suman al
+//- total. Una sola copia para la orden nueva y el detalle; el número lo mantiene el JS de cada
+//- pantalla (pintarSinPrecio, src/js/modalLineaInsumo.js).
+//-
+//- Uso:  +notaPrecioPorDefinir(cantidadInicial)
+mixin notaPrecioPorDefinir(n)
+    p#resumen-sin-precio(class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2" hidden=!n)
+        | Precio por definir en 
+        strong#resumen-sin-precio-n(class="tabular-nums")= n || 0
+        |  línea(s): no suman al total. Lo pone el proveedor al despachar.

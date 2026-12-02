@@ -9,7 +9,7 @@ import {
     FichaConfeccionInsumo, FichaConfeccionVideo, InsumoRollo, InsumoCapa, OrdenCorte, OrdenCorteEstado, OrdenProduccion, OrdenProduccionCantidad
 } from '../models/index.js';
 import { registrarEntrada } from '../helpers/inventarioInsumos.js';
-import { crearRollos, tenderRollos, metrajesDesdeMetros } from '../helpers/rollosTela.js';
+import { crearRollos, crearRollosSinMedir, tenderRollos, metrajesDesdeMetros } from '../helpers/rollosTela.js';
 import { dec } from '../helpers/unidadesInsumo.js';
 import { fechaHoyBogota } from '../helpers/fechas.js';
 import {
@@ -349,4 +349,35 @@ test('la hoja del corte sale en PDF aunque las referencias no quepan en una pág
     const pdf = Buffer.concat(trozos).toString('latin1');
     assert.ok(pdf.startsWith('%PDF'));
     assert.ok((pdf.match(/\/Type \/Page\b/g) || []).length >= 2, 'catorce referencias pasan a una segunda hoja');
+});
+
+test('un rollo sin medir se elige con sus metros y se mide al crear el corte', async () => {
+    // Tela pedida por rollo (2026-12-01): entra sin medir y se mide al usarla en un corte.
+    const [r] = await db.transaction(t => crearRollosSinMedir({
+        detalle: { idMaterial: tela.idMaterial, idAtributoColor: negro.idAtributo, idDetalleOrdenCompra: null },
+        rollos: [{ codigo: null, pesoKg: '22.5' }], costoRollo: dec(124000), ivaRollo: dec(0), actor: ACTOR, transaction: t
+    }));
+    await db.transaction(t => tenderRollos({ idMaterial: tela.idMaterial, idsRollo: [r.idRollo], actor: ACTOR, transaction: t, ahora: new Date(Date.now() - 72 * HORA) }));
+
+    const a = await analizarTrazo(TRAZO);
+    const enAnalisis = a.rollos.find(x => x.idRollo === r.idRollo);
+    assert.equal(enAnalisis.sinMedir, true);
+    assert.equal(enAnalisis.capasMax, null);
+
+    const con = (fila) => validarCorte(respuestas({
+        referencias: { [SEUL]: { modo: 'despues', faltanPiezas: true, piezasSueltas: 'excluir' }, [AGATA]: { modo: 'despues', piezasSueltas: null } },
+        rollos: [{ idRollo: r.idRollo, ...fila }]
+    }), a, usuario.idUsuario);
+    assert.match((await con({ capas: 1 })).error, /metros que mide/);
+    const cabenDos = Math.floor(1240 / a.trazo.largoCm);
+    assert.match((await con({ capas: cabenDos + 1, metros: '12.4' })).error, new RegExp(`le caben ${cabenDos} capa`));
+    const { datos } = await con({ capas: 1, metros: '12.4' });
+    assert.ok(datos);
+
+    await crearOrdenCorte({ buffer: TRAZO, nombreArchivo: 'medir.dxf', analisis: a, datos, idUsuario: usuario.idUsuario, actor: ACTOR, subir: sinSubir });
+    const medido = await InsumoRollo.findByPk(r.idRollo);
+    assert.equal(Number(medido.metrajeInicialCm), 1240);
+    const capa = await InsumoCapa.findByPk(medido.idCapa);
+    assert.equal(Number(capa.cantidadInicial), 1240);
+    assert.equal(Number(capa.costoUnitario), 100, '$124.000 del rollo ÷ 1.240 cm');
 });

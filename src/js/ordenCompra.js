@@ -1,8 +1,8 @@
-import { opcionesConfirmacion, cabeceraConfirmacion, activarVerificacionCodigo, avisoConfirmacion } from './modalConfirmacion.js';
+import { opcionesConfirmacion, cabeceraConfirmacion, activarVerificacionCodigo, avisoConfirmacion, interruptorHtml } from './modalConfirmacion.js';
 import { campoCodigoEmpleado, codigoRequerido } from './codigoCajitas.js';
 import { escaparHtml as esc } from './escaparHtml.js';
 import { initFechaInput } from './fechaInput.js';
-import { iniciarModalLineaInsumo, UNIDAD_ETIQUETA, aPayloadLinea } from './modalLineaInsumo.js';
+import { iniciarModalLineaInsumo, UNIDAD_ETIQUETA, aPayloadLinea, textoPrecio, pintarSinPrecio } from './modalLineaInsumo.js';
 import { pedirRecepcion, factorFijoDe, avisoRecepcion } from './recepcionOrden.js';
 import { confirmarProveedor } from './confirmarProveedor.js';
 
@@ -387,7 +387,9 @@ if (form) {
 
     const recalcularResumen = () => {
         const ivaIncluido = Boolean(checkIvaIncluido?.checked);
-        const subtotal = round2(lineas.reduce((acc, l) => acc + l.valorTotal, 0));
+        // Una línea con precio por definir (materia prima) no suma: lo pone el proveedor.
+        const subtotal = round2(lineas.reduce((acc, l) => acc + (l.valorTotal ?? 0), 0));
+        pintarSinPrecio(lineas.filter(l => l.valorUnitario === null).length);
         const valorIva = ivaIncluido ? 0 : round2(subtotal * (IVA_PCT / 100));
         const total = round2(subtotal + valorIva);
         document.getElementById('resumen-items').textContent = lineas.length.toLocaleString('es-CO');
@@ -415,8 +417,8 @@ if (form) {
             </td>
             <td class="py-3 pr-3 text-center tabular-nums">${l.cantidad.toLocaleString('es-CO')} ${esc(UNIDAD_ETIQUETA[l.unidadCompra] || '')}</td>
             <td class="py-3 pr-3 text-xs text-slate-600 leading-relaxed">${caracTexto}</td>
-            <td class="py-3 pr-3 text-right tabular-nums">${money(l.valorUnitario)}</td>
-            <td class="py-3 pr-3 text-right font-semibold tabular-nums">${money(l.valorTotal)}</td>
+            <td class="py-3 pr-3 text-right tabular-nums">${textoPrecio(l.valorUnitario, money)}</td>
+            <td class="py-3 pr-3 text-right font-semibold tabular-nums">${textoPrecio(l.valorTotal, money)}</td>
             <td class="py-3 text-right">
                 <div class="flex items-center justify-end gap-2.5">
                     <button type="button" data-editar-linea="${l.uid}" class="text-slate-300 hover:text-gh-primaryHover transition-colors cursor-pointer">
@@ -544,8 +546,9 @@ if (form) {
             cantidadRecibida: 0,
             unidadConsumo,
             factorFijo: factorFijoDe(datosRecepcion.factores, presentacion, unidadConsumo),
-            // Tela (materia prima que se gasta en cm) comprada por rollo: se pide el metraje de
-            // cada rollo (helpers/rollosTela.js esTelaPorRollo, la misma regla del servidor).
+            // Tela (materia prima que se gasta en cm) comprada por rollo: se confirma cada rollo
+            // con sus kilos, sin medir (helpers/rollosTela.js esTelaPorRollo, la misma regla del
+            // servidor). Una orden recién creada no tiene despacho declarado.
             porRollo: presentacion === 'rollo' && op?.dataset.tipo === 'materia_prima' && unidadConsumo === 'cm',
             contenidoSugerido: datosRecepcion.recordadas?.[l.idMaterial]?.[presentacion] ?? null,
             valorUnitario: l.valorUnitario
@@ -563,9 +566,9 @@ if (form) {
             <li class="flex items-start justify-between gap-4 py-2.5">
                 <div class="min-w-0">
                     <p class="text-sm font-semibold text-slate-800 truncate">${esc(l.nombreMaterial)}${l.colorNombre ? ` <span class="font-normal text-slate-500">· ${esc(l.colorNombre)}</span>` : ''}</p>
-                    <p class="text-xs text-slate-500 tabular-nums">${l.cantidad.toLocaleString('es-CO')} ${esc(UNIDAD_ETIQUETA[l.unidadCompra] || '')} × ${money(l.valorUnitario)}</p>
+                    <p class="text-xs text-slate-500 tabular-nums">${l.cantidad.toLocaleString('es-CO')} ${esc(UNIDAD_ETIQUETA[l.unidadCompra] || '')} × ${textoPrecio(l.valorUnitario, money)}</p>
                 </div>
-                <p class="text-sm font-semibold text-slate-700 tabular-nums flex-shrink-0">${money(l.valorTotal)}</p>
+                <p class="text-sm font-semibold text-slate-700 tabular-nums flex-shrink-0">${textoPrecio(l.valorTotal, money)}</p>
             </li>`).join('');
         const entrega = fechaLegible(cab.fechaEntregaEstimada);
         return `
@@ -591,10 +594,7 @@ if (form) {
                     ? esc(motivo)
                     : `Le llega a <strong>${esc(proveedor.correo)}</strong> con el pedido y un enlace para registrar su despacho.`}</span>
             </span>
-            <span class="relative inline-flex items-center flex-shrink-0">
-                <input id="${id}" type="checkbox" class="sr-only peer" ${motivo ? 'disabled' : 'checked'}>
-                <span class="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-gh-primary peer-focus-visible:ring-2 peer-focus-visible:ring-gh-primary peer-focus-visible:ring-offset-2"></span>
-            </span>
+            ${interruptorHtml(`id="${id}" ${motivo ? 'disabled' : 'checked'}`)}
         </label>`;
 
     form.addEventListener('submit', async (ev) => {
@@ -607,7 +607,7 @@ if (form) {
         if (recibirAhora) {
             const datos = await pedirRecepcion(lineasParaRecibir());
             if (!datos) return;
-            recepcion = datos.map(d => ({ cantidadLlega: d.cantidadLlega, contenido: d.contenido, rollos: d.rollos }));
+            recepcion = datos.map(d => ({ cantidadLlega: d.cantidadLlega, contenido: d.contenido, rollos: d.rollos, valorUnitario: d.valorUnitario }));
         }
 
         const CODIGO_ID = 'oc-codigo-empleado';

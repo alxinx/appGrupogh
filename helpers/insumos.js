@@ -1,5 +1,6 @@
 import { Op } from 'sequelize';
 import { toPascal } from './clientes.js';
+import { numeroONull, precioOPorDefinir } from './formatMoney.js';
 import { UNIDADES_CONSUMO, unidadConsumoSugerida, cantidadValida } from './unidadesInsumo.js';
 import { QueryTypes } from 'sequelize';
 import db from '../config/bd.js';
@@ -81,6 +82,8 @@ export const presentarMaterial = (m, padreNombre = null) => ({
     icono:          ICONO_TIPO[m.tipo] ?? ICONO_TIPO.insumo,
     imagenUrl:      urlImagenMaterial(m.imagen),
     esVariante:     m.codigoMaterial.includes('.'),
+    // En una orden de compra puede ir sin valor unitario (lo pone el proveedor): seDeclaraEnPortal.
+    precioOpcional: seDeclaraEnPortal(m),
     padreNombre
 });
 
@@ -91,6 +94,18 @@ export const presentarMaterial = (m, padreNombre = null) => ({
 // útil: MATERIAL no tiene esos campos. Determinístico por idMaterial (`hashIdMaterial`),
 // nunca azar, para que la pantalla no "cambie sola" al recargar.
 // Forma corta de cada presentación para un texto en línea ("950 kg", "3 bolsas").
+/**
+ * MATERIA PRIMA: las telas que se gastan en cm, las que se compran por kilo (Rib, Burda…) y
+ * Blonda. Dos reglas salen de acá, una sola vez:
+ *  - se declara rollo por rollo en el portal del proveedor (decidido con el dueño el 2026-11-26);
+ *    los insumos (argollas, cierres, elásticos) solo se muestran;
+ *  - su línea en una orden de compra puede ir SIN valor unitario: lo pone el proveedor con su
+ *    valor por kilo al despachar, o se escribe al recibir (decidido con el dueño el 2026-12-01).
+ * No es la regla del inventario de rollos (esTelaPorRollo, helpers/rollosTela.js), que sigue
+ * siendo solo telas en cm.
+ */
+export const seDeclaraEnPortal = (material) => material?.tipo === 'materia_prima';
+
 export const UNIDAD_COMPRA_CORTA = { kg: 'kg', metro: 'm', rollo: 'rollos', unidad: 'uds', bolsa: 'bolsas', caja: 'cajas' };
 
 const DESCRIPCIONES_FICTICIAS = {
@@ -188,8 +203,11 @@ export const historialComprasInsumo = async (idMaterial) => {
             fecha:         fechaCorta(new Date(`${l.orden.fechaOrden}T00:00:00`)),
             cantidad:      Number(l.cantidad),
             unidad:        UNIDAD_COMPRA_CORTA[l.unidadCompra] || 'uds',
-            precioUnit:    Number(l.valorUnitario),
-            total:         Number(l.valorTotal),
+            // null = precio por definir (materia prima): los textos ya vienen hechos.
+            precioUnit:    numeroONull(l.valorUnitario),
+            total:         numeroONull(l.valorTotal),
+            totalTexto:    precioOPorDefinir(l.valorTotal),
+            precioTexto:   precioOPorDefinir(l.valorUnitario),
             estadoEtiqueta,
             estadoClase
         };

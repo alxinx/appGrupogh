@@ -3,8 +3,7 @@ include ../components/campoContrasena
 include ../components/tarjetaAuth
 block contenedor
     script(src="/js/verContrasena.js" defer)
-    //- El portal del operador usa esta misma pantalla con su propio texto (controller/operadorController.js).
-    +tarjetaAuth({ titulo: tituloAuth || 'Hola de nuevo!! 👋', texto: textoAuth || 'Logueate para empezar a trabajar 😎' })
+    +tarjetaAuth({ titulo: 'Hola de nuevo!! 👋', texto: 'Logueate para empezar a trabajar 😎' })
       if errores 
         p(class="error")=errores.msg
 
@@ -35,7 +34,7 @@ block contenedor
           div
         // Forgot password
         div(class="flex justify-end m-3")
-          a(href=enlaceOlvido || "/forgot", class="link")
+          a(href="/forgot", class="link")
             | Olvidaste la contraseña? 🫣
 
         // Button

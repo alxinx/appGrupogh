@@ -52,15 +52,18 @@ const DetallesOrdenCompra = db.define('DETALLES_ORDEN_COMPRA', {
         type: DataTypes.ENUM('kg', 'metro', 'rollo', 'unidad', 'bolsa', 'caja'),
         allowNull: true
     },
+    // NULL = precio POR DEFINIR: solo en materia prima (seDeclaraEnPortal, helpers/insumos.js).
+    // Lo fija el valor por kilo que declara el proveedor al despachar, o se escribe al recibir
+    // (helpers/ordenesCompra.js fijarPrecioLinea). Nunca entra al inventario sin él.
     valorUnitario: {
         type: DataTypes.DECIMAL(15, 4),
-        allowNull: false
+        allowNull: true
     },
     // cantidad × valorUnitario, guardado (igual que DetallesFactura.total): no se
-    // recalcula leyendo la orden completa cada vez que se necesita.
+    // recalcula leyendo la orden completa cada vez que se necesita. NULL si el precio falta.
     valorTotal: {
         type: DataTypes.DECIMAL(15, 2),
-        allowNull: false
+        allowNull: true
     },
     // El pedido explícito del usuario: SOLO colores simples de ATRIBUTOS
     // (tipo='COLOR' AND codigo2 IS NULL) — nunca uno combinado. Nullable: no todo

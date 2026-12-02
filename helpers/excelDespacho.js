@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import { LIMITES_DESPACHO, validarRollosDeclarados, rollosPedidos } from './despachosProveedor.js';
 import { estiloCabeceraXls, XLS } from './estilosXls.js';
 import { errorPublico } from './helpers.js';
+import { numeroONull } from './formatMoney.js';
 
 // Excel del portal de proveedores (entrega 2, CLAUDE.md §6.3): la plantilla que descarga el
 // proveedor y la lectura del archivo que sube. Se lee SIEMPRE acá, en el servidor: el
@@ -29,7 +30,7 @@ export function etiquetasDeLineas(declarables) {
         etiqueta: base.filter(b => b === base[i]).length > 1 ? `${base[i]} (línea ${i + 1})` : base[i],
         color: d.color?.valor || null,
         unidad: d.unidadCompra,
-        valorUnitario: Number(d.valorUnitario)
+        valorUnitario: numeroONull(d.valorUnitario)
     }));
 }
 

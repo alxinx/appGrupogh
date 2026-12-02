@@ -45,6 +45,7 @@ import { _generarPDFCuadre, _calcularTransaccionesCaja, _efectivoDisponibleParaT
 import { resolverIds, validarCodigoConPermiso } from '../middlewares/verificarPermisoEmpleado.js';
 import { crearConCodigo } from '../helpers/secuencias.js';
 import ExcelJS from 'exceljs';
+import { enviarExcelCodigos } from '../helpers/excelCodigos.js';
 import { tituloLista } from '../helpers/textoLista.js';
 import { buscarAbonosPeriodo, sumarAbonosPorMetodo, aplicarAbonoFIFO, bloquearFacturasCreditoCliente, ventasYPagosPeriodo, bucketPagosVacio, acumularEnBucketPagos, facturasCreditoCliente, METODOS_PAGO, METODO_POR_TIPO_CUENTA } from '../helpers/abonosCredito.js';
 import { round2 } from '../helpers/formatMoney.js';
@@ -5281,38 +5282,12 @@ const imprimirEtiquetaSKU = async (req, res) => {
     if (format === 'excel') {
         try {
             const familia = etiquetas.find(etiqueta => etiqueta.familia)?.familia;
-            const nombreArchivo = `${nombreArchivoSeguro(familia || etiquetas[0].nombre)}.xlsx`;
-
-            res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-            res.setHeader('Content-Disposition', `attachment; filename="${nombreArchivo}"`);
-
-            // Streaming directo sobre la respuesta, nunca el archivo entero en memoria
-            // (CLAUDE.md §11 y el bullet de Excel en §2).
-            const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: res, useStyles: true, useSharedStrings: false });
-            wb.creator = 'Grupo GH';
-            wb.created = new Date();
-
-            const ws = wb.addWorksheet('CODIGOS');
-            ws.columns = [
-                { key: 'nombre', width: 46 },
-                { key: 'sku',    width: 22 }
-            ];
-
-            const encabezado = ws.addRow({ nombre: 'NOMBRE DEL PRODUCTO', sku: 'CODIGO' });
-            encabezado.font = { bold: true };
-            encabezado.commit();
-
-            for (const { nombre, sku } of etiquetas) {
-                const fila = ws.addRow({ nombre, sku });
-                // El SKU va como texto: hay códigos que son solo dígitos y Excel los
-                // convertiría a número, comiéndose los ceros a la izquierda.
-                fila.getCell('sku').numFmt = '@';
-                fila.getCell('sku').alignment = { horizontal: 'left' };
-                fila.commit();
-            }
-
-            await ws.commit();
-            await wb.commit();
+            // La planilla de códigos es una sola copia (helpers/excelCodigos.js).
+            await enviarExcelCodigos(res, {
+                nombreArchivo: `${nombreArchivoSeguro(familia || etiquetas[0].nombre)}.xlsx`,
+                columnas: [{ titulo: 'NOMBRE DEL PRODUCTO', ancho: 46 }, { titulo: 'CODIGO', ancho: 22 }],
+                filas: etiquetas.map(({ nombre, sku }) => [nombre, sku])
+            });
         } catch (e) {
             console.error('imprimirEtiquetasSKUExcel:', e);
             if (!res.headersSent) res.status(500).send('Error al generar el Excel de códigos.');

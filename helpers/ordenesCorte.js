@@ -12,7 +12,7 @@ import r2PrivateClient, { R2_PRIVATE_BUCKET } from '../config/r2Private.js';
 import { keyDocumento, bajarObjetoPrivado } from './almacenamientoDocumentos.js';
 import { esDxfValido, asociarCamposDxf } from './dxf.js';
 import { leerTrazo, referenciasDeTrazo, preguntasEspejo, aplicarEspejos, recetaConEspejos, resultadoReferencia, recetaDeDxf, recetaDeTela, dxfDeReferencia } from './trazo.js';
-import { esTelaPorRollo, rollosEnBodega, estadoVisible } from './rollosTela.js';
+import { esTelaPorRollo, rollosEnBodega, estadoVisible, medirRollo, metrajesDesdeMetros, METRAJE_ROLLO_MAX_M } from './rollosTela.js';
 import { moverFIFO, columnasActor } from './inventarioInsumos.js';
 import { tallasDeFicha, escribirDetalleOrden } from './ordenesProduccion.js';
 import { crearConCodigo } from './secuencias.js';
@@ -175,10 +175,13 @@ export async function analizarTrazo(buffer) {
             ficha: porEstilo.get(r.estilo.trim().toUpperCase()) || null
         })),
         fichas: todas.map(f => presentarFicha(f, tela.codigoMaterial)),
+        // Un rollo sin medir (tela pedida por rollo) se elige igual: sus metros se escriben acá
+        // y se mide al crear el corte. Hasta entonces no se sabe cuántas capas le caben.
         rollos: rollos.filter(r => r.estado === 'listo').map(r => ({
             idRollo: r.idRollo, codigo: r.codigo, color: r.color, colorHex: r.colorHex, idAtributoColor: r.idAtributoColor,
-            metrajeCm: Number(r.metrajeCm),
-            capasMax: Math.floor(Number(r.metrajeCm) / largo)
+            sinMedir: r.sinMedir, pesoKg: r.pesoKg,
+            metrajeCm: r.sinMedir ? null : Number(r.metrajeCm),
+            capasMax: r.sinMedir ? null : Math.floor(Number(r.metrajeCm) / largo)
         })),
         rollosEnReposo: rollos.filter(r => ['en_reposo', 'sin_tender'].includes(r.estado)).length
     };
@@ -308,9 +311,16 @@ export async function validarCorte(body, analisis, idUsuario) {
         if (vistos.has(idRollo)) return { error: `${rollo.codigo} está dos veces.` };
         vistos.add(idRollo);
         if (!rollo.idAtributoColor) return { error: `${rollo.codigo} no tiene color: las prendas salen del color del rollo.` };
+        // Sin medir: los metros que se escriben ahora son su medida (se mide al crear el corte).
+        let medido = rollo;
+        if (rollo.sinMedir) {
+            const [cm] = metrajesDesdeMetros([fila?.metros]) || [];
+            if (!cm) return { error: `Escribe los metros que mide ${rollo.codigo} (mayor a 0, hasta ${METRAJE_ROLLO_MAX_M.toLocaleString('es-CO')} m, con punto para los decimales).` };
+            medido = { ...rollo, medirCm: cm, metrajeCm: cm.toNumber(), capasMax: Math.floor(cm.toNumber() / analisis.trazo.largoCm) };
+        }
         if (!capas || capas < 1 || capas > LIMITES_CORTE.capasMax) return { error: `Escribe cuántas capas salen de ${rollo.codigo}.` };
-        if (capas > rollo.capasMax) return { error: `${rollo.codigo} tiene ${(rollo.metrajeCm / 100).toLocaleString('es-CO')} m: le caben ${rollo.capasMax} capa(s) de ${(analisis.trazo.largoCm / 100).toLocaleString('es-CO')} m.` };
-        rollos.push({ ...rollo, capas });
+        if (capas > medido.capasMax) return { error: `${rollo.codigo} tiene ${(medido.metrajeCm / 100).toLocaleString('es-CO')} m: le caben ${medido.capasMax} capa(s) de ${(analisis.trazo.largoCm / 100).toLocaleString('es-CO')} m.` };
+        rollos.push({ ...medido, capas });
     }
     if (!rollos.length) return { error: 'Elige al menos un rollo listo para cortar y cuántas capas salen de él.' };
 
@@ -401,6 +411,10 @@ export async function crearOrdenCorte({ buffer, nombreArchivo, analisis, datos, 
             })), { transaction: t });
         }
 
+        // Los rollos sin medir se miden acá: nace su capa en cm con el costo del rollo.
+        for (const r of datos.rollos.filter(x => x.medirCm)) {
+            await medirRollo({ idRollo: r.idRollo, idMaterial: analisis.tela.idMaterial, metrajeCm: r.medirCm, actor, transaction: t });
+        }
         await OrdenCorteRollo.bulkCreate(datos.rollos.map(r => ({
             idOrdenCorte, idRollo: r.idRollo, idAtributoColor: r.idAtributoColor, capas: r.capas,
             cmUsados: a4(dec(analisis.trazo.largoCm).times(r.capas))

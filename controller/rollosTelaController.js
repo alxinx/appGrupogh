@@ -1,7 +1,7 @@
 import db from '../config/bd.js';
 import { Material } from '../models/index.js';
 import { actorDelPanel } from '../helpers/inventarioInsumos.js';
-import { tenderRollos, adelantarReposo, deshacerTendido, esTelaPorRollo, datosEtiquetasRollos, lineasEtiquetaRollo } from '../helpers/rollosTela.js';
+import { tenderRollos, adelantarReposo, deshacerTendido, esTelaPorRollo, datosEtiquetasRollos, lineasEtiquetaRollo, enviarExcelRollos } from '../helpers/rollosTela.js';
 import { nuevoDocEtiquetas, paginaEtiqueta, codigoEtiquetaRollo } from '../helpers/etiquetaCodigo.js';
 
 // Estado de los rollos de tela desde el perfil del insumo (admin/insumos/:idMaterial). Las
@@ -64,7 +64,7 @@ const deshacerTendidoRollo = async (req, res) => {
     }
 };
 
-// GET /admin/insumos/rollos/etiquetas?ids=a,b,c — PDF con una etiqueta de 5,5 × 2,5 cm por
+// GET /admin/insumos/rollos/etiquetas?ids=a,b,c[&format=excel] — PDF con una etiqueta de 5,5 × 2,5 cm por
 // rollo (la misma impresora que la del SKU), en el orden de `ids`. Lo abren la recepción
 // (los rollos que acaban de entrar) y la tarjeta "Rollos de tela" (reimprimir). Solo lectura:
 // no pide código de empleado. En streaming (CLAUDE.md §11).
@@ -73,9 +73,12 @@ const etiquetasRollos = async (req, res) => {
         const ids = String(req.query.ids ?? '').split(',').map(s => s.trim()).filter(Boolean);
         const rollos = await datosEtiquetasRollos(ids);
         if (!rollos.length) return res.status(404).send('No se encontraron esos rollos.');
+        const nombre = `rollos_${rollos[0].codigoRollo}${rollos.length > 1 ? `_y_${rollos.length - 1}_mas` : ''}`;
+        // Los mismos rollos en la planilla de códigos, para pasarlos a otro sistema.
+        if (req.query.format === 'excel') return await enviarExcelRollos(res, rollos, `${nombre}.xlsx`);
         const doc = nuevoDocEtiquetas();
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `inline; filename="rollos_${rollos[0].codigoRollo}${rollos.length > 1 ? `_y_${rollos.length - 1}_mas` : ''}.pdf"`);
+        res.setHeader('Content-Disposition', `inline; filename="${nombre}.pdf"`);
         doc.pipe(res);
         for (const f of rollos) await paginaEtiqueta(doc, { codigo: codigoEtiquetaRollo(f.codigoRollo, f.numeroOrden), lineas: lineasEtiquetaRollo(f) });
         doc.end();

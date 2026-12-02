@@ -24,9 +24,10 @@ const InsumoRollo = db.define('INSUMOS_ROLLOS', {
         allowNull: false,
         unique: true
     },
+    // NULL mientras el rollo está sin medir: su capa nace al medirlo (medirRollo).
     idCapa: {
         type: DataTypes.UUID,
-        allowNull: false,
+        allowNull: true,
         references: { model: 'INSUMOS_CAPAS', key: 'idCapa' },
         onUpdate: 'CASCADE',
         onDelete: 'RESTRICT'
@@ -45,13 +46,40 @@ const InsumoRollo = db.define('INSUMOS_ROLLOS', {
         onUpdate: 'CASCADE',
         onDelete: 'RESTRICT'
     },
+    // NULL = sin medir (tela pedida por rollo: se recibe con un interruptor y se mide al
+    // usarla en un corte). Los dos van juntos (CHECK insumos_rollos_medicion_ck).
     metrajeInicialCm: {
         type: DataTypes.DECIMAL(15, 4),
-        allowNull: false
+        allowNull: true
     },
     metrajeActualCm: {
         type: DataTypes.DECIMAL(15, 4),
-        allowNull: false
+        allowNull: true
+    },
+    // Los kilos que declaró el proveedor (o que se escribieron al recibir un rollo que no venía
+    // en su despacho).
+    pesoKg: {
+        type: DataTypes.DECIMAL(10, 3),
+        allowNull: true
+    },
+    // Lo que necesita un rollo sin medir para crear su capa al medirlo: la línea de compra y
+    // su costo por rollo, sin IVA y el IVA aparte (como la capa).
+    idDetalleOrdenCompra: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        references: { model: 'DETALLES_ORDEN_COMPRA', key: 'idDetalleOrdenCompra' }
+    },
+    costoRollo: {
+        type: DataTypes.DECIMAL(15, 4),
+        allowNull: true
+    },
+    ivaRollo: {
+        type: DataTypes.DECIMAL(15, 4),
+        allowNull: true
+    },
+    medidoEn: {
+        type: DataTypes.DATE,
+        allowNull: true
     },
     estado: {
         type: DataTypes.ENUM('sin_tender', 'tendido', 'en_corte', 'agotado'),

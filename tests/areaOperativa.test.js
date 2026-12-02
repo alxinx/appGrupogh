@@ -33,7 +33,7 @@ test('solo el operario de corte tiene acceso, con rol OPERADOR', () => {
 });
 
 test('el operador entra a su portal', () => {
-    assert.equal(redireccion('OPERADOR'), '/operador/inicio');
+    assert.equal(redireccion('OPERADOR'), '/operador/');
 });
 
 test('un operario sin área (o con una inventada) no pasa la validación', async () => {

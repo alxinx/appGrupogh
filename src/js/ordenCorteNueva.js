@@ -24,7 +24,8 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
         analisis: null,
         espejos: {},          // 'estilo|pieza' → true/false
         refs: {},             // estilo → { modo, idFicha, faltanPiezas, piezasSueltas, ficha: datos del modal "Crear la ficha" (fichaCorteModal.js) }
-        rollos: new Map()     // idRollo → capas
+        rollos: new Map(),    // idRollo → capas
+        metros: new Map()     // idRollo → metros escritos de un rollo sin medir (se mide al crear el corte)
     };
     const calendario = initFechaInput($('fecha-requerida'), { minDate: raiz.dataset.hoy || 'today', onChange: () => pintarBoton() });
 
@@ -61,7 +62,7 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
             const r = await fetch('/admin/procesos/cortes/analizar', { method: 'POST', body: datos });
             const d = await r.json().catch(() => ({}));
             if (!r.ok || !d.success) throw new Error(d.mensaje || 'No se pudo leer el trazo.');
-            Object.assign(estado, { archivo, analisis: d.analisis, espejos: {}, refs: {}, rollos: new Map(), escaneo: null });
+            Object.assign(estado, { archivo, analisis: d.analisis, espejos: {}, refs: {}, rollos: new Map(), metros: new Map(), escaneo: null });
             pintarTodo();
         } catch (err) {
             mostrarErrorTrazo(mensajeDe(err, 'No se pudo leer el trazo.'));
@@ -312,6 +313,32 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
     }
 
     // ── 3. Rollos y capas ────────────────────────────────────────────────────────────────
+    // Un rollo sin medir (tela pedida por rollo) pide sus metros acá: de ellos salen las capas
+    // que le caben, y el servidor lo mide al crear el corte (helpers/ordenesCorte.js).
+    const metrosLeidos = (r) => {
+        const m = Number(window.leerDecimal(estado.metros.get(r.idRollo) || ''));
+        return m > 0 ? m : null;
+    };
+    const capasMaxDe = (r) => {
+        if (!r.sinMedir) return r.capasMax;
+        const m = metrosLeidos(r);
+        return m === null ? null : Math.floor(m * 100 / estado.analisis.trazo.largoCm);
+    };
+    const textoCaben = (r) => {
+        const max = capasMaxDe(r);
+        return max === null ? '—' : max < 1 ? '<span class="text-rose-600 text-xs font-semibold">No le cabe una capa</span>' : String(max);
+    };
+    const celdaTiene = (r, elegido) => (r.sinMedir
+        ? `<span class="inline-flex flex-col items-end gap-0.5">
+               <span class="relative">
+                   <input type="text" inputmode="decimal" autocomplete="off" data-metros value="${esc(estado.metros.get(r.idRollo) || '')}" ${elegido ? '' : 'disabled'}
+                       class="field-text !w-28 text-right tabular-nums pr-7" placeholder="Medir" aria-label="Metros que mide ${esc(r.codigo)}">
+                   <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-400">m</span>
+               </span>
+               <span class="text-[11px] text-amber-600 font-semibold">Sin medir${r.pesoKg ? ` · ${num(r.pesoKg, 3)} kg` : ''}</span>
+           </span>`
+        : metros(r.metrajeCm));
+
     function pintarRollos() {
         const cont = $('paso-rollos');
         cont.classList.remove('hidden');
@@ -320,7 +347,7 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
             const elegido = estado.rollos.has(r.idRollo);
             const capas = estado.rollos.get(r.idRollo);
             const sinColor = !r.idAtributoColor;
-            const sinTela = !sinColor && r.capasMax < 1;
+            const sinTela = !sinColor && !r.sinMedir && r.capasMax < 1;
             const motivo = sinColor ? 'Sin color' : sinTela ? 'No le cabe una capa' : '';
             const invalido = elegido && !capasValidas(r, capas);
             return `
@@ -328,13 +355,13 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
                     <td class="py-2.5 pr-3 pl-2"><input type="checkbox" data-elegir ${elegido ? 'checked' : ''} ${motivo ? 'disabled' : ''} aria-label="Usar ${esc(r.codigo)}" class="accent-[#E24C95] w-4 h-4"></td>
                     <td class="py-2.5 pr-3 font-bold ${motivo ? '' : 'text-slate-800'}">${esc(r.codigo)}</td>
                     <td class="py-2.5 pr-3 text-slate-600">${chip(r.colorHex, r.color)}</td>
-                    <td class="py-2.5 pr-3 text-right tabular-nums">${metros(r.metrajeCm)}</td>
-                    <td class="py-2.5 pr-3 text-right tabular-nums text-slate-500">${motivo ? `<span class="text-rose-600 text-xs font-semibold">${motivo}</span>` : r.capasMax}</td>
+                    <td class="py-2.5 pr-3 text-right tabular-nums">${celdaTiene(r, elegido)}</td>
+                    <td class="py-2.5 pr-3 text-right tabular-nums text-slate-500" data-caben>${motivo ? `<span class="text-rose-600 text-xs font-semibold">${motivo}</span>` : textoCaben(r)}</td>
                     <td class="py-2.5 text-right pr-2">
-                        <input type="number" inputmode="numeric" min="1" max="${r.capasMax}" step="1" data-capas value="${elegido && Number.isFinite(capas) ? capas : ''}" ${elegido ? '' : 'disabled'}
+                        <input type="number" inputmode="numeric" min="1" max="${capasMaxDe(r) ?? ''}" step="1" data-capas value="${elegido && Number.isFinite(capas) ? capas : ''}" ${elegido ? '' : 'disabled'}
                             ${invalido ? 'aria-invalid="true"' : ''} aria-describedby="capas-ayuda-${esc(r.idRollo)}"
                             class="field-text !w-24 text-right tabular-nums ${invalido ? '!border-rose-400 !ring-rose-200' : ''}" aria-label="Capas de ${esc(r.codigo)}">
-                        <span id="capas-ayuda-${esc(r.idRollo)}" data-capas-ayuda class="block text-[11px] text-rose-600 mt-0.5 ${invalido ? '' : 'hidden'}">Entre 1 y ${r.capasMax}</span>
+                        <span id="capas-ayuda-${esc(r.idRollo)}" data-capas-ayuda class="block text-[11px] text-rose-600 mt-0.5 ${invalido ? '' : 'hidden'}">${ayudaCapas(r)}</span>
                     </td>
                 </tr>`;
         }).join('');
@@ -381,15 +408,20 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
             const aviso = (texto, clase) => { estado.escaneo = { texto, clase }; };
             if (!rollo) aviso(`${codigo} no está entre los rollos listos para cortar de esta tela.`, 'text-rose-600');
             else if (!rollo.idAtributoColor) aviso(`${rollo.codigo} no tiene color: no se puede usar.`, 'text-rose-600');
-            else if (rollo.capasMax < 1) aviso(`A ${rollo.codigo} no le cabe ni una capa del trazo.`, 'text-rose-600');
+            else if (!rollo.sinMedir && rollo.capasMax < 1) aviso(`A ${rollo.codigo} no le cabe ni una capa del trazo.`, 'text-rose-600');
             else if (estado.rollos.has(rollo.idRollo)) aviso(`${rollo.codigo} ya estaba en el tendido.`, 'text-slate-500');
-            else {
+            else if (rollo.sinMedir) {
+                estado.rollos.set(rollo.idRollo, capasMaxDe(rollo));
+                aviso(`${rollo.codigo} agregado: escribe los metros que mide.`, 'text-amber-600');
+            } else {
                 estado.rollos.set(rollo.idRollo, rollo.capasMax);
                 aviso(`${rollo.codigo} agregado con ${rollo.capasMax} capa(s).`, 'text-emerald-700');
             }
             pintarRollos();
             refrescar(false);
-            $('escanear-rollo').focus();
+            const porMedir = rollo?.sinMedir && estado.rollos.has(rollo.idRollo)
+                ? document.querySelector(`[data-rollo="${CSS.escape(rollo.idRollo)}"] [data-metros]`) : null;
+            (porMedir && !porMedir.value ? porMedir : $('escanear-rollo')).focus();
         });
     }
 
@@ -398,7 +430,7 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
         if (!fila) return;
         const rollo = estado.analisis.rollos.find(r => r.idRollo === fila.dataset.rollo);
         if (e.target.matches('[data-elegir]')) {
-            if (e.target.checked) estado.rollos.set(rollo.idRollo, rollo.capasMax);
+            if (e.target.checked) estado.rollos.set(rollo.idRollo, capasMaxDe(rollo));
             else estado.rollos.delete(rollo.idRollo);
             pintarRollos();
             refrescar(false);
@@ -408,15 +440,27 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
     // valor se guarda tal cual (aunque esté mal) para marcarlo: corregirlo en silencio
     // escondería un error de digitación. Mismo rango que valida el servidor (validarCorte).
     $('paso-rollos').addEventListener('input', (e) => {
-        if (!e.target.matches('[data-capas]')) return;
+        if (!e.target.matches('[data-capas], [data-metros]')) return;
         const fila = e.target.closest('[data-rollo]');
         const rollo = estado.analisis.rollos.find(r => r.idRollo === fila.dataset.rollo);
-        const n = e.target.value === '' ? null : Number(e.target.value);
+        const inpCapas = fila.querySelector('[data-capas]');
+        if (e.target.matches('[data-metros]')) {
+            // Al escribir los metros cambia lo que le cabe; si las capas estaban vacías o
+            // pasaban del nuevo máximo, se proponen todas las que caben.
+            const antes = estado.rollos.get(rollo.idRollo);
+            estado.metros.set(rollo.idRollo, e.target.value);
+            const max = capasMaxDe(rollo);
+            fila.querySelector('[data-caben]').innerHTML = textoCaben(rollo);
+            inpCapas.max = max ?? '';
+            if (max >= 1 && (!Number.isInteger(antes) || antes > max)) inpCapas.value = String(max);
+            fila.querySelector('[data-capas-ayuda]').textContent = ayudaCapas(rollo);
+        }
+        const n = inpCapas.value === '' ? null : Number(inpCapas.value);
         estado.rollos.set(rollo.idRollo, n);
         const invalido = !capasValidas(rollo, n);
-        e.target.toggleAttribute('aria-invalid', invalido);
-        e.target.classList.toggle('!border-rose-400', invalido);
-        e.target.classList.toggle('!ring-rose-200', invalido);
+        inpCapas.toggleAttribute('aria-invalid', invalido);
+        inpCapas.classList.toggle('!border-rose-400', invalido);
+        inpCapas.classList.toggle('!ring-rose-200', invalido);
         fila.querySelector('[data-capas-ayuda]').classList.toggle('hidden', !invalido);
         pintarTotales();
         pintarResultado();
@@ -425,7 +469,12 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
 
     /** Capas que el servidor acepta para ese rollo: entero de 1 a lo que le cabe. */
     function capasValidas(rollo, capas) {
-        return Number.isInteger(capas) && capas >= 1 && capas <= Math.min(rollo.capasMax, CAPAS_MAX);
+        const max = capasMaxDe(rollo);
+        return max !== null && Number.isInteger(capas) && capas >= 1 && capas <= Math.min(max, CAPAS_MAX);
+    }
+    function ayudaCapas(rollo) {
+        const max = capasMaxDe(rollo);
+        return max === null ? 'Escribe primero los metros del rollo' : `Entre 1 y ${max}`;
     }
 
     const rollosElegidos = () => estado.analisis.rollos
@@ -508,6 +557,8 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
         }
         if (!seCorta) return 'Todas las referencias quedaron fuera del corte.';
         const mal = rollosConCapasMal();
+        const sinMetros = mal.filter(r => r.sinMedir && metrosLeidos(r) === null);
+        if (sinMetros.length) return `Escribe los metros que mide ${sinMetros.map(r => r.codigo).join(', ')}: entró sin medir.`;
         if (mal.length) return `Revisa las capas de ${mal.map(r => r.codigo).join(', ')}: entre 1 y lo que le cabe a cada rollo.`;
         if (!rollosElegidos().length) return 'Elige al menos un rollo y sus capas.';
         const fecha = $('fecha-requerida').value;
@@ -567,7 +618,7 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
             notas: $('notas-corte').value,
             espejos: estado.espejos,
             referencias,
-            rollos: rollosElegidos().map(r => ({ idRollo: r.idRollo, capas: r.capas }))
+            rollos: rollosElegidos().map(r => ({ idRollo: r.idRollo, capas: r.capas, ...(r.sinMedir && { metros: window.leerDecimal(estado.metros.get(r.idRollo) || '') }) }))
         };
     };
 

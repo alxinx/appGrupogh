@@ -6,8 +6,10 @@ import { Material, InsumoCapa, InsumoRollo, InsumoRolloEstado } from '../models/
 import { registrarEntrada } from '../helpers/inventarioInsumos.js';
 import {
     crearRollos, tenderRollos, adelantarReposo, deshacerTendido, salidaDeRollo, estadoVisible,
-    metrajesDesdeMetros, esTelaPorRollo
+    metrajesDesdeMetros, esTelaPorRollo, crearRollosSinMedir, medirRollo, estaMedido, rollosEnBodega,
+    datosEtiquetasRollos, lineasEtiquetaRollo
 } from '../helpers/rollosTela.js';
+import { dec } from '../helpers/unidadesInsumo.js';
 import { validarRecepcionOrden } from '../helpers/ordenesCompra.js';
 import { migrarRollosTela } from '../seed/migracionRollosTela.js';
 
@@ -129,15 +131,54 @@ test('una salida por ajuste sale del rollo elegido y de SU capa, no de la más v
     assert.equal((await InsumoRollo.findByPk(nuevo.idRollo)).estado, 'agotado');
 });
 
-test('la recepción de una tela por rollo exige un metraje por rollo y rollos enteros', () => {
-    const detalle = { idDetalleOrdenCompra: 1, nombreMaterial: 'Mallatex', unidadCompra: 'rollo', material: { tipo: 'materia_prima', unidadConsumo: 'cm' } };
-    let r = validarRecepcionOrden({ lineas: [{ idDetalleOrdenCompra: 1, cantidadLlega: '2', rollos: ['212'] }] }, [detalle]);
-    assert.match(r.errores[0].mensaje, /cada uno de los 2 rollos/);
-    r = validarRecepcionOrden({ lineas: [{ idDetalleOrdenCompra: 1, cantidadLlega: '1.5', rollos: ['212'] }] }, [detalle]);
-    assert.match(r.errores[0].mensaje, /enteros/);
-    r = validarRecepcionOrden({ lineas: [{ idDetalleOrdenCompra: 1, cantidadLlega: '2', rollos: ['212', '259.6'] }] }, [detalle]);
-    assert.equal(r.datos.lineas[0].totalCm.toString(), '47160');
-    assert.deepEqual(r.datos.lineas[0].metrajesCm.map(String), ['21200', '25960']);
+test('una tela pedida por rollo se recibe confirmando rollos, sin metros', () => {
+    // Decidido con el dueño el 2026-12-01: cada rollo declarado se confirma (sus kilos los pone
+    // el despacho, no el navegador); uno que no venía se agrega con sus kilos.
+    const detalle = { idDetalleOrdenCompra: 1, nombreMaterial: 'Mallatex', unidadCompra: 'rollo', valorUnitario: 300000, material: { tipo: 'materia_prima', unidadConsumo: 'cm' } };
+    const declarados = new Map([[1, [{ codigo: 'R-10', pesoKg: 22.8 }, { codigo: 'R-11', pesoKg: 23.1 }]]]);
+    const recibir = (rollos, cantidadLlega = String(rollos.length)) =>
+        validarRecepcionOrden({ lineas: [{ idDetalleOrdenCompra: 1, cantidadLlega, rollos }] }, [detalle], declarados);
+
+    const ok = recibir([{ codigo: 'R-11', pesoKg: '99' }, { pesoKg: '20,5' }]);
+    assert.equal(ok.errores, undefined);
+    assert.deepEqual(ok.datos.lineas[0].rollosSinMedir, [{ codigo: 'R-11', pesoKg: 23.1 }, { codigo: null, pesoKg: '20.5' }]);
+    assert.equal(ok.datos.lineas[0].contenido, null);
+
+    assert.match(recibir([{ codigo: 'R-99' }]).errores[0].mensaje, /no está en lo que declaró/);
+    assert.match(recibir([{ codigo: 'R-10' }, { codigo: 'R-10' }]).errores[0].mensaje, /dos veces/);
+    assert.match(recibir([{ pesoKg: '0' }]).errores[0].mensaje, /kilos/);
+    assert.match(recibir([{ pesoKg: '151' }]).errores[0].mensaje, /kilos/);
+    assert.match(recibir([{ codigo: 'R-10' }], '2').errores[0].mensaje, /llegan 1 rollo/);
+    assert.match(recibir([], '1').errores[0].mensaje, /confirma los rollos/);
+    assert.match(recibir([], '0').errores[0].mensaje, /al menos un insumo/);
+});
+
+test('un rollo sin medir no tiene capa, no sale por ajuste y su etiqueta lleva los kilos', async () => {
+    const tela = await nuevaTela();
+    const [r] = await enTx(t => crearRollosSinMedir({
+        detalle: { idMaterial: tela.idMaterial, idAtributoColor: null, idDetalleOrdenCompra: null },
+        rollos: [{ codigo: null, pesoKg: '22.8' }], costoRollo: dec(300000), ivaRollo: dec(57000), actor: ACTOR, transaction: t
+    }));
+    assert.equal(r.idCapa, null);
+    assert.equal(estaMedido(r), false);
+    assert.equal(r.estado, 'sin_tender');
+    await assert.rejects(() => enTx(t => salidaDeRollo({ idMaterial: tela.idMaterial, idRollo: r.idRollo, cantidad: '10', motivo: 'x', actor: ACTOR, transaction: t })), /todavía no está medido/);
+    // Se puede tender sin medir.
+    await enTx(t => tenderRollos({ idMaterial: tela.idMaterial, idsRollo: [r.idRollo], actor: ACTOR, transaction: t }));
+    const [etiqueta] = await datosEtiquetasRollos([r.idRollo]);
+    assert.match(lineasEtiquetaRollo(etiqueta)[1].texto, /22,8 kg/);
+    const [enBodega] = await rollosEnBodega(tela.idMaterial);
+    assert.equal(enBodega.sinMedir, true);
+    assert.equal(enBodega.metrajeCm, null);
+    // Medido: nace su capa con el costo del rollo repartido en sus cm.
+    const medido = await enTx(t => medirRollo({ idRollo: r.idRollo, idMaterial: tela.idMaterial, metrajeCm: dec(20000), actor: ACTOR, transaction: t }));
+    const capa = await InsumoCapa.findByPk(medido.idCapa);
+    assert.equal(Number(capa.cantidadInicial), 20000);
+    assert.equal(Number(capa.costoUnitario), 15);
+    assert.equal(Number(capa.ivaUnitario), 2.85);
+    await assert.rejects(() => enTx(t => medirRollo({ idRollo: r.idRollo, idMaterial: tela.idMaterial, metrajeCm: dec(100), actor: ACTOR, transaction: t })), /ya se midió/);
+    // Un rollo a medias (metros sin costo) lo rechaza la base.
+    await assert.rejects(() => db.query("UPDATE INSUMOS_ROLLOS SET metrajeInicialCm = NULL WHERE idRollo = :id", { replacements: { id: r.idRollo } }), /insumos_rollos_medicion_ck|Check constraint/);
 });
 
 test('la bitácora de rollos no se edita ni se borra', async () => {

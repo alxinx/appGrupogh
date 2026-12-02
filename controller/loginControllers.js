@@ -196,8 +196,18 @@ const registerLoginPost = async (req,res)=>{
  * - `mensajeOtraPuerta`: si se da, un usuario con la contraseña correcta pero sin entrada
  *   por esta puerta ve ese mensaje (no cuenta como intento fallido: la contraseña era
  *   correcta). Sin él, se trata como credenciales inválidas.
+ * - `json`: responde JSON en vez de pintar `vista` (apps de React): `{ ok, mensaje, errores }`
+ *   o, al entrar, `{ ok: true, destino }`. Mismas reglas, mismos códigos de estado.
  */
-const crearLogin = ({ vista, datosVista = () => ({}), destino, mensajeOtraPuerta = null }) => async (req, res)=>{
+const crearLogin = ({ vista, datosVista = () => ({}), destino, mensajeOtraPuerta = null, json = false }) => async (req, res)=>{
+    // Una sola salida para los dos formatos: la plantilla con sus datos, o el JSON con el
+    // primer mensaje a mostrar y el detalle por campo.
+    // En JSON, `errores` lleva solo los de cada campo; el general (`msg`) va en `mensaje`.
+    const pintar = (status, { errores = {}, usuario } = {}) => {
+        if (!json) return res.status(status).render(vista, { ...datosVista(req), titulo: 'Login', errores, usuario });
+        const { msg, ...porCampo } = errores;
+        return res.status(status).json({ ok: false, mensaje: msg || Object.values(porCampo)[0] || 'No se pudo ingresar.', errores: porCampo });
+    };
 
 
     //Validacion de los campos de texto.
@@ -215,14 +225,8 @@ const crearLogin = ({ vista, datosVista = () => ({}), destino, mensajeOtraPuerta
     const {emailUsuario, password}= req.body
     //Valido que todos los campos esten llenos. 
      if (!erroresValidacion.isEmpty()) {
-        return res.status(200).render(vista,{
-            ...datosVista(req),
-            titulo : 'Login',
-            errores  : errsPorCampo,
-            usuario : {
-                emailUsuario : emailUsuario,
-            }
-        })
+        // 200 en la plantilla (así se pintaba siempre); 400 en JSON, que es un error de datos.
+        return pintar(json ? 400 : 200, { errores: errsPorCampo, usuario: { emailUsuario } })
      }
 
 
@@ -233,17 +237,13 @@ const crearLogin = ({ vista, datosVista = () => ({}), destino, mensajeOtraPuerta
         const restantes = intentosRestantes(req);
         console.warn(`[login] intento fallido · ip=${req.ip} · correo=${String(emailUsuario || '').trim().toLowerCase()} · motivo=${motivo} · restantes=${restantes}`);
 
-        return res.status(401).render(vista,{
-            ...datosVista(req),
-            titulo : 'Login',
-            errores  : {
+        return pintar(401, {
+            errores: {
                 msg : restantes <= 2 && restantes > 0
                     ? `Correo o contraseña incorrectos. Te queda${restantes !== 1 ? 'n' : ''} ${restantes} intento${restantes !== 1 ? 's' : ''}.`
                     : 'Correo o contraseña incorrectos.'
             },
-            usuario : {
-                emailUsuario : emailUsuario,
-            }
+            usuario: { emailUsuario }
         })
      }
 
@@ -267,12 +267,7 @@ const crearLogin = ({ vista, datosVista = () => ({}), destino, mensajeOtraPuerta
      if (!urlRedireccion) {
         if (!mensajeOtraPuerta) return credencialesInvalidas(`rol sin área: ${usuario.permisos}`);
         console.warn(`[login] usuario por otra puerta · ip=${req.ip} · correo=${usuario.emailUsuario} · rol=${usuario.permisos}`);
-        return res.status(403).render(vista, {
-            ...datosVista(req),
-            titulo : 'Login',
-            errores : { msg : mensajeOtraPuerta },
-            usuario : { emailUsuario : usuario.emailUsuario }
-        });
+        return pintar(403, { errores: { msg: mensajeOtraPuerta }, usuario: { emailUsuario: usuario.emailUsuario } });
      }
 
      // Credenciales correctas: se limpian los contadores para que un error anterior
@@ -281,7 +276,8 @@ const crearLogin = ({ vista, datosVista = () => ({}), destino, mensajeOtraPuerta
      console.info(`[login] sesión iniciada · ip=${req.ip} · correo=${usuario.emailUsuario} · rol=${usuario.permisos}`);
 
 
-     return iniciarSesion(res, usuario).redirect(urlRedireccion);
+     iniciarSesion(res, usuario);
+     return json ? res.json({ ok: true, destino: urlRedireccion }) : res.redirect(urlRedireccion);
 
 
 }

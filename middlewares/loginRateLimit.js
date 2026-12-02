@@ -92,17 +92,23 @@ export const limpiarIntentosLogin = (req) => limitadorLogin.limpiar(req);
 /** Cuántos intentos le quedan a la clave más castigada (para avisar antes del bloqueo). */
 export const intentosRestantes = (req) => limitadorLogin.restantes(req);
 
-const loginRateLimit = (req, res, next) => {
+/**
+ * Freno del login antes de comparar contraseñas. Un solo contador para todas las entradas
+ * (el portal en Pug y las apps de React): lo único que cambia es cómo se responde.
+ */
+const crearFrenoLogin = (responder) => (req, res, next) => {
     const espera = limitadorLogin.segundosBloqueo(req);
     if (!espera) return next();
 
     console.warn(`[login] bloqueado por exceso de intentos · ip=${req.ip} · correo=${String(req.body?.emailUsuario || '(vacío)').trim().toLowerCase()}`);
 
     res.set('Retry-After', String(espera));
-    return res.status(429).render('./auth/login', {
-        titulo: 'Login',
-        errores: { msg: `Demasiados intentos fallidos. Vuelve a intentar en ${textoEspera(espera)}.` }
-    });
+    return responder(res.status(429), `Demasiados intentos fallidos. Vuelve a intentar en ${textoEspera(espera)}.`);
 };
+
+const loginRateLimit = crearFrenoLogin((res, msg) => res.render('./auth/login', { titulo: 'Login', errores: { msg } }));
+
+/** El mismo freno para un login que responde JSON (apps de React). */
+export const loginRateLimitJson = crearFrenoLogin((res, msg) => res.json({ ok: false, mensaje: msg }));
 
 export default loginRateLimit;

@@ -43,6 +43,24 @@ export const aPayloadLinea = (l) => ({
 const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 const pesos = (n) => `$${Math.round(n).toLocaleString('es-CO')}`;
 
+// Precio de una línea que puede faltar (materia prima, lo pone el proveedor): el mismo texto
+// que el servidor (PRECIO_POR_DEFINIR, helpers/formatMoney.js). Lo usan las dos pantallas de
+// la orden; nunca se muestra $0.
+export const PRECIO_POR_DEFINIR = 'Por definir';
+export const textoPrecio = (n, formato = pesos) => (n === null || n === undefined ? PRECIO_POR_DEFINIR : formato(n));
+
+/** Muestra cuántas líneas tienen el precio por definir (views/components/notaPrecioPorDefinir.pug). */
+export const pintarSinPrecio = (n) => {
+    const nota = document.getElementById('resumen-sin-precio');
+    if (!nota) return;
+    nota.hidden = !n;
+    const num = document.getElementById('resumen-sin-precio-n');
+    if (num) num.textContent = String(n);
+};
+
+/** Total de una línea: null si el precio falta. */
+const totalLinea = (cantidad, valorUnitario) => (valorUnitario === null ? null : round2(cantidad * valorUnitario));
+
 // Qué hace que dos líneas sean "lo mismo": insumo, color, presentación y características.
 // La misma regla que claveLineaOrden (helpers/ordenesCompra.js), que la revisa en el servidor.
 export const claveLinea = (l) => JSON.stringify([
@@ -138,6 +156,7 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, lineasActuales = (
                 // `consumo`, la ventana de recepción tomaba "unidad" y preguntaba cuántas
                 // unidades trae un metro.
                 Object.assign(op.dataset, { unidad: m.unidadCompra || '', consumo: m.unidadConsumo || 'unidad', nombre: m.nombre, codigo: m.codigoMaterial, imagen: m.imagenUrl || m.icono });
+                if (m.precioOpcional) op.dataset.precioOpcional = '';
                 if (!m.imagenUrl) op.dataset.sinFoto = '';
                 // En su lugar alfabético, como llega la lista del servidor.
                 const siguiente = [...selMaterial.options].find(o => o.value && o.dataset.nombre.localeCompare(m.nombre, 'es') > 0);
@@ -194,10 +213,32 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, lineasActuales = (
         if (!bloqueado) { errorColor?.classList.add('hidden'); }
     };
 
+    // Materia prima: el valor unitario es opcional (data-precio-opcional lo pone el servidor
+    // con seDeclaraEnPortal; el servidor revalida). Vacío = lo pone el proveedor.
+    const labelValor = document.getElementById('li-valorUnitario-label');
+    const ayudaValor = document.getElementById('li-valor-ayuda');
+    const precioOpcional = () => selMaterial.selectedOptions[0]?.dataset.precioOpcional !== undefined;
+    const PLACEHOLDER_OPCIONAL = 'Lo pone el proveedor';
+    const pintarValorOpcional = () => {
+        const opcional = precioOpcional();
+        labelValor?.classList.toggle('label-required', !opcional);
+        ayudaValor?.classList.toggle('hidden', !opcional);
+        inpValor.placeholder = opcional ? PLACEHOLDER_OPCIONAL : '0';
+        contFilasColor.querySelectorAll('[data-val]').forEach(i => { i.placeholder = opcional ? PLACEHOLDER_OPCIONAL : 'Valor unitario'; });
+    };
+    /** Valor escrito: número > 0, null si quedó vacío y el precio es opcional, o undefined si no sirve. */
+    const leerValor = (inp) => {
+        const crudo = inp.value.replace(/[^0-9]/g, '');
+        if (!crudo) return precioOpcional() ? null : undefined;
+        const n = parseInt(crudo, 10);
+        return n > 0 ? n : undefined;
+    };
+
     selMaterial.addEventListener('change', () => {
         if (selPresentacion) selPresentacion.value = selMaterial.selectedOptions[0]?.dataset.unidad || '';
         pintarSufijos();
         pintarBloqueoColor();
+        pintarValorOpcional();
     });
     selPresentacion?.addEventListener('change', pintarSufijos);
 
@@ -246,7 +287,7 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, lineasActuales = (
             </div>
             <div class="relative flex-1">
                 <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">$</span>
-                <input type="text" inputmode="numeric" autocomplete="off" placeholder="Valor unitario" class="field-text text-sm pl-6" data-val>
+                <input type="text" inputmode="numeric" autocomplete="off" placeholder="${precioOpcional() ? PLACEHOLDER_OPCIONAL : 'Valor unitario'}" class="field-text text-sm pl-6" data-val>
             </div>
             <button type="button" data-quitar-fila-color="${esc(String(color.idAtributo))}" title="Quitar ${esc(color.valor)}" aria-label="Quitar ${esc(color.valor)}"
                     class="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 transition-colors cursor-pointer">
@@ -304,9 +345,9 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, lineasActuales = (
             const inpCant = fila.querySelector('[data-cant]');
             const inpVal  = fila.querySelector('[data-val]');
             const cantidad = parseInt(inpCant.value.replace(/[^0-9]/g, ''), 10);
-            const valorUnitario = parseInt(inpVal.value.replace(/[^0-9]/g, ''), 10);
+            const valorUnitario = leerValor(inpVal);
             const cantidadOk = Number.isFinite(cantidad) && cantidad > 0;
-            const valorOk = Number.isFinite(valorUnitario) && valorUnitario > 0;
+            const valorOk = valorUnitario !== undefined;
             inpCant.classList.toggle('field-text-error', !cantidadOk);
             inpVal.classList.toggle('field-text-error', !valorOk);
             if (!cantidadOk || !valorOk) ok = false;
@@ -377,6 +418,7 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, lineasActuales = (
         errorPorColor.classList.add('hidden');
         errorColor?.classList.add('hidden');
         pintarBloqueoColor();
+        pintarValorOpcional();
     };
     document.getElementById('btn-limpiar-li')?.addEventListener('click', limpiarModal);
     document.getElementById('btn-agregar-insumo')?.addEventListener('click', limpiarModal);
@@ -408,7 +450,7 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, lineasActuales = (
         }
 
         inpCantidad.value = l.cantidad.toLocaleString('es-CO');
-        inpValor.value = l.valorUnitario.toLocaleString('es-CO');
+        inpValor.value = l.valorUnitario === null || l.valorUnitario === undefined ? '' : l.valorUnitario.toLocaleString('es-CO');
 
         const entradas = Object.entries(l.caracteristicas || {});
         if (entradas.length) {
@@ -451,9 +493,9 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, lineasActuales = (
             }
         } else {
             const cantidad = parseInt(inpCantidad.value.replace(/[^0-9]/g, ''), 10);
-            const valorUnitario = parseInt(inpValor.value.replace(/[^0-9]/g, ''), 10);
+            const valorUnitario = leerValor(inpValor);
             if (!Number.isFinite(cantidad) || cantidad <= 0) { pintarErrorLi('cantidad', 'Escribe una cantidad mayor a 0.'); huboError = true; } else pintarErrorLi('cantidad', '');
-            if (!Number.isFinite(valorUnitario) || valorUnitario <= 0) { pintarErrorLi('valorUnitario', 'Escribe un valor mayor a 0.'); huboError = true; } else pintarErrorLi('valorUnitario', '');
+            if (valorUnitario === undefined) { pintarErrorLi('valorUnitario', 'Escribe un valor mayor a 0.'); huboError = true; } else pintarErrorLi('valorUnitario', '');
             if (!huboError) {
                 const unico = coloresElegidos[0] || null;
                 porColor.push({ cantidad, valorUnitario, idAtributoColor: unico?.idAtributo || null, colorNombre: unico?.valor || null });
@@ -471,7 +513,7 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, lineasActuales = (
             cantidad: l.cantidad,
             unidadCompra,
             valorUnitario: l.valorUnitario,
-            valorTotal: round2(l.cantidad * l.valorUnitario),
+            valorTotal: totalLinea(l.cantidad, l.valorUnitario),
             idAtributoColor: l.idAtributoColor,
             colorNombre: l.colorNombre,
             caracteristicas
@@ -488,8 +530,10 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, lineasActuales = (
             const existente = yaEstan.get(claveLinea(f));
             if (!existente) { nuevas.push(f); continue; }
             const cantidad = existente.cantidad + f.cantidad;
-            let valorUnitario = existente.valorUnitario;
-            if (f.valorUnitario !== existente.valorUnitario) {
+            // Si una de las dos no tiene precio, queda el que sí lo tiene (sin preguntar).
+            let valorUnitario = existente.valorUnitario ?? f.valorUnitario;
+            if (f.valorUnitario !== null && existente.valorUnitario !== null && existente.valorUnitario !== undefined
+                && f.valorUnitario !== existente.valorUnitario) {
                 valorUnitario = await precioAlSumar({
                     nombre: `${f.nombreMaterial}${f.colorNombre ? ` · ${f.colorNombre}` : ''}`,
                     cantidadAntes: existente.cantidad, cantidadSuma: f.cantidad,
@@ -498,7 +542,7 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, lineasActuales = (
                 });
                 if (valorUnitario === null) return;
             }
-            sumas.push({ uid: existente.uid, cantidad, valorUnitario, valorTotal: round2(cantidad * valorUnitario) });
+            sumas.push({ uid: existente.uid, cantidad, valorUnitario, valorTotal: totalLinea(cantidad, valorUnitario ?? null) });
         }
 
         // La fila original se saca de la tabla acá; cada pantalla saca la línea de su

@@ -1,54 +1,58 @@
-// Portal del operador (personal de corte): por ahora solo el ingreso y una pantalla de
-// bienvenida (decidido con el dueño el 2026-12-01; lo que hará el portal se define después).
+// Portal del operador (personal de corte). Es una app de React (frontend/operador, CLAUDE.md
+// §2 "Vistas"): este controlador solo entrega su página y su API JSON.
 //
 // Se abre en operador.grupogh.co (middlewares/hostOperador.js traduce ese host a `/operador`)
-// o, en local, en `/operador`. `baseOperador` es el prefijo de los enlaces de cada caso.
+// o, en local, en `/operador`. Por ahora: ingreso y bienvenida (decidido con el dueño el
+// 2026-12-01; lo que hará el portal se define después).
 
+import path from 'path';
+import { existsSync } from 'fs';
 import { crearLogin } from './loginControllers.js';
-import { verificarJwt, OPCIONES_COOKIE_SESION } from '../helpers/genToken.js';
+import { usuarioDeSesion } from '../middlewares/authMiddleware.js';
+import { OPCIONES_COOKIE_SESION } from '../helpers/genToken.js';
 import { PORTAL_URL } from '../config/marca.js';
 
-const ROL_OPERADOR = 'OPERADOR';
+export const ROL_OPERADOR = 'OPERADOR';
 
-const baseOperador = (req) => (req.esHostOperador ? '' : '/operador');
+// La compila Vite (`npm run front:build`) dentro de public/apps; el Dockerfile la compila en
+// la imagen. No se sirve como estático: así cada ruta del portal recibe la misma página.
+const PAGINA_APP = path.resolve('public/apps/operador/index.html');
 
-/** Datos de la pantalla de ingreso: la misma vista del login, con su texto y sus enlaces. */
-const datosIngreso = (req) => ({
-    pagina: 'Ingreso de operadores',
-    tituloAuth: 'Portal del operador ✂️',
-    textoAuth: 'Ingresa con tu correo y tu contraseña.',
-    // "Olvidé mi contraseña" vive en el portal; en el subdominio del operador esa ruta no existe.
-    enlaceOlvido: `${PORTAL_URL}/forgot`
-});
+/** Lo que la app necesita saber de la sesión. Sin datos de más: solo el nombre. */
+const presentarOperador = (usuario) => ({ nombre: usuario.nombreUsuario });
 
-/** GET / — el ingreso. Con una sesión de operador vigente pasa directo al inicio. */
-const ingresoOperador = (req, res) => {
-    const token = req.cookies?._token;
-    if (token) {
-        try {
-            const { id } = verificarJwt(token);
-            // Solo un atajo: el inicio vuelve a verificar la sesión entera (rutaProtegida).
-            if (id?.rol === ROL_OPERADOR) return res.redirect(`${baseOperador(req)}/inicio`);
-        } catch { /* token vencido o adulterado: se muestra el ingreso */ }
+/** GET /operador y cualquier ruta del portal que no sea de la API: la app de React. */
+export const paginaOperador = (req, res) => {
+    if (!existsSync(PAGINA_APP)) {
+        return res.status(503).type('text').send('El portal del operador no está compilado. Corre `npm run front:build`.');
     }
-    return res.render('./auth/login', datosIngreso(req));
+    res.set('Cache-Control', 'no-store');
+    return res.sendFile(PAGINA_APP);
 };
 
-/** POST / — el mismo login del portal, pero solo entra un OPERADOR. */
-const loginOperador = crearLogin({
-    vista: './auth/login',
-    datosVista: datosIngreso,
-    destino: (usuario, req) => (usuario.permisos === ROL_OPERADOR ? `${baseOperador(req)}/inicio` : null),
+/**
+ * GET /operador/api/sesion — quién está adentro (o null) y el enlace para recuperar la
+ * contraseña, que vive en el portal: en el subdominio del operador esa ruta no existe.
+ * Una sesión de otro rol cuenta como "nadie": esta puerta es solo para operadores.
+ */
+export const sesionOperador = async (req, res) => {
+    const usuario = await usuarioDeSesion(req, res);
+    res.set('Cache-Control', 'no-store');
+    return res.json({
+        usuario: usuario?.permisos === ROL_OPERADOR ? presentarOperador(usuario) : null,
+        enlaceOlvido: `${PORTAL_URL}/forgot`
+    });
+};
+
+/** POST /operador/api/ingresar — el mismo login del portal (crearLogin), en JSON y solo para OPERADOR. */
+export const ingresarOperador = crearLogin({
+    json: true,
+    destino: (usuario) => (usuario.permisos === ROL_OPERADOR ? '/' : null),
     mensajeOtraPuerta: 'Esta entrada es solo para el personal de corte. Ingresa por el portal de Grupo GH.'
 });
 
-/** GET /inicio — pantalla de bienvenida (rutaProtegida + verificarRol('OPERADOR')). */
-const inicioOperador = (req, res) => res.render('./operador/inicio', {
-    pagina: 'Portal del operador',
-    baseOperador: baseOperador(req)
-});
-
-/** POST /salir — cierra la sesión y vuelve al ingreso del operador. */
-const salirOperador = (req, res) => res.clearCookie('_token', OPCIONES_COOKIE_SESION).redirect(`${baseOperador(req)}/`);
-
-export { ingresoOperador, loginOperador, inicioOperador, salirOperador };
+/** POST /operador/api/salir — cierra la sesión. */
+export const salirOperador = (req, res) => {
+    res.clearCookie('_token', OPCIONES_COOKIE_SESION);
+    return res.json({ ok: true });
+};

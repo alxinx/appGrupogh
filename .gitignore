@@ -75,3 +75,7 @@ skills-lock.json
 .claude/
 .dockerignore
 Dockerfile
+
+# Apps de React compiladas por Vite (npm run front:build; el Dockerfile las compila en la imagen).
+# Ignoradas también para que Tailwind no escanee el JS compilado.
+public/apps/
