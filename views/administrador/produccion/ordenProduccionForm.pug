@@ -8,7 +8,6 @@ block contenedor
     include ../../components/modalElegirInsumo
     include ../../components/modalColores
     //- Skin del calendario (Flatpickr, src/js/fechaInput.js) con la identidad del panel.
-    include ../../components/fechaInput.pug
 
     - var catalogoPorId = {}
     - (insumosCatalogo || []).forEach(function (m) { catalogoPorId[m.idMaterial] = { nombre: m.nombre, imagen: m.imagenUrl || '', unidad: m.unidadCorta || '', conColor: !!m.conColor }; })

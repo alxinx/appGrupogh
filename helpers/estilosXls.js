@@ -11,6 +11,8 @@ export const XLS = {
     apagado:      'FF64748B',   // slate-500: texto secundario (4.76:1 sobre blanco)
     borde:        'FFE2E8F0',   // slate-200
     zebra:        'FFF8FAFC',   // slate-50
+    franja:       'FFEEF2F7',   // franja más marcada: una plantilla que alguien llena fila por fila
+    campo:        'FFCBD5E1',   // slate-300: borde de una celda para llenar
     blanco:       'FFFFFFFF',
     ingresoFondo: 'FFD1FAE5',   // emerald-100
     ingresoTinta: 'FF065F46',   // emerald-800

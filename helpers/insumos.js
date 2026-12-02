@@ -300,6 +300,25 @@ export const codigoDxfValido = (texto) => {
     return null;
 };
 
+// ── Nombre único ────────────────────────────────────────────────────────────────────────
+// Dos materiales no pueden llamarse igual (decidido con el dueño el 2026-11-30): el nombre es
+// lo que se busca en la orden de compra, el portal del proveedor y la ficha. La garantía es
+// el índice UNIQUE `uq_material_nombre` (npm run db:migrar-material-nombre-unico); la
+// columna usa utf8mb4_0900_ai_ci, así que "Tela Algodón" y "tela algodon" chocan. Antes de
+// guardar, el nombre se recorta y los espacios repetidos se juntan, para que "Licra  negra"
+// no pase como distinto de "Licra negra".
+export const INDICE_NOMBRE_MATERIAL = 'uq_material_nombre';
+export const normalizarNombreMaterial = (texto) => String(texto ?? '').trim().replace(/\s+/g, ' ');
+
+// Traduce el UniqueConstraintError de un INSERT/UPDATE de MATERIAL al campo que chocó: el
+// nombre (índice uq_material_nombre) o el código DXF (el UNIQUE de codigoMaterial).
+export const erroresDuplicadoMaterial = (e, datos) => {
+    const huella = `${Object.keys(e?.fields || {}).join(' ')} ${e?.parent?.sqlMessage || e?.original?.message || ''}`;
+    return huella.includes(INDICE_NOMBRE_MATERIAL) || Object.keys(e?.fields || {}).includes('nombre')
+        ? { nombre: `Ya existe un material llamado "${datos.nombre}".` }
+        : { codigoMaterial: `Ya existe un material con el código ${datos.codigoMaterial}.` };
+};
+
 // Validación del alta. Devuelve `{ errores }` con un mensaje por campo, o `{ datos }` con
 // solo los campos permitidos (whitelist: nada del body llega al modelo tal cual, §12).
 export const validarInsumo = (body = {}) => {
@@ -314,7 +333,7 @@ export const validarInsumo = (body = {}) => {
         errores.codigoMaterial = 'El código debe ser un número (ej: 1) o un código compuesto (ej: 1.23).';
     }
 
-    const nombre = String(body.nombre ?? '').trim();
+    const nombre = normalizarNombreMaterial(body.nombre);
     if (!nombre) errores.nombre = 'Escribe el nombre del material.';
     else if (nombre.length > nombreMax) errores.nombre = `El nombre no puede pasar de ${nombreMax} caracteres.`;
 

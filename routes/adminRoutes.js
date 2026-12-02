@@ -12,7 +12,7 @@ import { guardarDosificacion, homeDose, newDose, obtenerDosificacionesPaginadas,
 import { paginaTraslados, listarControversiasJSON, listarHistorialJSON, detalleTrasladoAdminJSON, validarEmpleadoTraslados, recibirDevolucionAdmin } from '../controller/trasladosAdminController.js'
 
 //CONTROLADOR PRODUCCIÓN (Confeccionistas, Procesos, Insumos):
-import { homeConfeccionistas, fotoConfeccionista, imagenFichaConfeccion, homeProcesosNuevo, homeFichasConfeccion, homeFichaConfeccionNueva, homeFichaConfeccionBiblioteca, filterFichaConfeccionListJson, homeInsumos, crearInsumo, verInsumo, editarInsumo, ajustarExistenciaInsumo, cambiarEstadoInsumo, codigoInsumoOcupado, gruposInsumo } from '../controller/produccionController.js'
+import { homeConfeccionistas, fotoConfeccionista, imagenFichaConfeccion, homeProcesosNuevo, homeFichasConfeccion, homeFichaConfeccionNueva, homeFichaConfeccionBiblioteca, filterFichaConfeccionListJson, homeInsumos, crearInsumo, verInsumo, editarInsumo, ajustarExistenciaInsumo, cambiarEstadoInsumo, codigoInsumoOcupado, nombreInsumoOcupado, gruposInsumo } from '../controller/produccionController.js'
 import { homeProcesosListado, verProceso, avanzarProceso, agregarBitacora } from '../controller/fichaConfeccionProcesoController.js'
 import { homeCortes, homeCorteNuevo, verCorte, verTrazoCorte, pdfCorte, analizarTrazoCorte, crearCorte, registrarCorteHandler, cancelarCorteHandler } from '../controller/ordenCorteController.js'
 import { tenderRollosMaterial, adelantarReposoRollo, deshacerTendidoRollo, etiquetasRollos } from '../controller/rollosTelaController.js'
@@ -23,8 +23,8 @@ import { subirMolde, iniciarGeneracionMolde, estadoIntentoMolde, aprobarMoldeIa 
 import { recibirMolde } from '../middlewares/uploadMolde.js';
 import { solicitarSubidaVideo, confirmarSubidaVideo, estadoVideo, reintentarVideo, marcarErrorVideo, asociarVideoFicha, eliminarVideoFicha } from '../controller/fichaConfeccionVideoController.js'
 import { finalizarFicha, verFichaPdf, verFichaDxf, homeFichaConfeccionEditar, actualizarFichaConfeccion, asignarImagenFicha, asignarFamiliaFicha, anularFicha, reactivarFicha, borrarFicha } from '../controller/fichaConfeccionController.js'
-import { enviarEnlaceProveedor, revocarEnlaceProveedor } from '../controller/portalProveedorController.js'
-import { homeOrdenCompra, buscarProveedoresOrden, verProveedorOrden, guardarBorradorOrden, crearOrdenCompra, crearColorSimple, homeHistorialCompras, historialComprasJson, verOrdenCompra, guardarEdicionOrden, convertirACompra, recibirOrden, pdfOrdenCompra } from '../controller/ordenesCompraController.js'
+import { enviarEnlaceProveedor, revocarEnlaceProveedor, copiarEnlaceProveedor } from '../controller/portalProveedorController.js'
+import { homeOrdenCompra, buscarProveedoresOrden, verProveedorOrden, guardarBorradorOrden, crearOrdenCompra, crearColorSimple, homeHistorialCompras, historialComprasJson, verOrdenCompra, guardarEdicionOrden, convertirACompra, recibirOrden, pdfOrdenCompra, etiquetasDespacho } from '../controller/ordenesCompraController.js'
 
 //CONTROLADOR IMPORTACIONES:
 import { formularioImportaciones, procesarImportacionExcel, descargarPlantillaImportacion, formularioImportarClientes, procesarImportacionClientes, descargarPlantillaClientes } from '../controller/importacionesController.js'
@@ -371,6 +371,7 @@ routes.post('/insumos',        pIns('CREATE'), uploadImages.single('imagen'), cr
 // así que esta consulta no revela nada nuevo — y la necesita también quien solo tiene EDIT.
 routes.get('/insumos/grupos',         pIns('READ'), apiRateLimit, gruposInsumo);
 routes.get('/insumos/codigo/:codigo', pIns('READ'), apiRateLimit, codigoInsumoOcupado);
+routes.get('/insumos/nombre',         pIns('READ'), apiRateLimit, nombreInsumoOcupado);
 routes.get('/insumos/empleado/validar/:codigo', pIns('EDIT'), apiRateLimit, validarEmpleadoInsumos);
 
 // Compra de insumos (orden de compra a un proveedor registrado). Todo antes del catch-all
@@ -403,6 +404,7 @@ routes.get('/insumos/compra/historial/json', pIns('READ'), apiRateLimit, histori
 // editarInsumo/cambiarEstadoInsumo.
 routes.get('/insumos/compra/:idOrdenCompra', pIns('READ'), verOrdenCompra);
 routes.get('/insumos/compra/:idOrdenCompra/pdf', pIns('READ'), pdfOrdenCompra);
+routes.get('/insumos/compra/:idOrdenCompra/despacho/etiquetas', pIns('READ'), etiquetasDespacho);
 routes.get('/insumos/compra/:idOrdenCompra/empleado/validar/:codigo', pIns('EDIT'), apiRateLimit, validarEmpleadoInsumos);
 routes.post('/insumos/compra/:idOrdenCompra', pIns('EDIT'), verificarCodigoEmpleadoAdmin, verificarPermisoEmpleado('Insumos', 'administrativo', 'EDIT'), guardarEdicionOrden);
 // "Convertir a orden de compra": acción propia con su propio candado — no es un campo más
@@ -415,6 +417,7 @@ routes.post('/insumos/compra/:idOrdenCompra/recibir', pIns('EDIT'), verificarCod
 // desactivarlo. No mueven inventario ni dinero: basta el permiso de editar insumos.
 routes.post('/insumos/compra/:idOrdenCompra/portal/enviar', pIns('EDIT'), enviarEnlaceProveedor);
 routes.post('/insumos/compra/:idOrdenCompra/portal/revocar', pIns('EDIT'), revocarEnlaceProveedor);
+routes.post('/insumos/compra/:idOrdenCompra/portal/copiar', pIns('EDIT'), copiarEnlaceProveedor);
 
 // Etiquetas de rollos de tela: antes de /insumos/:idMaterial por si algún día ese catch-all
 // gana más segmentos.

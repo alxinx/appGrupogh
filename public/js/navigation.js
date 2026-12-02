@@ -1,4 +1,7 @@
 (function () {
+    // Desde este ancho el menú queda fijo a la izquierda; por debajo es un cajón que se abre con ☰
+    // (celulares y tablets hasta 1024 px). El mismo corte está en public/css/input.css (#sidebar).
+    const ESCRITORIO_DESDE = 1025;
     const sidebar = document.getElementById('sidebar');
     const hamburger = document.getElementById('btn-hamburger');
     const overlay = document.getElementById('sidebar-overlay');
@@ -43,7 +46,7 @@
 
     // 4. Asegurar que el sidebar se oculte al cambiar de página o redimensionar
     window.addEventListener('resize', () => {
-        if (window.innerWidth >= 768) {
+        if (window.innerWidth >= ESCRITORIO_DESDE) {
             sidebar.classList.remove('-translate-x-full');
             overlay.classList.remove('active');
             document.body.style.overflow = '';
@@ -53,7 +56,7 @@
     });
 
     // Inicialización según ancho actual
-    if (window.innerWidth < 768) {
+    if (window.innerWidth < ESCRITORIO_DESDE) {
         sidebar.classList.add('-translate-x-full');
     }
 

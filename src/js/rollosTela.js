@@ -19,15 +19,18 @@ import { escaparHtml as esc } from './escaparHtml.js';
     const vacio = document.getElementById('buscar-rollo-vacio');
     const filasRollo = () => [...tarjeta.querySelectorAll('tr[data-rollo]')];
     const visibles = () => filasRollo().filter(f => f.style.display !== 'none');
+    // La etiqueta trae "T-{orden}R-{rollo}" (helpers/etiquetaCodigo.js codigoEtiquetaRollo): lo
+    // que identifica al rollo es el R-N global del final, así que el prefijo de la orden se quita.
+    const sinOrden = (v) => v.trim().replace(/^t-\d+(?=r-\d+$)/i, '');
     buscador?.addEventListener('input', () => {
-        const t = buscador.value.toLowerCase().trim();
+        const t = sinOrden(buscador.value).toLowerCase();
         filasRollo().forEach(f => { f.style.display = f.dataset.buscar.includes(t) ? '' : 'none'; });
         vacio?.classList.toggle('hidden', visibles().length > 0);
     });
     buscador?.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter') return;
         e.preventDefault();
-        const t = buscador.value.trim().toUpperCase();
+        const t = sinOrden(buscador.value).toUpperCase();
         const exacta = filasRollo().find(f => f.dataset.codigo.toUpperCase() === t);
         const una = exacta || (visibles().length === 1 ? visibles()[0] : null);
         const enlace = una?.querySelector('[data-etiqueta-rollo]');

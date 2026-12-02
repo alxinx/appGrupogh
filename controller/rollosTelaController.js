@@ -2,7 +2,7 @@ import db from '../config/bd.js';
 import { Material } from '../models/index.js';
 import { actorDelPanel } from '../helpers/inventarioInsumos.js';
 import { tenderRollos, adelantarReposo, deshacerTendido, esTelaPorRollo, datosEtiquetasRollos, lineasEtiquetaRollo } from '../helpers/rollosTela.js';
-import { nuevoDocEtiquetas, paginaEtiqueta } from '../helpers/etiquetaCodigo.js';
+import { nuevoDocEtiquetas, paginaEtiqueta, codigoEtiquetaRollo } from '../helpers/etiquetaCodigo.js';
 
 // Estado de los rollos de tela desde el perfil del insumo (admin/insumos/:idMaterial). Las
 // reglas viven en helpers/rollosTela.js; esto es la capa del panel. Los tres llegan detrás
@@ -77,7 +77,7 @@ const etiquetasRollos = async (req, res) => {
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="rollos_${rollos[0].codigoRollo}${rollos.length > 1 ? `_y_${rollos.length - 1}_mas` : ''}.pdf"`);
         doc.pipe(res);
-        for (const f of rollos) await paginaEtiqueta(doc, { codigo: f.codigoRollo, lineas: lineasEtiquetaRollo(f) });
+        for (const f of rollos) await paginaEtiqueta(doc, { codigo: codigoEtiquetaRollo(f.codigoRollo, f.numeroOrden), lineas: lineasEtiquetaRollo(f) });
         doc.end();
     } catch (e) {
         console.error('rollosTelaController(etiquetas):', e);

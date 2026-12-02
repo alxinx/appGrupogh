@@ -29,6 +29,9 @@ const Material = db.define('MATERIAL', {
     nombre: {
         type: DataTypes.STRING(100),
         allowNull: false,
+        // Índice único creado por seed/migracionMaterialNombreUnico.js (helpers/insumos.js
+        // INDICE_NOMBRE_MATERIAL); declararlo acá deja que Sequelize nombre el campo al chocar.
+        unique: 'uq_material_nombre',
         validate: {
             notEmpty: { msg: 'Escribe el nombre del material.' },
             len:      { args: [1, 100], msg: 'El nombre no puede pasar de 100 caracteres.' }

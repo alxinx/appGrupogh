@@ -91,6 +91,14 @@ const Empleados = db.define('EMPLEADOS', {
         type: DataTypes.ENUM('vendedor', 'bodega', 'administrativo', 'operario', 'otro'),
         defaultValue: 'otro'
     },
+    // Sub-área de un cargo 'operario' (decidido con el dueño el 2026-12-01). Solo corte
+    // tiene acceso al sistema, por el portal del operador (helpers/empleados.js rolDeCargo).
+    // NULL en cualquier otro cargo.
+    areaOperativa: {
+        type: DataTypes.ENUM('corte', 'confeccion', 'despacho'),
+        allowNull: true,
+        defaultValue: null
+    },
     salarioBase: {
         type: DataTypes.DECIMAL(12, 2),
         defaultValue: 0,

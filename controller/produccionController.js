@@ -7,7 +7,7 @@ import { TALLAS_CORTE, PIEZAS_CORTE_SUGERIDAS } from '../helpers/catalogos.js';
 import { tieneInventario, existenciasDeMateriales, inventarioDelMaterial, registrarEntrada, registrarSalidaAjuste, actorDelPanel } from '../helpers/inventarioInsumos.js';
 import { esTelaPorRollo, crearRollos, salidaDeRollo, rollosEnBodega, ETIQUETA_ESTADO_ROLLO } from '../helpers/rollosTela.js';
 import { UNIDADES_CONSUMO, UNIDAD_CONSUMO_CORTA, cantidadValida } from '../helpers/unidadesInsumo.js';
-import { TIPOS_INSUMO, UNIDADES_COMPRA, LIMITES_INSUMO, CARPETA_IMAGENES_INSUMOS, presentarMaterial, proveedoresDelInsumo, resumenComprasInsumo, validarInsumo, codigoDxfValido, datosFicticiosInsumo, historialComprasInsumo } from '../helpers/insumos.js';
+import { TIPOS_INSUMO, UNIDADES_COMPRA, LIMITES_INSUMO, CARPETA_IMAGENES_INSUMOS, presentarMaterial, proveedoresDelInsumo, resumenComprasInsumo, validarInsumo, codigoDxfValido, normalizarNombreMaterial, erroresDuplicadoMaterial, datosFicticiosInsumo, historialComprasInsumo } from '../helpers/insumos.js';
 import { imagenAWebpSegura } from '../helpers/imagenSegura.js';
 import { borrarObjetos, urlDocumento } from '../helpers/almacenamientoDocumentos.js';
 import { listarConfeccionistas, resumenConfeccionistas, keyFotoConfeccionista, ETAPAS_EN_CURSO } from '../helpers/confeccionistas.js';
@@ -400,11 +400,8 @@ const crearInsumo = async (req, res) => {
         if (nombreImagen) await borrarObjetos([`${CARPETA_IMAGENES_INSUMOS}/${nombreImagen}`]);
 
         if (e instanceof UniqueConstraintError) {
-            return res.status(409).json({
-                success: false,
-                errores: { codigoMaterial: `Ya existe un material con el código ${datos.codigoMaterial}.` },
-                mensaje: 'Revisa los campos marcados.'
-            });
+            // El código DXF o el nombre ya los tiene otro material (helpers/insumos.js).
+            return res.status(409).json({ success: false, errores: erroresDuplicadoMaterial(e, datos), mensaje: 'Revisa los campos marcados.' });
         }
         if (e.name === 'SequelizeValidationError') {
             const errs = Object.fromEntries(e.errors.map(x => [x.path, x.message]));
@@ -412,6 +409,26 @@ const crearInsumo = async (req, res) => {
         }
         console.error('[insumos] crear:', e);
         return res.status(500).json({ success: false, mensaje: 'No se pudo guardar el material. Intenta de nuevo.' });
+    }
+};
+
+// GET /admin/insumos/nombre?nombre=…&excluir=idMaterial — ¿ya hay un material con ese nombre?
+// Lo consulta el formulario al salir del campo. La comparación la hace la base con la
+// intercalación de la columna (sin distinguir mayúsculas ni tildes), la misma del índice
+// UNIQUE, que es la garantía: el alta y la edición vuelven a rechazar el repetido (409).
+const nombreInsumoOcupado = async (req, res) => {
+    const nombre = normalizarNombreMaterial(req.query.nombre);
+    if (!nombre || nombre.length > LIMITES_INSUMO.nombreMax) {
+        return res.status(400).json({ success: false, mensaje: 'Escribe un nombre válido.' });
+    }
+    try {
+        const where = { nombre };
+        if (req.query.excluir) where.idMaterial = { [Op.ne]: String(req.query.excluir) };
+        const existente = await Material.findOne({ where, attributes: ['codigoMaterial', 'nombre'], raw: true });
+        return res.json({ success: true, existe: Boolean(existente), material: existente || null });
+    } catch (e) {
+        console.error('[insumos] consulta de nombre:', e);
+        return res.status(500).json({ success: false, mensaje: 'No se pudo verificar el nombre.' });
     }
 };
 
@@ -632,11 +649,8 @@ const editarInsumo = async (req, res) => {
         if (nombreImagenNueva) await borrarObjetos([`${CARPETA_IMAGENES_INSUMOS}/${nombreImagenNueva}`]);
 
         if (e instanceof UniqueConstraintError) {
-            return res.status(409).json({
-                success: false,
-                errores: { codigoMaterial: `Ya existe un material con el código ${datos.codigoMaterial}.` },
-                mensaje: 'Revisa los campos marcados.'
-            });
+            // El código DXF o el nombre ya los tiene otro material (helpers/insumos.js).
+            return res.status(409).json({ success: false, errores: erroresDuplicadoMaterial(e, datos), mensaje: 'Revisa los campos marcados.' });
         }
         if (e.name === 'SequelizeValidationError') {
             const errs = Object.fromEntries(e.errors.map(x => [x.path, x.message]));
@@ -680,5 +694,5 @@ const cambiarEstadoInsumo = async (req, res) => {
 export {
     homeConfeccionistas, fotoConfeccionista, imagenFichaConfeccion, homeProcesosNuevo, homeCorteNuevo, homeFichasConfeccion,
     homeFichaConfeccionNueva, homeFichaConfeccionBiblioteca, filterFichaConfeccionListJson, homeInsumos,
-    crearInsumo, verInsumo, editarInsumo, cambiarEstadoInsumo, codigoInsumoOcupado, gruposInsumo, ajustarExistenciaInsumo
+    crearInsumo, verInsumo, editarInsumo, cambiarEstadoInsumo, codigoInsumoOcupado, nombreInsumoOcupado, gruposInsumo, ajustarExistenciaInsumo
 };

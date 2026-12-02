@@ -2,15 +2,40 @@ extends ../../layout/index
 block contenedor
     //- Detalle/edición de UNA orden de compra o cotización ya creada
     //- (admin/insumos/compra/:idOrdenCompra, controller/ordenesCompraController.js
-    //- verOrdenCompra/guardarEdicionOrden). Siempre se puede cambiar estado, notas y fecha
+    //- verOrdenCompra/guardarEdicionOrden). Se pueden cambiar notas y fecha
     //- estimada de entrega; agregar/quitar insumos SOLO si `permiteEditarLineas` lo permite
     //- (cotización que no llegó a un estado terminal) — el proveedor y la fecha de la orden
     //- nunca se tocan acá.
     include ../../components/modalConfirmacion
     include ../../components/selectBuscable.pug
-    include ../../components/fechaInput.pug
     include ../../components/modalInsumoOrden.pug
     include ../../components/modalRecepcionOrden.pug
+
+    //- Historial de movimientos: va a la derecha, o bajo las notas cuando la conciliación
+    //- ocupa todo el ancho arriba (así las dos columnas quedan parejas).
+    mixin historialOrden()
+        //- ── HISTORIAL DE MOVIMIENTOS (append-only, ver registrarMovimientoOrden) ──
+        //- Línea de tiempo, lo más reciente arriba. El color del punto lo da la acción
+        //- (TONO_ACCION_HISTORIAL en el controlador).
+        - const puntoTono = { slate: 'border-slate-400', indigo: 'border-indigo-500', amber: 'border-amber-500', emerald: 'border-emerald-500', blue: 'border-blue-500' }
+        if historial.length
+            div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col gap-4")
+                div(class="flex items-center justify-between gap-2 pb-4 border-b border-slate-100")
+                    h3(class="text-base font-bold text-slate-900 flex items-center gap-2.5")
+                        i(class="fi fi-rr-time-past text-slate-500")
+                        | Historial de movimientos
+                    span(class="text-xs font-semibold text-gh-primaryHover")= `${historial.length} ${historial.length === 1 ? 'evento' : 'eventos'}`
+                ol(class="flex flex-col max-h-[28rem] overflow-y-auto -mr-2 pr-2")
+                    each h, i in historial
+                        li(class="relative pl-7 pb-5 last:pb-0")
+                            if i < historial.length - 1
+                                span(class="absolute left-[7px] top-4 bottom-0 w-px bg-slate-200" aria-hidden="true")
+                            span(class=`absolute left-0 top-0.5 w-[15px] h-[15px] rounded-full bg-white border-[3px] ${puntoTono[h.tono] || puntoTono.slate}` aria-hidden="true")
+                            p(class="text-sm font-bold text-slate-800")= h.titulo
+                            p(class="text-xs text-slate-600 leading-relaxed mt-0.5")= h.resumen
+                            p(class="font-mono text-[11px] text-slate-400 mt-1")= `${h.quien} · ${h.fecha}`
+
+    - const conciliacionArriba = !!conciliacion && !permiteEditarLineas
 
     body(class="bg-gray-100 min-h-screen")
         main(class="flex-1 overflow-y-auto")
@@ -24,7 +49,9 @@ block contenedor
                             class="mainDashboard"
                             data-id-orden=orden.idOrdenCompra
                             data-permite-lineas=permiteEditarLineas ? '1' : '0'
+                            data-en-portal=portal.enlace && portal.enlace.activo ? '1' : '0'
                             data-fecha-orden=orden.fechaOrden
+                            data-estado-leido=orden.estado
                             data-porcentaje-iva=orden.porcentajeIva)
 
                             //- ── MIGA DE PAN ───────────────────────────────────────────
@@ -46,317 +73,567 @@ block contenedor
                                         span#aviso-despacho-texto El proveedor acaba de enviar su despacho.
                                     button#btn-ver-despacho(type="button" class="btn btn-secondary btn-sm text-xs") Ver despacho
 
-                            //- ── HEADER ─────────────────────────────────────────────────
-                            div(class="col-span-12 bg-white/70 backdrop-blur-md rounded-2xl p-6 flex flex-col md:flex-row md:items-start md:justify-between gap-4")
-                                div(class="flex items-start gap-4")
-                                    div(class="w-14 h-14 rounded-2xl bg-gh-primary flex items-center justify-center flex-shrink-0 shadow-lg shadow-gh-primary/30")
-                                        i(class="fi fi-rr-file-invoice text-white text-xl")
-                                    div
+                            //- ── CABECERA ───────────────────────────────────────────────
+                            //- Número, tipo y estado; en qué paso va la orden (fechas sacadas de su
+                            //- bitácora, fechasDelCamino en helpers/ordenesCompra.js) y qué sigue.
+                            - const estadoInfo = estadosOrden.find(function (e) { return e.valor === orden.estado }) || estadosOrden[0]
+                            - const pasoActual = camino.findIndex(function (p) { return p.valor === orden.estado })
+                            - const ultimoDespacho = despachos.enviados[despachos.enviados.length - 1]
+                            - const confirmoPorPortal = orden.estado === 'confirmada' && !!ultimoDespacho
+                            - const notaPaso = { borrador: 'Creada', enviada: portal.enlace ? 'Enlace al proveedor' : 'Al proveedor', confirmada: despachos.enviados.length ? 'Proveedor declaró despacho' : 'El proveedor confirma', en_transito: 'En camino', recibida: 'Entra al inventario' }
+                            -
+                                const estadoActualTexto = {
+                                    borrador: 'Todavía no se envía al proveedor. Próximo paso: enviarla.',
+                                    enviada: (portal.enlace && portal.enlace.usos ? 'El proveedor ya abrió la orden en su portal. ' : 'El proveedor tiene la orden. ') + 'Próximo paso: que confirme y declare su despacho.',
+                                    confirmada: (confirmoPorPortal ? `El proveedor confirmó y declaró ${ultimoDespacho.total.rollos} ${ultimoDespacho.total.rollos === 1 ? 'rollo' : 'rollos'} (${ultimoDespacho.total.kg.toLocaleString('es-CO')} kg) desde el portal. ` : 'Confirmada por el proveedor. ') + 'Próximo paso: recibir la mercancía, pesarla y medirla.',
+                                    en_transito: 'La mercancía va en camino. Próximo paso: recibirla para que entre al inventario.',
+                                    recibida: 'Recibida: lo que llegó ya está en el inventario de insumos.',
+                                    cancelada: 'Orden cancelada. No sigue su camino.'
+                                }
+                            div(class="col-span-12 bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col gap-5")
+                                div(class="flex flex-col md:flex-row md:items-start md:justify-between gap-4")
+                                    div(class="flex items-start gap-4 min-w-0")
+                                        div(class="w-14 h-14 rounded-2xl bg-gh-primarySoft border border-gh-primary/30 flex items-center justify-center flex-shrink-0")
+                                            i(class="fi fi-rr-document text-gh-primaryHover text-xl")
+                                        div(class="min-w-0")
+                                            div(class="flex items-center gap-2 flex-wrap")
+                                                h1(class="text-2xl font-bold text-slate-900 tracking-tight")= orden.numeroOrden
+                                                span(class="px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-gh-primarySoft text-gh-primaryHover border border-gh-primary/30")= subtitulo
+                                                span(class=`table-badge ${estadoInfo.fondo} ${estadoInfo.texto} ${estadoInfo.borde}`)
+                                                    span(class=`table-badge-dot ${estadoInfo.dot}`)
+                                                    = confirmoPorPortal ? 'Confirmada por el proveedor' : estadoInfo.etiqueta
+                                            p(class="text-sm text-slate-500 mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1")
+                                                span
+                                                    | Creada el 
+                                                    strong(class="font-semibold text-slate-700")= new Date(orden.createdAt).toLocaleDateString('es-CO', { timeZone: 'America/Bogota' })
+                                                if orden.empleadoAutorizaNombre
+                                                    span(class="text-slate-300" aria-hidden="true") •
+                                                    span
+                                                        | Autorizada por 
+                                                        strong(class="font-semibold text-slate-700")= orden.empleadoAutorizaNombre
+                                                if proveedor.categorias.length
+                                                    span(class="text-slate-300" aria-hidden="true") •
+                                                    span
+                                                        | Tipo: 
+                                                        strong(class="font-semibold text-slate-700")= proveedor.categorias.join(' / ')
+                                    div(class="flex items-center gap-2 flex-wrap flex-shrink-0")
+                                        a(href=`/admin/insumos/compra/${orden.idOrdenCompra}/pdf` target="_blank" rel="noopener" class="btn btn-secondary btn-sm text-xs whitespace-nowrap")
+                                            i(class="fi fi-rr-file-pdf text-xs")
+                                            | Ver PDF
+                                        a(href="/admin/insumos/compra/historial" class="btn btn-secondary btn-sm text-xs whitespace-nowrap")
+                                            i(class="fi fi-rr-arrow-left text-xs")
+                                            | Volver
+
+                                //- Pasos: hecho (verde con check), actual (rosa) y por venir (gris).
+                                //- Cancelada no es un paso: el camino queda gris y el aviso lo dice.
+                                ol(class="grid grid-cols-5 pt-5 border-t border-slate-100" aria-label="Avance de la orden")
+                                    each p, i in camino
+                                        - const hecho = pasoActual >= 0 && i < pasoActual
+                                        - const actual = i === pasoActual
+                                        - const tramo = i + 1 < pasoActual ? 'bg-emerald-500' : i + 1 === pasoActual ? 'bg-gh-primaryHover' : 'bg-slate-200'
+                                        li(class="relative flex flex-col items-center text-center px-1" aria-current=actual ? 'step' : false)
+                                            if i < camino.length - 1
+                                                span(class=`absolute top-4 left-1/2 w-full h-0.5 ${tramo}` aria-hidden="true")
+                                            if hecho
+                                                span(class="relative z-10 w-8 h-8 rounded-full bg-emerald-500 text-white flex items-center justify-center")
+                                                    i(class="fi fi-rr-check text-xs")
+                                            else if actual
+                                                span(class="relative z-10 w-8 h-8 rounded-full bg-gh-primaryHover text-white text-sm font-bold flex items-center justify-center ring-4 ring-gh-primarySoft")= i + 1
+                                            else
+                                                span(class="relative z-10 w-8 h-8 rounded-full bg-white border-2 border-slate-200 text-slate-400 text-sm font-semibold flex items-center justify-center")= i + 1
+                                            span(class=`mt-2 text-xs sm:text-sm font-semibold flex flex-wrap items-center justify-center gap-1 ${actual ? 'text-gh-primaryHover' : hecho ? 'text-slate-800' : 'text-slate-500'}`)
+                                                = p.etiqueta
+                                                if actual
+                                                    span(class="hidden sm:inline px-1.5 py-px rounded text-[10px] font-bold bg-gh-primarySoft text-gh-primaryHover") Actual
+                                            span(class="hidden sm:block text-[11px] text-slate-400 mt-0.5 tabular-nums")= (hecho || actual) && p.fecha ? p.fecha : notaPaso[p.valor]
+                                            if actual && p.fecha
+                                                span(class="hidden sm:block text-[11px] text-slate-500")= notaPaso[p.valor]
+
+                                div(class=`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-sm ${orden.estado === 'cancelada' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-slate-200 bg-slate-50 text-slate-600'}`)
+                                    p(class="flex items-start gap-2")
+                                        span(class=`w-2 h-2 rounded-full flex-shrink-0 mt-1.5 ${estadoInfo.dot}`)
+                                        span
+                                            strong(class="font-semibold text-slate-800") Estado actual: 
+                                            = estadoActualTexto[orden.estado] || estadoInfo.etiqueta
+                                    if ultimoDespacho
+                                        span(class="font-mono text-xs text-slate-400")= `Despacho #${ultimoDespacho.numero}`
+
+                            //- ── PROVEEDOR · PORTAL · FECHAS ───────────────────────────
+                            div(class="col-span-12 grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch")
+
+                                //- Proveedor (solo lectura: no se cambia desde acá).
+                                div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col gap-4")
+                                    div(class="flex items-start gap-3 min-w-0")
+                                        div(class="w-12 h-12 rounded-xl bg-gh-primarySoft border border-gh-primary/30 flex items-center justify-center flex-shrink-0 text-lg font-bold text-gh-primaryHover")= proveedor.iniciales
+                                        div(class="min-w-0")
+                                            div(class="flex items-center gap-2 flex-wrap")
+                                                h2(class="text-base font-bold text-slate-900 truncate")= proveedor.razonSocial
+                                                span(class=`status-chip text-[11px] py-0.5 ${proveedor.activo ? 'status-active' : 'bg-slate-100 border-slate-200 text-slate-500'}`)= proveedor.activo ? 'Activo' : 'Inactivo'
+                                            if proveedor.categorias.length
+                                                div(class="flex flex-wrap gap-1.5 mt-1.5")
+                                                    each cat in proveedor.categorias
+                                                        span(class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-gh-primarySoft text-gh-primaryHover")= cat
+                                    dl(class="grid grid-cols-2 gap-x-4 gap-y-3 pt-4 border-t border-slate-100 text-sm")
+                                        div(class="min-w-0")
+                                            dt(class="text-[10px] font-semibold uppercase tracking-wide text-slate-400") Ubicación
+                                            dd(class="text-slate-700 flex items-center gap-1.5 mt-0.5")
+                                                i(class="fi fi-rr-marker text-[11px] text-slate-400")
+                                                span(class="truncate")= [proveedor.ciudad, proveedor.departamento].filter(Boolean).join(', ') || 'Sin ciudad'
+                                        div(class="min-w-0")
+                                            dt(class="text-[10px] font-semibold uppercase tracking-wide text-slate-400") Documento
+                                            dd(class="font-mono text-slate-700 mt-0.5 truncate")= `${proveedor.tipoDocumento} ${proveedor.documento}`
+                                        div(class="min-w-0")
+                                            dt(class="text-[10px] font-semibold uppercase tracking-wide text-slate-400") Teléfono
+                                            dd(class="text-slate-700 mt-0.5 tabular-nums")= proveedor.telefono || '—'
+                                        div(class="min-w-0")
+                                            dt(class="text-[10px] font-semibold uppercase tracking-wide text-slate-400") Correo
+                                            dd(class="text-slate-700 mt-0.5 truncate" title=proveedor.correo || '')= proveedor.correo || '—'
+
+                                //- Portal del proveedor (helpers/portalProveedor.js, CLAUDE.md §6.3): el enlace
+                                //- que le llega por correo. Enviar, copiar y desactivar: src/js/portalProveedorOrden.js.
+                                - const fechaPortal = (f) => new Date(f).toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'medium', timeStyle: 'short' })
+                                - const horaPortal = (f) => new Date(f).toLocaleTimeString('es-CO', { timeZone: 'America/Bogota', hour: 'numeric', minute: '2-digit' })
+                                - const enlacePortal = portal.enlace
+                                div#card-portal(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col gap-4"
+                                    data-id-orden=orden.idOrdenCompra
+                                    data-numero=orden.numeroOrden
+                                    data-proveedor=proveedor.razonSocial
+                                    data-correo=portal.correoProveedor || ''
+                                    data-enviado-a=enlacePortal ? enlacePortal.enviadoA : ''
+                                    data-reenvio=enlacePortal ? '1' : '0'
+                                    data-motivo-max=portal.motivoMax)
+                                    div(class="flex items-center justify-between gap-2")
+                                        h2(class="text-base font-bold text-slate-900 flex items-center gap-3")
+                                            span(class="w-9 h-9 rounded-xl bg-gh-primarySoft flex items-center justify-center flex-shrink-0")
+                                                i(class="fi fi-rr-link-alt text-gh-primaryHover text-sm")
+                                            | Portal del proveedor
+                                        if enlacePortal && enlacePortal.activo
+                                            span(class="table-badge table-badge-active")
+                                                span(class="table-badge-dot")
+                                                | Enlace activo
+                                        else if enlacePortal
+                                            span(class="table-badge table-badge-pending")
+                                                span(class="table-badge-dot")
+                                                | No disponible
+                                        else
+                                            span(class="table-badge bg-slate-50 text-slate-500 border-slate-200")
+                                                span(class="table-badge-dot bg-slate-400")
+                                                | Sin enviar
+                                    if enlacePortal
+                                        dl(class="flex flex-col gap-2 pt-4 border-t border-slate-100 text-sm")
+                                            div(class="flex items-baseline justify-between gap-3")
+                                                dt(class="text-slate-400 flex-shrink-0") Enviado a
+                                                dd(class="font-semibold text-slate-700 truncate" title=enlacePortal.enviadoA)= enlacePortal.enviadoA
+                                            div(class="flex items-baseline justify-between gap-3")
+                                                dt(class="text-slate-400 flex-shrink-0") Fecha de envío
+                                                dd(class="text-slate-700 text-right")= fechaPortal(enlacePortal.enviadoEn)
+                                            if enlacePortal.enviadoPor
+                                                div(class="flex items-baseline justify-between gap-3")
+                                                    dt(class="text-slate-400 flex-shrink-0") Envió
+                                                    dd(class="text-slate-700 truncate")= enlacePortal.enviadoPor
+                                            div(class="flex items-baseline justify-between gap-3")
+                                                dt(class="text-slate-400 flex-shrink-0") Interacción
+                                                if enlacePortal.usos
+                                                    dd(class="font-semibold text-gh-primaryHover text-right")= `Abierto ${enlacePortal.usos} ${enlacePortal.usos === 1 ? 'vez' : 'veces'} · últ. ${horaPortal(enlacePortal.ultimoUsoEn)}`
+                                                else
+                                                    dd(class="text-slate-500") Todavía no lo abre
+                                        if !enlacePortal.activo
+                                            p(class="helper-text")= portal.motivoSinPortal || `Pasaron más de ${portal.diasVigencia} días desde el envío. Envía uno nuevo si el proveedor lo necesita.`
+                                    else
+                                        p(class="helper-text pt-4 border-t border-slate-100")= portal.motivoSinPortal || 'Le llega un correo con un enlace personal para ver esta orden.'
+                                    //- Copiar: el MISMO enlace del correo, guardado cifrado (helpers/cifrado.js).
+                                    //- Los enviados antes de 2026-11-26 no se guardaron: se reenvían una vez.
+                                    if puedeAdmin('Insumos', 'EDIT') && enlacePortal && enlacePortal.activo && !enlacePortal.copiable
+                                        p(class="helper-text") Este enlace se envió antes de poder copiarse. Reenvíalo una vez y desde ahí lo podrás copiar.
+                                    if puedeAdmin('Insumos', 'EDIT') && (portal.puedeEnviar || enlacePortal)
+                                        div(class="mt-auto pt-4 border-t border-slate-100 flex flex-col gap-2")
+                                            div(class="grid grid-cols-2 gap-2")
+                                                if enlacePortal && enlacePortal.activo && enlacePortal.copiable
+                                                    button#btn-copiar-portal(type="button" class="btn btn-secondary btn-sm text-xs justify-center")
+                                                        i(class="fi fi-rr-copy-alt text-xs")
+                                                        span(data-texto) Copiar enlace
+                                                if portal.puedeEnviar
+                                                    button#btn-enviar-portal(type="button" class=`btn btn-danger btn-sm text-xs justify-center ${enlacePortal && enlacePortal.activo && enlacePortal.copiable ? '' : 'col-span-2'}`)
+                                                        i(class=`fi ${enlacePortal ? 'fi-rr-refresh' : 'fi-rr-paper-plane'} text-xs`)
+                                                        = enlacePortal ? 'Reenviar' : 'Enviar al proveedor'
+                                            if enlacePortal
+                                                button#btn-revocar-portal(type="button" class="self-end text-xs font-semibold text-slate-400 hover:text-rose-500 transition-colors cursor-pointer flex items-center gap-1.5")
+                                                    i(class="fi fi-rr-link-slash text-[11px]")
+                                                    | Desactivar enlace
+
+                                //- Fechas: la de la orden no cambia; la estimada se edita y se guarda con
+                                //- "Guardar cambios" (src/js/ordenCompraDetalle.js, initFechaInput).
+                                - const hoyBogota = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
+                                - const diasParaEntrega = orden.fechaEntregaEstimada ? Math.round((Date.parse(orden.fechaEntregaEstimada + 'T00:00:00Z') - Date.parse(hoyBogota + 'T00:00:00Z')) / 864e5) : null
+                                - const plazoTerminado = ['recibida', 'cancelada'].includes(orden.estado)
+                                - let plazo = null
+                                - if (diasParaEntrega !== null && !plazoTerminado) plazo = diasParaEntrega > 0 ? { texto: `En plazo (${diasParaEntrega} ${diasParaEntrega === 1 ? 'día' : 'días'})`, clase: 'text-emerald-600' } : diasParaEntrega === 0 ? { texto: 'Se entrega hoy', clase: 'text-amber-600' } : { texto: `Atrasada ${-diasParaEntrega} ${diasParaEntrega === -1 ? 'día' : 'días'}`, clase: 'text-rose-600' }
+                                div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col gap-4")
+                                    h2(class="text-base font-bold text-slate-900 flex items-center gap-3")
+                                        span(class="w-9 h-9 rounded-xl bg-gh-primarySoft flex items-center justify-center flex-shrink-0")
+                                            i(class="fi fi-rr-calendar-days text-gh-primaryHover text-sm")
+                                        | Cronograma de entrega
+                                    div(class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-slate-100")
+                                        div(class="rounded-xl border border-slate-200 bg-slate-50 p-3.5 flex flex-col gap-1")
+                                            p(class="text-[10px] font-semibold uppercase tracking-wide text-slate-400") Fecha de la orden
+                                            p(class="font-mono text-base font-bold text-slate-800")= new Date(orden.fechaOrden + 'T00:00:00').toLocaleDateString('es-CO')
+                                            p(class="text-xs text-slate-400") Emitida
+                                        div(class="rounded-xl border border-gh-primary/40 bg-gh-primarySoft/60 p-3.5 flex flex-col gap-1")
+                                            label(class="text-[10px] font-semibold uppercase tracking-wide text-gh-primaryHover" for="fechaEntregaEstimada") Fecha estimada
+                                            input#fechaEntregaEstimada(type="text" autocomplete="off" name="fechaEntregaEstimada" placeholder="Elegir fecha" class="field-text text-sm font-mono font-bold bg-white" value=orden.fechaEntregaEstimada || '')
+                                            p#error-fechaEntregaEstimada(class="label-error text-xs hidden")
+                                            if plazo
+                                                p(class=`text-xs font-semibold ${plazo.clase}`)= plazo.texto
+                                            else if !orden.fechaEntregaEstimada
+                                                p(class="text-xs text-slate-500") Sin fecha todavía
+                                            else if orden.estado === 'recibida'
+                                                p(class="text-xs font-semibold text-emerald-600") Entregada
+
+                            if conciliacionArriba
+                                //- ── CONCILIACIÓN: PEDIDO vs. DESPACHO DECLARADO ──────────
+                                //- Cuando el proveedor ya envió su despacho y los insumos no se editan: una
+                                //- fila por línea con lo pedido y lo declarado (conciliarDespachos en el
+                                //- controlador). Cada rollo trae su código de bodega reservado para imprimir
+                                //- la etiqueta antes de recibir (etiquetasDespacho). Solo informa: el precio
+                                //- y el total son los de la orden.
+                                - const c = conciliacion
+                                - const urlEtiquetas = `/admin/insumos/compra/${orden.idOrdenCompra}/despacho/etiquetas`
+                                - const kgTxt = (n) => Number(n).toLocaleString('es-CO', { maximumFractionDigits: 3 })
+                                - const pesos = (n) => `$ ${Math.round(n).toLocaleString('es-CO')}`
+                                - const unidadTxt = (n, u) => `${n.toLocaleString('es-CO')} ${u === 'rollo' ? (n === 1 ? 'rollo' : 'rollos') : (u || '')}`.trim()
+                                div#card-conciliacion(class="col-span-12 bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden")
+                                    div(class="p-6 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100")
+                                        div(class="min-w-0")
+                                            h2(class="text-lg font-bold text-slate-900 flex items-center gap-2.5")
+                                                span(class="w-2.5 h-2.5 rounded-full bg-gh-primaryHover" aria-hidden="true")
+                                                | Conciliación: pedido vs. despacho declarado
+                                            p(class="text-sm text-slate-500 mt-1") Lo pedido en la orden frente a los rollos y kilos que declaró el proveedor.
                                         div(class="flex items-center gap-2 flex-wrap")
-                                            h1(class="text-2xl font-bold text-slate-800")= orden.numeroOrden
-                                            span(class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-violet-50 text-violet-600")= subtitulo
-                                        p(class="text-sm text-slate-500 mt-1")
-                                            | Creada el #{new Date(orden.createdAt).toLocaleDateString('es-CO')}
-                                            if orden.empleadoAutorizaNombre
-                                                |  · Autorizada por #{orden.empleadoAutorizaNombre}
-                                div(class="flex items-center gap-3 flex-wrap")
-                                    a(href=`/admin/insumos/compra/${orden.idOrdenCompra}/pdf` target="_blank" class="btn btn-secondary btn-sm text-xs whitespace-nowrap")
-                                        i(class="fi fi-rr-file-pdf text-xs")
-                                        | Ver PDF
-                                    a(href="/admin/insumos/compra/historial" class="btn btn-secondary btn-sm text-xs whitespace-nowrap")
-                                        i(class="fi fi-rr-arrow-left text-xs")
-                                        | Volver
+                                            if c.calificadas
+                                                span(class=`table-badge ${c.coinciden === c.calificadas ? 'table-badge-active' : 'table-badge-pending'}`)
+                                                    span(class="table-badge-dot")
+                                                    = `${c.coinciden} de ${c.calificadas} ${c.calificadas === 1 ? 'ítem coincide' : 'ítems coinciden'}`
+                                            if c.conCodigo
+                                                a(href=urlEtiquetas target="_blank" rel="noopener" class="btn btn-danger btn-sm text-xs whitespace-nowrap")
+                                                    i(class="fi fi-rr-barcode-read text-xs")
+                                                    = `Imprimir ${c.conCodigo} ${c.conCodigo === 1 ? 'etiqueta' : 'etiquetas'}`
+                                    div(class="overflow-x-auto")
+                                        table(class="w-full text-sm")
+                                            thead
+                                                tr(class="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200 bg-slate-50")
+                                                    th(class="py-3 pl-6 pr-3") #
+                                                    th(class="py-3 px-3") Insumo
+                                                    th(class="py-3 px-3") Color
+                                                    th(class="py-3 px-3 text-right") Pedido
+                                                    th(class="py-3 px-3 bg-gh-primarySoft/60 text-gh-primaryHover") Declarado
+                                                    th(class="py-3 px-3 text-center") Conciliación
+                                                    th(class="py-3 px-3 text-right") Valor unit.
+                                                    th(class="py-3 px-3 text-right") Subtotal
+                                                    th(class="py-3 pl-3 pr-6 text-right")
+                                                        span(class="sr-only") Detalle
+                                            tbody#tabla-lineas-orden
+                                                each f, i in c.filas
+                                                    - const conRollos = f.rollos.length > 0
+                                                    tr(class="border-b border-slate-100 align-top" data-uid=f.idDetalleOrdenCompra data-origen="existente" data-valor-total=f.valorTotal data-rollos=f.unidadCompra === 'rollo' ? f.cantidad : 0)
+                                                        td(class="py-3.5 pl-6 pr-3 text-slate-400 tabular-nums")= i + 1
+                                                        td(class="py-3.5 px-3")
+                                                            p(class="font-semibold text-slate-800")= f.nombreMaterial
+                                                            p(class="text-xs text-slate-400") código #{f.codigoMaterialDxf}
+                                                        td(class="py-3.5 px-3 whitespace-nowrap")
+                                                            if f.colorNombre
+                                                                span(class="inline-flex items-center gap-2 text-slate-700")
+                                                                    span(class="w-3.5 h-3.5 rounded-full border border-slate-200 flex-shrink-0" style=f.colorHex && /^#[0-9a-f]{3,8}$/i.test(f.colorHex) ? `background:${f.colorHex}` : '')
+                                                                    = f.colorNombre
+                                                            else
+                                                                span(class="text-slate-400") —
+                                                        td(class="py-3.5 px-3 text-right whitespace-nowrap text-slate-700")= unidadTxt(f.cantidad, f.unidadCompra)
+                                                        td(class="py-3.5 px-3 bg-gh-primarySoft/30 whitespace-nowrap")
+                                                            if !f.declarable
+                                                                span(class="text-xs text-slate-400") No se declara
+                                                            else if conRollos
+                                                                p(class="font-bold text-slate-900")= `${f.rollos.length} ${f.rollos.length === 1 ? 'rollo' : 'rollos'}`
+                                                                p(class="text-xs text-gh-primaryHover")= `${kgTxt(f.kg)} kg declarados`
+                                                            else
+                                                                span(class="text-xs font-semibold text-amber-600") Sin declarar
+                                                        td(class="py-3.5 px-3 text-center")
+                                                            if f.porcentaje === null
+                                                                span(class="text-xs text-slate-400") —
+                                                            else if f.porcentaje === 100
+                                                                span(class="table-badge table-badge-active") 100% OK
+                                                            else if f.porcentaje < 100
+                                                                span(class="table-badge table-badge-pending")= `${f.porcentaje}%`
+                                                            else
+                                                                span(class="table-badge bg-sky-50 text-sky-700 border-sky-200")= `${f.porcentaje}%`
+                                                        td(class="py-3.5 px-3 text-right whitespace-nowrap")
+                                                            p(class="font-mono text-slate-700")= pesos(f.valorUnitario)
+                                                            if f.valorKg !== null
+                                                                p(class="font-mono text-[11px] text-slate-400")= `(${pesos(f.valorKg)}/kg declarado)`
+                                                            else if f.valorKgVaria
+                                                                p(class="font-mono text-[11px] text-slate-400") (varía por kilo)
+                                                        td(class="py-3.5 px-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap")= pesos(f.valorTotal)
+                                                        td(class="py-3.5 pl-3 pr-6 text-right")
+                                                            if conRollos
+                                                                button(type="button" data-desglose=f.idDetalleOrdenCompra aria-expanded="false" aria-controls=`desglose-${f.idDetalleOrdenCompra}`
+                                                                    class="desglose-btn inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-xs font-semibold text-slate-500 border border-transparent hover:text-gh-primaryHover cursor-pointer whitespace-nowrap aria-expanded:bg-gh-primarySoft aria-expanded:border-gh-primary/40 aria-expanded:text-gh-primaryHover")
+                                                                    span(data-texto) Ver rollos
+                                                                    i(class="fi fi-rr-angle-small-down text-xs transition-transform")
+                                                    if conRollos
+                                                        - const conCodigo = f.rollos.filter(function (r) { return r.codigoRollo })
+                                                        tr(id=`desglose-${f.idDetalleOrdenCompra}` class="hidden border-b border-slate-100 bg-slate-50/60")
+                                                            td(colspan="9" class="px-6 py-4")
+                                                                div(class="rounded-xl border border-slate-200 bg-white p-4 flex flex-col gap-3")
+                                                                    div(class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100")
+                                                                        p(class="text-sm font-bold text-slate-800 flex items-center gap-2")
+                                                                            i(class="fi fi-rr-scale text-gh-primaryHover")
+                                                                            = `Rollos declarados · ${f.nombreMaterial}${f.colorNombre ? ` ${f.colorNombre}` : ''}`
+                                                                        if conCodigo.length
+                                                                            a(href=`${urlEtiquetas}?ids=${conCodigo.map(function (r) { return r.idRolloDeclarado }).join(',')}` target="_blank" rel="noopener"
+                                                                                class="btn btn-secondary btn-sm text-xs whitespace-nowrap")
+                                                                                i(class="fi fi-rr-print text-xs")
+                                                                                = `Imprimir las ${conCodigo.length} de esta tela`
+                                                                    div(class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5")
+                                                                        each r in f.rollos
+                                                                            div(class="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2.5 flex items-center justify-between gap-3")
+                                                                                div(class="min-w-0")
+                                                                                    p(class="font-mono text-[11px] text-slate-400")= `Rollo #${r.consecutivo}${c.firmantes.length > 1 || f.rollos.some(function (x) { return x.despacho !== r.despacho }) ? ` · despacho ${r.despacho}` : ''}`
+                                                                                    p(class="font-bold text-slate-900 tabular-nums")= `${kgTxt(r.pesoKg)} kg`
+                                                                                div(class="flex items-center gap-1.5 flex-shrink-0")
+                                                                                    if r.codigoRollo
+                                                                                        span(class="font-mono text-xs font-semibold text-slate-600 bg-slate-200/70 rounded px-1.5 py-0.5")= r.codigoRollo
+                                                                                        a(href=`${urlEtiquetas}?ids=${r.idRolloDeclarado}` target="_blank" rel="noopener" title=`Imprimir la etiqueta de ${r.codigoRollo}` aria-label=`Imprimir la etiqueta de ${r.codigoRollo}`
+                                                                                            class="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-500 flex items-center justify-center hover:text-gh-primaryHover hover:border-gh-primary transition-colors")
+                                                                                            i(class="fi fi-rr-print text-xs")
+                                                                    p(class="text-xs text-slate-500 text-right")
+                                                                        | Total declarado: 
+                                                                        strong(class="text-slate-800")= `${kgTxt(f.kg)} kg`
+                                                                        if c.firmantes.length
+                                                                            |  · Firmó #{c.firmantes.join(', ')}
+                                                                        |  · Al recibir, cada rollo se pesa y se mide.
+                                            tfoot
+                                                tr(class="bg-slate-50 border-t border-slate-200 text-sm")
+                                                    td(colspan="3" class="py-3.5 pl-6 pr-3 text-slate-600")
+                                                        | Total: 
+                                                        strong(class="text-slate-900")= `${c.filas.length} ${c.filas.length === 1 ? 'referencia' : 'referencias'}`
+                                                    td(class="py-3.5 px-3 text-right font-semibold text-slate-800 whitespace-nowrap")= c.rollosPedidos ? unidadTxt(c.rollosPedidos, 'rollo') : ''
+                                                    td(class="py-3.5 px-3 bg-gh-primarySoft/60 font-semibold text-gh-primaryHover whitespace-nowrap")= `${unidadTxt(c.rollosDeclarados, 'rollo')} · ${kgTxt(c.kgDeclarados)} kg`
+                                                    td(class="py-3.5 px-3 text-center")
+                                                        span(class=`table-badge ${c.faltanRollos ? 'table-badge-pending' : 'table-badge-active'}`)= c.faltanRollos ? `Faltan ${c.faltanRollos}` : '0 faltantes'
+                                                    td(class="py-3.5 px-3 text-right font-mono text-xs text-slate-500") Subtotal
+                                                    td(class="py-3.5 px-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap")= pesos(orden.subtotal)
+                                                    td
 
                             div(class="col-span-12 grid grid-cols-1 lg:grid-cols-[1fr_380px] gap-4 items-start")
 
                                 //- ══════════════════════════ COLUMNA IZQUIERDA ══════════════════════════
                                 div(class="flex flex-col gap-4 min-w-0")
 
-                                    //- ── PROVEEDOR (real, solo lectura — no se cambia desde acá) ──
-                                    div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col gap-3")
-                                        div(class="flex items-start justify-between gap-4")
-                                            div(class="flex items-start gap-3 min-w-0")
-                                                div(class="w-14 h-14 rounded-2xl bg-gh-primarySoft flex items-center justify-center flex-shrink-0 text-lg font-bold text-gh-primaryHover")= proveedor.iniciales
-                                                div(class="min-w-0")
-                                                    div(class="flex items-center gap-2 flex-wrap")
-                                                        h3(class="text-base font-bold text-slate-800")= proveedor.razonSocial
-                                                        span(class=`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${proveedor.activo ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-500'}`)= proveedor.activo ? 'Activo' : 'Inactivo'
-                                                    div(class="flex flex-wrap gap-1.5 mt-1")
-                                                        each cat in proveedor.categorias
-                                                            span(class="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-violet-50 text-violet-600")= cat
-                                                    p(class="text-xs text-slate-400 mt-1 flex items-center gap-1.5")
-                                                        i(class="fi fi-rr-marker text-[10px]")
-                                                        span= [proveedor.ciudad, proveedor.departamento].filter(Boolean).join(', ') || 'Sin ciudad registrada'
-                                        div(class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100 text-xs")
-                                            div
-                                                p(class="text-slate-400") Documento
-                                                p(class="font-semibold text-slate-700")= `${proveedor.tipoDocumento} ${proveedor.documento}`
-                                            div
-                                                p(class="text-slate-400") Teléfono
-                                                p(class="font-semibold text-slate-700")= proveedor.telefono || '—'
-                                            div
-                                                p(class="text-slate-400") Correo
-                                                p(class="font-semibold text-slate-700 truncate")= proveedor.correo || '—'
-
-                                    //- ── INSUMOS ─────────────────────────────────────────────
-                                    div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col gap-4")
-                                        div(class="flex items-center justify-between gap-3")
-                                            h2(class="text-lg font-bold text-slate-800 flex items-center gap-2")
-                                                i(class="fi fi-rr-shopping-bag text-gh-primaryHover text-base")
-                                                | Insumos
-                                            if permiteEditarLineas
-                                                button#btn-agregar-insumo(type="button" class="btn btn-danger btn-sm text-xs flex items-center gap-1.5")
-                                                    i(class="fi fi-rr-plus-small text-xs")
-                                                    | Agregar insumo
-                                        if !permiteEditarLineas
-                                            p(class="helper-text -mt-2")
-                                                if orden.tipo === 'cotizacion'
-                                                    | Esta cotización ya llegó a un estado final — para cambiar sus insumos, anúlala y crea una nueva.
-                                                else
-                                                    | Una orden de compra no cambia sus insumos una vez creada — para corregirla, anúlala y crea una nueva.
-
-                                        div(class="overflow-x-auto")
-                                            table(class="w-full text-sm")
-                                                thead
-                                                    tr(class="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200")
-                                                        th(class="py-2 pr-3 font-semibold") #
-                                                        th(class="py-2 pr-3 font-semibold") Insumo
-                                                        th(class="py-2 pr-3 font-semibold text-center") Cantidad
-                                                        th(class="py-2 pr-3 font-semibold") Características
-                                                        th(class="py-2 pr-3 font-semibold text-right") Valor unitario
-                                                        th(class="py-2 pr-3 font-semibold text-right") Valor total
-                                                        if permiteEditarLineas
-                                                            th(class="py-2 font-semibold text-right")
-                                                tbody#tabla-lineas-orden
-                                                    each l, i in lineas
-                                                        tr(class="border-b border-slate-100" data-uid=l.idDetalleOrdenCompra data-origen="existente" data-valor-total=l.valorTotal)
-                                                            td(class="py-3 pr-3 text-slate-400 tabular-nums")= i + 1
-                                                            td(class="py-3 pr-3")
-                                                                p(class="font-semibold text-slate-800")= l.nombreMaterial
-                                                                p(class="text-xs text-slate-400") código #{l.codigoMaterialDxf}
-                                                            td(class="py-3 pr-3 text-center tabular-nums")
-                                                                p= `${l.cantidad.toLocaleString('es-CO')} ${l.unidadCompra || ''}`.trim()
-                                                                if l.cantidadRecibida !== null
-                                                                    - const difRecibida = l.cantidadRecibida - l.cantidad
-                                                                    p(class=`text-[11px] font-semibold mt-0.5 ${difRecibida === 0 ? 'text-emerald-500' : difRecibida < 0 ? 'text-amber-500' : 'text-sky-500'}`)
-                                                                        | Recibido: #{l.cantidadRecibida.toLocaleString('es-CO')} #{l.unidadCompra || ''}
-                                                            td(class="py-3 pr-3 text-xs text-slate-600 leading-relaxed")
-                                                                - const carac = [l.colorNombre ? `Color: ${l.colorNombre}` : null, ...Object.entries(l.caracteristicas || {}).map(([k, v]) => `${k}: ${v}`)].filter(Boolean)
-                                                                if carac.length
-                                                                    each c, idx in carac
-                                                                        if idx > 0
-                                                                            br
-                                                                        = c
-                                                                else
-                                                                    span(class="text-slate-400") —
-                                                            td(class="py-3 pr-3 text-right tabular-nums")= `$ ${Math.round(l.valorUnitario).toLocaleString('es-CO')}`
-                                                            td(class="py-3 pr-3 text-right font-semibold tabular-nums")= `$ ${Math.round(l.valorTotal).toLocaleString('es-CO')}`
-                                                            if permiteEditarLineas
-                                                                td(class="py-3 text-right")
-                                                                    div(class="flex items-center justify-end gap-2.5")
-                                                                        button(type="button" data-editar-linea=l.idDetalleOrdenCompra class="text-slate-300 hover:text-gh-primaryHover transition-colors cursor-pointer")
-                                                                            i(class="fi fi-rr-pencil")
-                                                                        button(type="button" data-quitar-linea=l.idDetalleOrdenCompra class="text-slate-300 hover:text-rose-500 transition-colors cursor-pointer")
-                                                                            i(class="fi fi-rr-trash")
-                                                tbody
-                                                    tr#sin-lineas-orden(class=lineas.length ? 'hidden' : '')
-                                                        td(colspan=permiteEditarLineas ? 7 : 6 class="py-10 text-center text-sm text-slate-400")
-                                                            | Esta orden no tiene insumos.
-
-                                        //- Datos de las líneas existentes para el modal de edición
-                                        //- (src/js/ordenCompraDetalle.js) — un <script type="application/json">
-                                        //- en vez de una asignación `window.x = !{...}` para que nada de lo que
-                                        //- traiga nombreMaterial/caracteristicas pueda ejecutarse como JS. El
-                                        //- `<` se escapa a < para que un nombre con "</script>" adentro no
-                                        //- corte el tag antes de tiempo.
-                                        if permiteEditarLineas
-                                            - const lineasJsonSeguro = JSON.stringify(lineas).replace(/</g, '\\u003c')
-                                            script#datos-lineas-orden(type="application/json")!= lineasJsonSeguro
-
-                                    //- ── DESPACHO DEL PROVEEDOR (portal, helpers/despachosProveedor.js) ──
-                                    //- Lo que el proveedor DICE que manda. No es inventario: los rollos
-                                    //- reales nacen al recibir, donde GH pesa y mide.
-                                    if despachos.enviados.length || despachos.rollosEnBorrador
-                                        div#card-despachos(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col gap-4")
+                                    //- Con despacho enviado, insumos y despacho van en la conciliación de arriba.
+                                    if !conciliacionArriba
+                                        //- ── INSUMOS ─────────────────────────────────────────────
+                                        div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col gap-4")
                                             div(class="flex items-center justify-between gap-3")
                                                 h2(class="text-lg font-bold text-slate-800 flex items-center gap-2")
-                                                    i(class="fi fi-rr-truck-side text-gh-primaryHover text-base")
-                                                    | Despacho declarado por el proveedor
-                                            if despachos.rollosEnBorrador && !despachos.enviados.length
-                                                p(class="helper-text -mt-2") El proveedor está registrando sus rollos en el portal (#{despachos.rollosEnBorrador} guardados). Aparecen aquí cuando lo envíe.
-                                            each d in despachos.enviados
-                                                div(class="flex flex-col gap-3 pt-3 border-t border-slate-100 first-of-type:border-0 first-of-type:pt-0")
-                                                    div(class="flex flex-wrap items-baseline justify-between gap-2")
-                                                        p(class="text-sm font-bold text-slate-800")= `Despacho ${d.numero}`
-                                                        p(class="text-xs text-slate-500")= `Enviado ${d.enviadoEn} · firmó ${d.firmadoPor}`
-                                                    div(class="overflow-x-auto")
-                                                        table(class="w-full text-sm")
-                                                            thead
-                                                                tr(class="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200")
-                                                                    th(class="py-2 pr-3 font-semibold") Tela
-                                                                    th(class="py-2 pr-3 font-semibold text-right") Rollos
-                                                                    th(class="py-2 pr-3 font-semibold text-right") Peso
-                                                                    th(class="py-2 pr-3 font-semibold text-right") Metros
-                                                                    th(class="py-2 font-semibold text-right") Pedido
-                                                            tbody
-                                                                each l in d.lineas
-                                                                    tr(class="border-b border-slate-100 align-top")
-                                                                        td(class="py-3 pr-3")
-                                                                            div(class="flex items-center gap-2.5")
-                                                                                span(class="w-4 h-4 rounded-md border border-slate-200 flex-shrink-0" style=l.colorHex && /^#[0-9a-f]{3,8}$/i.test(l.colorHex) ? `background:${l.colorHex}` : '')
-                                                                                div
-                                                                                    p(class="font-semibold text-slate-800")= l.nombre
-                                                                                    p(class="text-xs text-slate-400")= l.color || 'Sin color'
-                                                                            details(class="mt-2 group")
-                                                                                summary(class="text-xs font-semibold text-gh-primaryHover cursor-pointer select-none") Ver rollo por rollo
-                                                                                table(class="mt-2 text-xs tabular-nums")
-                                                                                    each r in l.detalle
-                                                                                        tr
-                                                                                            td(class="pr-4 py-0.5 text-slate-400")= `#${r.consecutivo}`
-                                                                                            td(class="pr-4 py-0.5 text-right font-semibold text-slate-700")= `${r.pesoKg.toLocaleString('es-CO')} kg`
-                                                                                            td(class="pr-4 py-0.5 text-right text-slate-600")= r.metros !== null ? `${r.metros.toLocaleString('es-CO')} m` : '—'
-                                                                                            td(class="py-0.5 text-slate-500")= r.codigo || ''
-                                                                        td(class="py-3 pr-3 text-right tabular-nums font-semibold")= l.rollos
-                                                                        td(class="py-3 pr-3 text-right tabular-nums")= `${l.kg.toLocaleString('es-CO')} kg`
-                                                                        td(class="py-3 pr-3 text-right tabular-nums")= l.conMetros ? `${l.metros.toLocaleString('es-CO')} m` : '—'
-                                                                        td(class="py-3 text-right tabular-nums text-slate-500")= `${l.cantidad.toLocaleString('es-CO')} ${l.unidad || ''}`
-                                                    p(class="text-xs text-slate-500")= `Total: ${d.total.rollos} rollos · ${d.total.kg.toLocaleString('es-CO')} kg. Al recibir, se pesa y se mide cada rollo.`
+                                                    i(class="fi fi-rr-shopping-bag text-gh-primaryHover text-base")
+                                                    | Insumos
+                                                if permiteEditarLineas
+                                                    button#btn-agregar-insumo(type="button" class="btn btn-danger btn-sm text-xs flex items-center gap-1.5")
+                                                        i(class="fi fi-rr-plus-small text-xs")
+                                                        | Agregar insumo
+                                            if !permiteEditarLineas
+                                                p(class="helper-text -mt-2")
+                                                    if orden.tipo === 'cotizacion'
+                                                        | Esta cotización ya llegó a un estado final — para cambiar sus insumos, anúlala y crea una nueva.
+                                                    else
+                                                        | Esta orden ya avanzó (el proveedor envió su despacho o ya se recibió): sus insumos no cambian. Para corregirla, anúlala y crea una nueva.
+                                            else if orden.tipo === 'orden_compra' && orden.estado === 'enviada'
+                                                p(class="helper-text -mt-2 flex items-start gap-1.5")
+                                                    i(class="fi fi-rr-signal-stream text-gh-primaryHover mt-0.5")
+                                                    span Si el proveedor tiene la orden abierta en su portal, ve los cambios al instante al guardar. Los rollos que ya registró de una tela que quites se descartan.
 
-                                    //- ── NOTAS ───────────────────────────────────────────────
-                                    div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col gap-2")
-                                        label(class="label" for="notas") Notas
-                                        textarea#notas(name="notas" rows="3" maxlength="1000" placeholder="Ej. Forma de pago, observaciones especiales, etc." class="field-text resize-none")= orden.notas || ''
+                                            div(class="overflow-x-auto")
+                                                table(class="w-full text-sm")
+                                                    thead
+                                                        tr(class="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200")
+                                                            th(class="py-2 pr-3 font-semibold") #
+                                                            th(class="py-2 pr-3 font-semibold") Insumo
+                                                            th(class="py-2 pr-3 font-semibold text-center") Cantidad
+                                                            th(class="py-2 pr-3 font-semibold") Características
+                                                            th(class="py-2 pr-3 font-semibold text-right") Valor unitario
+                                                            th(class="py-2 pr-3 font-semibold text-right") Valor total
+                                                            if permiteEditarLineas
+                                                                th(class="py-2 font-semibold text-right")
+                                                    tbody#tabla-lineas-orden
+                                                        each l, i in lineas
+                                                            tr(class="border-b border-slate-100" data-uid=l.idDetalleOrdenCompra data-origen="existente" data-valor-total=l.valorTotal data-rollos=l.unidadCompra === 'rollo' ? l.cantidad : 0)
+                                                                td(class="py-3 pr-3 text-slate-400 tabular-nums")= i + 1
+                                                                td(class="py-3 pr-3")
+                                                                    p(class="font-semibold text-slate-800")= l.nombreMaterial
+                                                                    p(class="text-xs text-slate-400") código #{l.codigoMaterialDxf}
+                                                                td(class="py-3 pr-3 text-center tabular-nums")
+                                                                    p= `${l.cantidad.toLocaleString('es-CO')} ${l.unidadCompra || ''}`.trim()
+                                                                    if l.cantidadRecibida !== null
+                                                                        - const difRecibida = l.cantidadRecibida - l.cantidad
+                                                                        p(class=`text-[11px] font-semibold mt-0.5 ${difRecibida === 0 ? 'text-emerald-500' : difRecibida < 0 ? 'text-amber-500' : 'text-sky-500'}`)
+                                                                            | Recibido: #{l.cantidadRecibida.toLocaleString('es-CO')} #{l.unidadCompra || ''}
+                                                                td(class="py-3 pr-3 text-xs text-slate-600 leading-relaxed")
+                                                                    - const carac = [l.colorNombre ? `Color: ${l.colorNombre}` : null, ...Object.entries(l.caracteristicas || {}).map(([k, v]) => `${k}: ${v}`)].filter(Boolean)
+                                                                    if carac.length
+                                                                        each c, idx in carac
+                                                                            if idx > 0
+                                                                                br
+                                                                            = c
+                                                                    else
+                                                                        span(class="text-slate-400") —
+                                                                td(class="py-3 pr-3 text-right tabular-nums")= `$ ${Math.round(l.valorUnitario).toLocaleString('es-CO')}`
+                                                                td(class="py-3 pr-3 text-right font-semibold tabular-nums")= `$ ${Math.round(l.valorTotal).toLocaleString('es-CO')}`
+                                                                if permiteEditarLineas
+                                                                    td(class="py-3 text-right")
+                                                                        div(class="flex items-center justify-end gap-2.5")
+                                                                            button(type="button" data-editar-linea=l.idDetalleOrdenCompra class="text-slate-300 hover:text-gh-primaryHover transition-colors cursor-pointer")
+                                                                                i(class="fi fi-rr-pencil")
+                                                                            button(type="button" data-quitar-linea=l.idDetalleOrdenCompra class="text-slate-300 hover:text-rose-500 transition-colors cursor-pointer")
+                                                                                i(class="fi fi-rr-trash")
+                                                    tbody
+                                                        tr#sin-lineas-orden(class=lineas.length ? 'hidden' : '')
+                                                            td(colspan=permiteEditarLineas ? 7 : 6 class="py-10 text-center text-sm text-slate-400")
+                                                                | Esta orden no tiene insumos.
 
-                                    //- ── ACCIONES ─────────────────────────────────────────────
-                                    //- Acciones propias, cada una con su propio modal y candado — no son
-                                    //- parte de "Guardar cambios" (convertirACompra/recibirOrden en el
-                                    //- controlador). Debajo de Notas, no en la columna lateral: es lo
-                                    //- último que se completa antes de guardar, así que va al final del
-                                    //- flujo de lectura. Orden de menor a mayor peso, la principal al
-                                    //- final (CLAUDE.md §4.1.1).
-                                    div(class="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2.5 pt-1")
-                                        if permiteRecibir
-                                            button#btn-recibir-orden(type="button" class="btn btn-secondary justify-center")
-                                                i(class="fi fi-rr-box-check text-xs")
-                                                | Recibir orden
-                                        if orden.tipo === 'cotizacion' && permiteEditarLineas
-                                            button#btn-convertir-compra(type="button" class="btn btn-secondary justify-center")
-                                                i(class="fi fi-rr-exchange text-xs")
-                                                | Convertir a orden de compra
-                                        button#btn-guardar-cambios(type="submit" class="btn btn-danger justify-center") Guardar cambios
+                                            //- Datos de las líneas existentes para el modal de edición
+                                            //- (src/js/ordenCompraDetalle.js) — un <script type="application/json">
+                                            //- en vez de una asignación `window.x = !{...}` para que nada de lo que
+                                            //- traiga nombreMaterial/caracteristicas pueda ejecutarse como JS. El
+                                            //- `<` se escapa a < para que un nombre con "</script>" adentro no
+                                            //- corte el tag antes de tiempo.
+                                            if permiteEditarLineas
+                                                - const lineasJsonSeguro = JSON.stringify(lineas).replace(/</g, '\\u003c')
+                                                script#datos-lineas-orden(type="application/json")!= lineasJsonSeguro
+
+                                        //- ── DESPACHO DEL PROVEEDOR (portal, helpers/despachosProveedor.js) ──
+                                        //- Lo que el proveedor DICE que manda. No es inventario: los rollos
+                                        //- reales nacen al recibir, donde GH pesa y mide.
+                                        if despachos.enviados.length || despachos.rollosEnBorrador
+                                            div#card-despachos(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col gap-4")
+                                                div(class="flex items-center justify-between gap-3")
+                                                    h2(class="text-lg font-bold text-slate-800 flex items-center gap-2")
+                                                        i(class="fi fi-rr-truck-side text-gh-primaryHover text-base")
+                                                        | Despacho declarado por el proveedor
+                                                if despachos.rollosEnBorrador && !despachos.enviados.length
+                                                    p(class="helper-text -mt-2") El proveedor está registrando sus rollos en el portal (#{despachos.rollosEnBorrador} guardados). Aparecen aquí cuando lo envíe.
+                                                each d in despachos.enviados
+                                                    div(class="flex flex-col gap-3 pt-3 border-t border-slate-100 first-of-type:border-0 first-of-type:pt-0")
+                                                        div(class="flex flex-wrap items-baseline justify-between gap-2")
+                                                            p(class="text-sm font-bold text-slate-800")= `Despacho ${d.numero}`
+                                                            p(class="text-xs text-slate-500")= `Enviado ${d.enviadoEn} · firmó ${d.firmadoPor}`
+                                                        div(class="overflow-x-auto")
+                                                            table(class="w-full text-sm")
+                                                                thead
+                                                                    tr(class="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200")
+                                                                        th(class="py-2 pr-3 font-semibold") Tela
+                                                                        th(class="py-2 pr-3 font-semibold text-right") Rollos
+                                                                        th(class="py-2 pr-3 font-semibold text-right") Peso
+                                                                        th(class="py-2 pr-3 font-semibold text-right") Valor kg
+                                                                        th(class="py-2 font-semibold text-right") Pedido
+                                                                tbody
+                                                                    each l in d.lineas
+                                                                        tr(class="border-b border-slate-100 align-top")
+                                                                            td(class="py-3 pr-3")
+                                                                                div(class="flex items-center gap-2.5")
+                                                                                    span(class="w-4 h-4 rounded-md border border-slate-200 flex-shrink-0" style=l.colorHex && /^#[0-9a-f]{3,8}$/i.test(l.colorHex) ? `background:${l.colorHex}` : '')
+                                                                                    div
+                                                                                        p(class="font-semibold text-slate-800")= l.nombre
+                                                                                        p(class="text-xs text-slate-400")= l.color || 'Sin color'
+                                                                                details(class="mt-2 group")
+                                                                                    summary(class="text-xs font-semibold text-gh-primaryHover cursor-pointer select-none") Ver rollo por rollo
+                                                                                    table(class="mt-2 text-xs tabular-nums")
+                                                                                        each r in l.detalle
+                                                                                            tr
+                                                                                                td(class="pr-4 py-0.5 text-slate-400")= `#${r.consecutivo}`
+                                                                                                td(class="pr-4 py-0.5 text-right font-semibold text-slate-700")= `${r.pesoKg.toLocaleString('es-CO')} kg`
+                                                                                                td(class="py-0.5 text-right text-slate-600")= r.valorKg !== null ? `$${r.valorKg.toLocaleString('es-CO')}` : '—'
+                                                                            td(class="py-3 pr-3 text-right tabular-nums font-semibold")= l.rollos
+                                                                            td(class="py-3 pr-3 text-right tabular-nums")= `${l.kg.toLocaleString('es-CO')} kg`
+                                                                            //- Valor por kilo que declaró el proveedor (dato suyo; no cambia la orden).
+                                                                            - const valores = [...new Set(l.detalle.map(r => r.valorKg).filter(v => v !== null))]
+                                                                            td(class="py-3 pr-3 text-right tabular-nums")= valores.length === 0 ? '—' : valores.length === 1 ? `$${valores[0].toLocaleString('es-CO')}` : 'Varía'
+                                                                            td(class="py-3 text-right tabular-nums text-slate-500")= `${l.cantidad.toLocaleString('es-CO')} ${l.unidad || ''}`
+                                                        p(class="text-xs text-slate-500")= `Total: ${d.total.rollos} rollos · ${d.total.kg.toLocaleString('es-CO')} kg. Al recibir, se pesa y se mide cada rollo.`
+
+                                    //- ── NOTAS Y GUARDAR ──────────────────────────────────────
+                                    //- Una sola tarjeta: lo que se escribe y el botón que lo guarda. "Guardar
+                                    //- cambios" guarda notas, fecha estimada e insumos; convertir y recibir son
+                                    //- acciones aparte, con su propio candado (convertirACompra/recibirOrden).
+                                    //- Botones de menor a mayor peso, la principal al final (CLAUDE.md §4.1.1).
+                                    - const guardaQue = permiteEditarLineas ? 'las notas, la fecha estimada y los insumos' : 'las notas y la fecha estimada'
+                                    div(class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden")
+                                        div(class="p-5 flex flex-col gap-3")
+                                            div(class="flex items-center justify-between gap-3")
+                                                label(for="notas" class="text-base font-bold text-slate-900 flex items-center gap-2.5")
+                                                    span(class="w-9 h-9 rounded-xl bg-gh-primarySoft flex items-center justify-center flex-shrink-0")
+                                                        i(class="fi fi-rr-comment-alt text-gh-primaryHover text-sm")
+                                                    | Notas de la orden
+                                                span#notas-contador(class="text-xs text-slate-400 tabular-nums" aria-live="polite")
+                                            p#notas-ayuda(class="text-xs text-slate-500 -mt-1") Forma de pago, condiciones, observaciones. Salen en el PDF de la orden; no en el portal del proveedor.
+                                            textarea#notas(name="notas" rows="4" maxlength="1000" aria-describedby="notas-ayuda" placeholder="Ej. Pago a 30 días, entregar en la bodega de la fábrica…" class="field-text resize-y min-h-[6rem]")= orden.notas || ''
+                                        div(class="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3")
+                                            p(class="text-xs text-slate-500 flex items-center gap-1.5")
+                                                i(class="fi fi-rr-info text-[11px] text-slate-400")
+                                                = `Guarda ${guardaQue}.`
+                                            div(class="flex flex-col sm:flex-row gap-2 sm:flex-shrink-0")
+                                                if orden.tipo === 'cotizacion' && permiteEditarLineas
+                                                    button#btn-convertir-compra(type="button" class="btn btn-secondary justify-center")
+                                                        i(class="fi fi-rr-exchange text-xs")
+                                                        | Convertir a orden de compra
+                                                button#btn-guardar-cambios(type="submit" class="btn btn-danger justify-center")
+                                                    i(class="fi fi-rr-disk text-xs")
+                                                    | Guardar cambios
+
+                                    if conciliacionArriba
+                                        +historialOrden()
 
                                 //- ══════════════════════════ COLUMNA DERECHA ═══════════════════════════
                                 div(class="flex flex-col gap-4 min-w-0")
 
-                                    //- ── ESTADO ───────────────────────────────────────────────
-                                    //- Tarjetas de radio, no <select>: cada estado lleva su propio color
-                                    //- (mismo mapa que los badges del listado, helpers/ordenesCompra.js
-                                    //- ESTADOS_ORDEN) y la elegida muestra un check — se lee de un vistazo
-                                    //- sin tener que abrir el desplegable. El input real sigue siendo un
-                                    //- radio nativo (name="estado"): src/js/ordenCompraDetalle.js lee el
-                                    //- `:checked` al guardar, igual que antes leía el <select>, y repinta
-                                    //- la tarjeta al cambiar — mismo patrón que el toggle de régimen
-                                    //- fiscal de dataCliente.js (swap de className por data-attribute, no
-                                    //- clases de Tailwind condicionadas por CSS).
-                                    div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col gap-3")
-                                        h3(class="text-sm font-bold text-slate-800 flex items-center gap-2")
-                                            i(class="fi fi-rr-flag text-gh-primaryHover")
-                                            | Estado
-                                        div#estadoOrden(class="grid grid-cols-2 gap-2")
-                                            each e in estadosOrden
-                                                - const estadoActivo = e.valor === orden.estado
-                                                label(
-                                                    class=`gh-estado-opcion relative flex items-center gap-2 rounded-xl border-2 px-3 py-2.5 cursor-pointer overflow-hidden transition-all has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-offset-1 has-[:focus-visible]:ring-gh-primary ${estadoActivo ? `${e.borde} ${e.fondo} opacity-100 shadow-sm gh-estado-shine` : 'border-slate-200 bg-white opacity-60 hover:opacity-100 hover:border-slate-300 hover:bg-slate-50'}`
-                                                    data-borde=e.borde
-                                                    data-fondo=e.fondo
-                                                    data-texto=e.texto
-                                                    data-check=e.check)
-                                                    input(type="radio" name="estado" value=e.valor checked=estadoActivo data-etiqueta=e.etiqueta class="sr-only")
-                                                    span(class=`w-2 h-2 rounded-full flex-shrink-0 ${e.dot}`)
-                                                    span(class=`gh-estado-texto text-xs font-semibold flex-1 truncate ${estadoActivo ? e.texto : 'text-slate-600'}`)= e.etiqueta
-                                                    span(class=`gh-estado-check w-4 h-4 rounded-full items-center justify-center flex-shrink-0 ${e.check} ${estadoActivo ? 'flex' : 'hidden'}`)
-                                                        i(class="fi fi-rr-check text-white text-[8px]")
-                                        p(class="helper-text") "Recibida" se marca con "Recibir orden", para que lo que llegó entre al inventario. Los demás estados los decide quien autoriza, con su código.
-
-                                    //- ── PORTAL DEL PROVEEDOR (helpers/portalProveedor.js, CLAUDE.md §6.3) ──
-                                    //- El enlace que le llega al proveedor por correo para ver la orden.
-                                    //- Enviar y desactivar: src/js/portalProveedorOrden.js.
-                                    - const fechaPortal = (f) => new Date(f).toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'medium', timeStyle: 'short' })
-                                    - const enlacePortal = portal.enlace
-                                    div#card-portal(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col gap-3"
-                                        data-id-orden=orden.idOrdenCompra
-                                        data-numero=orden.numeroOrden
-                                        data-correo=portal.correoProveedor || ''
-                                        data-reenvio=enlacePortal ? '1' : '0'
-                                        data-motivo-max=portal.motivoMax)
-                                        div(class="flex items-center justify-between gap-2")
-                                            h3(class="text-sm font-bold text-slate-800 flex items-center gap-2")
-                                                i(class="fi fi-rr-paper-plane text-gh-primaryHover")
-                                                | Portal del proveedor
-                                            if enlacePortal && enlacePortal.activo
-                                                span(class="status-chip status-active") Enlace activo
-                                            else if enlacePortal
-                                                span(class="status-chip status-pending") No disponible
-                                            else
-                                                span(class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-500") Sin enviar
-                                        if enlacePortal
-                                            dl(class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs")
-                                                dt(class="text-slate-400") Enviado a
-                                                dd(class="font-semibold text-slate-700 truncate")= enlacePortal.enviadoA
-                                                dt(class="text-slate-400") Cuándo
-                                                dd(class="text-slate-700")= `${fechaPortal(enlacePortal.enviadoEn)}${enlacePortal.enviadoPor ? ` · ${enlacePortal.enviadoPor}` : ''}`
-                                                dt(class="text-slate-400") Abierto
-                                                dd(class="text-slate-700")
-                                                    if enlacePortal.usos
-                                                        | #{enlacePortal.usos} #{enlacePortal.usos === 1 ? 'vez' : 'veces'} · última #{fechaPortal(enlacePortal.ultimoUsoEn)}
-                                                    else
-                                                        | Todavía no lo abre
-                                            if !enlacePortal.activo
-                                                p(class="helper-text")= portal.motivoSinPortal || `Pasaron más de ${portal.diasVigencia} días desde el envío. Envía uno nuevo si el proveedor lo necesita.`
-                                        else
-                                            p(class="helper-text")= portal.motivoSinPortal || 'Le llega un correo con un enlace personal para ver esta orden.'
-                                        if puedeAdmin('Insumos', 'EDIT') && (portal.puedeEnviar || enlacePortal)
-                                            div(class="flex flex-wrap items-center justify-end gap-2 pt-1")
-                                                if enlacePortal
-                                                    button#btn-revocar-portal(type="button" class="btn btn-secondary btn-sm text-xs")
-                                                        i(class="fi fi-rr-link-slash text-xs")
-                                                        | Desactivar enlace
-                                                if portal.puedeEnviar
-                                                    button#btn-enviar-portal(type="button" class="btn btn-danger btn-sm text-xs")
-                                                        i(class="fi fi-rr-paper-plane text-xs")
-                                                        = enlacePortal ? 'Reenviar' : 'Enviar al proveedor'
-
-                                    //- ── FECHAS ───────────────────────────────────────────────
-                                    div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col gap-4")
-                                        h3(class="text-sm font-bold text-slate-800 flex items-center gap-2")
-                                            i(class="fi fi-rr-calendar-days text-gh-primaryHover")
-                                            | Fechas
-                                        div(class="grid grid-cols-1 sm:grid-cols-2 gap-3")
-                                            div(class="flex flex-col gap-1")
-                                                label(class="label text-xs") Fecha de la orden
-                                                p(class="field-text text-sm bg-slate-50 text-slate-500 flex items-center")= new Date(orden.fechaOrden + 'T00:00:00').toLocaleDateString('es-CO')
-                                            div(class="flex flex-col gap-1")
-                                                label(class="label text-xs" for="fechaEntregaEstimada") Fecha estimada de entrega
-                                                input#fechaEntregaEstimada(type="text" autocomplete="off" name="fechaEntregaEstimada" placeholder="dd/mm/aaaa" class="field-text text-sm" value=orden.fechaEntregaEstimada || '')
-                                                p#error-fechaEntregaEstimada(class="label-error text-xs hidden")
-
                                     //- ── RESUMEN ──────────────────────────────────────────────
-                                    div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col gap-3")
-                                        h3(class="text-sm font-bold text-slate-800 flex items-center gap-2")
-                                            i(class="fi fi-rr-receipt text-gh-primaryHover")
-                                            | Resumen de la orden
-                                        div(class="flex items-center justify-between text-sm")
-                                            span(class="text-slate-500") Total de items
-                                            span#resumen-items(class="font-bold text-slate-800 tabular-nums")= lineas.length
-                                        div(class="flex items-center justify-between text-sm")
-                                            span(class="text-slate-500") Subtotal
-                                            span#resumen-subtotal(class="font-semibold text-slate-700 tabular-nums")= `$ ${Math.round(orden.subtotal).toLocaleString('es-CO')}`
-                                        div(class="flex items-center justify-between text-sm")
-                                            span(class="text-slate-500")= orden.porcentajeIva > 0 ? `IVA (${orden.porcentajeIva}%)` : 'IVA'
-                                            span#resumen-iva(class="font-semibold text-slate-700 tabular-nums")= orden.porcentajeIva > 0 ? `$ ${Math.round(orden.valorIva).toLocaleString('es-CO')}` : 'Incluido'
-                                        div(class="flex items-center justify-between pt-3 border-t border-slate-100")
-                                            span(class="text-base font-bold text-slate-800") Total
-                                            span#resumen-total(class="text-xl font-black text-gh-primaryHover tabular-nums")= `$ ${Math.round(orden.total).toLocaleString('es-CO')}`
+                                    //- Totales (src/js/ordenCompraDetalle.js los recalcula al editar líneas) y la
+                                    //- acción que sigue cuando llega la mercancía: recibirla.
+                                    - const rollosPedidos = lineas.reduce(function (acc, l) { return acc + (l.unidadCompra === 'rollo' ? l.cantidad : 0) }, 0)
+                                    - const kgDeclarados = despachos.enviados.reduce(function (acc, d) { return acc + d.total.kg }, 0)
+                                    div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col gap-4")
+                                        div(class="flex items-center justify-between gap-2 pb-4 border-b border-slate-100")
+                                            h3(class="text-base font-bold text-slate-900 flex items-center gap-2.5")
+                                                span(class="w-2.5 h-2.5 rounded-full bg-gh-primaryHover" aria-hidden="true")
+                                                | Resumen de la orden
+                                            span(class="font-mono text-xs text-slate-400") COP ($)
+                                        dl(class="flex flex-col gap-2.5 text-sm")
+                                            div(class="flex items-center justify-between gap-3")
+                                                dt(class="text-slate-500") Total de ítems
+                                                dd(class="font-bold text-slate-900 tabular-nums")
+                                                    span#resumen-items= lineas.length
+                                                    |  ref 
+                                                    span#resumen-rollos= rollosPedidos ? `(${rollosPedidos.toLocaleString('es-CO')} ${rollosPedidos === 1 ? 'rollo' : 'rollos'})` : ''
+                                            if kgDeclarados
+                                                div(class="flex items-center justify-between gap-3")
+                                                    dt(class="text-slate-500") Peso declarado por el proveedor
+                                                    dd(class="font-mono font-bold text-slate-900")= `${kgDeclarados.toLocaleString('es-CO')} kg`
+                                            div(class="flex items-center justify-between gap-3 pt-2.5 border-t border-slate-100")
+                                                dt(class="text-slate-500") Subtotal
+                                                dd#resumen-subtotal(class="font-mono text-slate-700")= `$ ${Math.round(orden.subtotal).toLocaleString('es-CO')}`
+                                            div(class="flex items-center justify-between gap-3")
+                                                dt(class="text-slate-500")= orden.porcentajeIva > 0 ? `IVA (${orden.porcentajeIva}%)` : 'IVA'
+                                                dd#resumen-iva(class="font-mono text-slate-700")= orden.porcentajeIva > 0 ? `$ ${Math.round(orden.valorIva).toLocaleString('es-CO')}` : 'Incluido'
+                                        div(class="rounded-xl border border-gh-primary/40 bg-gh-primarySoft/60 p-4 flex flex-col gap-1")
+                                            p(class="text-[11px] font-bold uppercase tracking-wide text-gh-primaryHover") Total de la orden
+                                            p(class="flex items-baseline gap-2 flex-wrap")
+                                                span#resumen-total(class="font-mono text-3xl font-black text-gh-primaryHover tabular-nums")= `$ ${Math.round(orden.total).toLocaleString('es-CO')}`
+                                                span(class="font-mono text-xs font-bold text-gh-primaryHover/70") COP
+                                            if kgDeclarados
+                                                p(class="text-xs text-gh-primaryHover/80") El precio es el de la orden. Al recibir, cada rollo se pesa y se mide.
+                                        if permiteRecibir
+                                            div(class="flex flex-col gap-1.5")
+                                                button#btn-recibir-orden(type="button" class="btn btn-danger w-full justify-center py-3")
+                                                    i(class="fi fi-rr-scale text-sm")
+                                                    | Recibir y verificar
+                                                p(class="text-xs text-slate-400 text-center") Registra lo que de verdad llegó; entra al inventario de insumos.
 
                                     //- ── COTIZACIÓN: PEDIDA TAMBIÉN A ──────────────────────────
                                     if hermanas.length
@@ -374,21 +651,8 @@ block contenedor
                                                             p(class="text-xs text-slate-400")= `${h.numeroOrden} · ${etiquetaEstadoHermana}`
                                                         p(class="text-sm font-bold text-slate-700 tabular-nums flex-shrink-0")= `$ ${Math.round(h.total).toLocaleString('es-CO')}`
 
-                                    //- ── HISTORIAL DE MOVIMIENTOS (append-only, ver registrarMovimientoOrden) ──
-                                    if historial.length
-                                        div(class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden")
-                                            div(class="flex items-center gap-2.5 px-5 py-4 border-b border-slate-100")
-                                                div(class="w-9 h-9 rounded-xl bg-gh-primarySoft flex items-center justify-center flex-shrink-0")
-                                                    i(class="fi fi-rr-time-past text-gh-primaryHover text-sm")
-                                                h3(class="text-sm font-bold text-slate-800") Historial de movimientos
-                                            div(class="divide-y divide-slate-50 max-h-80 overflow-y-auto")
-                                                each h in historial
-                                                    div(class="flex items-start gap-3 px-5 py-3")
-                                                        div(class="w-8 h-8 rounded-xl bg-slate-50 flex items-center justify-center flex-shrink-0 mt-0.5")
-                                                            i(class=`fi ${h.icono} text-slate-400 text-xs`)
-                                                        div(class="min-w-0")
-                                                            p(class="text-xs text-slate-700 leading-relaxed")= h.resumen
-                                                            p(class="text-[11px] text-slate-400 mt-0.5")= `${h.quien} · ${h.fecha}`
+                                    if !conciliacionArriba
+                                        +historialOrden()
 
                     +modalInsumoOrden(materiales, colores, altaInsumo, presentaciones)
 

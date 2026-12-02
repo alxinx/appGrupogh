@@ -3392,8 +3392,8 @@ const saveEmployee = async (req, res) => {
     const { errores, datos } = await validarDatosEmpleado(req.body);
     if (errores) return responderErroresEmpleado(res, errores);
     // El documento ya viene normalizado (sin espacios ni puntos): es la contraseña inicial.
-    const { NumeroDocumento, PrimerNombre, PrimerApellido, emailEmpleado, cargo } = datos;
-    const rol = rolDeCargo(cargo);
+    const { NumeroDocumento, PrimerNombre, PrimerApellido, emailEmpleado, cargo, areaOperativa } = datos;
+    const rol = rolDeCargo(cargo, areaOperativa);
 
     // Un salario negativo se rechaza, no se guarda como 0: `limpiarPrecio` le borraba el
     // signo y lo convertía en positivo (ver helpers/helpers.js `montoNoNegativo`).
@@ -3461,7 +3461,7 @@ const saveEmployee = async (req, res) => {
             await empleado.update({ idUsuario: usuarioCreado.idUsuario }, { transaction: t });
 
             // 4. El correo sale después del commit (ver bienvenidaPendiente).
-            bienvenidaPendiente = { emailEmpleado, PrimerNombre, codigoEmpleado };
+            bienvenidaPendiente = { emailEmpleado, PrimerNombre, codigoEmpleado, rol };
         }
 
         // 5. Procesar Foto (perfil/)
@@ -5778,11 +5778,12 @@ const actualizarEmpleado = async (req, res) => {
             ...(salarioBaseLimpio === null && { salarioBase: 'El salario base no puede ser negativo' })
         });
     }
-    const { NumeroDocumento, PrimerNombre, PrimerApellido, emailEmpleado, cargo } = datos;
+    const { NumeroDocumento, PrimerNombre, PrimerApellido, emailEmpleado, cargo, areaOperativa } = datos;
 
-
-    const teniRol  = !!rolDeCargo(empleadoActual.cargo);   // tenía cuenta de acceso
-    const tieneRol = !!rolDeCargo(cargo);                  // necesita cuenta de acceso
+    // El rol depende del cargo y, en un operario, de su área (solo corte tiene acceso).
+    const rolNuevo = rolDeCargo(cargo, areaOperativa);
+    const teniRol  = !!rolDeCargo(empleadoActual.cargo, empleadoActual.areaOperativa);   // tenía cuenta de acceso
+    const tieneRol = !!rolNuevo;                                                         // necesita cuenta de acceso
 
     // Documento y correo libres, sin contar al propio empleado ni a su usuario.
     const conflictos = await buscarConflictosEmpleado({
@@ -5865,7 +5866,7 @@ const actualizarEmpleado = async (req, res) => {
                 apellidoUsuario: PrimerApellido,
                 emailUsuario:    emailEmpleado,
                 password:        NumeroDocumento,
-                permisos:        rolDeCargo(cargo),
+                permisos:        rolNuevo,
             }, { transaction: t });
             await empleado.update({ idUsuario: usuarioNuevo.idUsuario }, { transaction: t });
 
@@ -5881,7 +5882,7 @@ const actualizarEmpleado = async (req, res) => {
 
             // El correo de bienvenida sale después del commit: si la transacción se
             // revierte, el acceso que anuncia no existiría.
-            bienvenidaPendiente = { emailEmpleado: emailEmpleado.trim(), PrimerNombre: PrimerNombre.trim(), codigoEmpleado: empleadoActual.codigoEmpleado };
+            bienvenidaPendiente = { emailEmpleado: emailEmpleado.trim(), PrimerNombre: PrimerNombre.trim(), codigoEmpleado: empleadoActual.codigoEmpleado, rol: rolNuevo };
 
         } else if (teniRol && !tieneRol) {
             // CASO B: con rol → sin rol  → eliminar permisos y usuario
@@ -5896,7 +5897,7 @@ const actualizarEmpleado = async (req, res) => {
             const usuario = await Usuarios.findByPk(empleadoActual.idUsuario, { transaction: t });
             if (usuario) {
                 await usuario.update({
-                    permisos:        rolDeCargo(cargo),
+                    permisos:        rolNuevo,
                     emailUsuario:    emailEmpleado,
                     nombreUsuario:   PrimerNombre,
                     apellidoUsuario: PrimerApellido,

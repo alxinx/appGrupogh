@@ -21,6 +21,10 @@ const OrdenCompraAcceso = db.define('ORDENES_COMPRA_ACCESOS', {
         onDelete: 'RESTRICT'
     },
     tokenHash: { type: DataTypes.CHAR(64), allowNull: false, unique: true },
+    // El mismo token, cifrado con LLAVE_CIFRADO (helpers/cifrado.js), para "Copiar enlace" en
+    // el panel. Lo que abre el portal es la huella; esto solo permite volver a mostrar el enlace.
+    // NULL en los enlaces enviados antes de que existiera, o si el servidor no tiene la llave.
+    tokenCifrado: { type: DataTypes.STRING(160), allowNull: true },
     estado: { type: DataTypes.ENUM('vigente', 'revocado'), allowNull: false, defaultValue: 'vigente' },
     // A qué correo se mandó, congelado: el proveedor puede cambiar su correo después.
     enviadoA: { type: DataTypes.STRING(150), allowNull: false },

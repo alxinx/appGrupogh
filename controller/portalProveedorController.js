@@ -1,15 +1,15 @@
 import db from '../config/bd.js';
 import { crearLimitador, textoEspera } from '../middlewares/loginRateLimit.js';
 import {
-    crearEnlacePedido, revocarEnlacePedido, ordenPorToken, cargarPedidoProveedor,
-    presentarPedidoProveedor, urlPedidoProveedor, destinoCorreoProveedor, ESTADOS_PORTAL
+    crearEnlacePedido, revocarEnlacePedido, copiarEnlacePedido, ordenPorToken, cargarPedidoProveedor,
+    presentarPedidoProveedor, ESTADOS_PORTAL, canalPortal, avisarPortal
 } from '../helpers/portalProveedor.js';
 import {
-    LIMITES_DESPACHO, lineasDeclarables, guardarBorradorDespacho, enviarDespacho, despachosDeOrden
+    LIMITES_DESPACHO, lineasDeclarables, guardarBorradorDespacho, enviarDespacho, despachosDeOrden, rollosEnviadosPorLinea
 } from '../helpers/despachosProveedor.js';
 import { plantillaDespacho, leerExcelDespacho } from '../helpers/excelDespacho.js';
-import { enviarPedidoProveedor, enviarDespachoRecibido } from '../helpers/mailPedidoProveedor.js';
-import { broadcast } from '../helpers/sseManager.js';
+import { enviarCorreoDelEnlace, enviarDespachoRecibido } from '../helpers/mailPedidoProveedor.js';
+import { broadcast, addClient, removeClient, cuantosClientes } from '../helpers/sseManager.js';
 
 // Portal de pedidos de tela para proveedores (CLAUDE.md §6.3). Las reglas viven en
 // helpers/portalProveedor.js; acá solo se recibe, se valida la forma y se responde.
@@ -31,37 +31,45 @@ export async function enviarEnlaceProveedor(req, res) {
     const { idOrdenCompra } = req.params;
     if (!RE_UUID.test(idOrdenCompra)) return res.status(404).json({ success: false, mensaje: 'Esa orden no existe.' });
 
+    // El correo de este envío, si el operador lo cambió (solo esta orden; la ficha no cambia).
+    const correo = req.body?.correo;
+    if (correo !== undefined && correo !== null && typeof correo !== 'string') {
+        return res.status(400).json({ success: false, mensaje: 'Escribe un correo válido.' });
+    }
+
     let resultado;
     try {
-        resultado = await db.transaction((transaction) => crearEnlacePedido({ idOrdenCompra, usuario: req.usuario, transaction }));
+        resultado = await db.transaction((transaction) => crearEnlacePedido({ idOrdenCompra, usuario: req.usuario, transaction, correo: correo ?? null }));
     } catch (e) {
         return responderError(res, e, 'enviar', 'No se pudo crear el enlace.');
     }
 
-    const url = urlPedidoProveedor(resultado.token);
-    let enviado = false;
-    try {
-        const orden = await cargarPedidoProveedor(idOrdenCompra);
-        enviado = await enviarPedidoProveedor({
-            pedido: presentarPedidoProveedor(orden),
-            correo: resultado.acceso.enviadoA,
-            url,
-            reenvio: resultado.reenvio
-        });
-    } catch (e) {
-        console.error('portalProveedor(correo):', e);
-    }
-
-    const destino = destinoCorreoProveedor(resultado.acceso.enviadoA);
+    // Un reenvío deja sin servir el enlace anterior: si estaba abierto, la página se entera.
+    if (resultado.reenvio) avisarPortal(idOrdenCompra);
+    const { enviado, url, destino, correoProveedor } = await enviarCorreoDelEnlace({ idOrdenCompra, enlace: resultado });
     return res.json({
         success: true,
         enviado,
         // El enlace se entrega UNA vez, para copiarlo si el proveedor lo pide por WhatsApp.
         url,
         mensaje: enviado
-            ? `Le enviamos el enlace a ${destino}${destino !== resultado.acceso.enviadoA ? ` (prueba: el correo del proveedor es ${resultado.acceso.enviadoA})` : ''}.`
+            ? `Le enviamos el enlace a ${destino}${destino !== correoProveedor ? ` (prueba: el correo del proveedor es ${correoProveedor})` : ''}.`
             : 'El enlace quedó creado, pero el correo no salió. Cópialo y envíaselo por otro medio, o inténtalo de nuevo.'
     });
+}
+
+// POST /admin/insumos/compra/:idOrdenCompra/portal/copiar — el enlace vigente, para copiarlo.
+// POST y no GET: deja constancia en el historial, y el enlace no queda en cachés ni en logs de URL.
+export async function copiarEnlaceProveedor(req, res) {
+    const { idOrdenCompra } = req.params;
+    if (!RE_UUID.test(idOrdenCompra)) return res.status(404).json({ success: false, mensaje: 'Esa orden no existe.' });
+    try {
+        const url = await db.transaction((transaction) => copiarEnlacePedido({ idOrdenCompra, usuario: req.usuario, transaction }));
+        res.set('Cache-Control', 'no-store');
+        return res.json({ success: true, url });
+    } catch (e) {
+        return responderError(res, e, 'copiar', 'No se pudo recuperar el enlace.');
+    }
 }
 
 // POST /admin/insumos/compra/:idOrdenCompra/portal/revocar — desactiva el enlace vigente.
@@ -70,6 +78,7 @@ export async function revocarEnlaceProveedor(req, res) {
     if (!RE_UUID.test(idOrdenCompra)) return res.status(404).json({ success: false, mensaje: 'Esa orden no existe.' });
     try {
         await db.transaction((transaction) => revocarEnlacePedido({ idOrdenCompra, motivo: req.body?.motivo, usuario: req.usuario, transaction }));
+        avisarPortal(idOrdenCompra);
         return res.json({ success: true, mensaje: 'El enlace dejó de servir.' });
     } catch (e) {
         return responderError(res, e, 'revocar', 'No se pudo desactivar el enlace.');
@@ -107,7 +116,9 @@ export async function exigirPedidoPortal(req, res, next) {
         return res.status(429).json({ success: false, mensaje: `Demasiados intentos. Espera ${textoEspera(espera)}.` });
     }
     try {
-        const orden = await ordenPorToken(req.get('X-Token-Pedido'), { contarUso: req.method === 'GET' && req.path === '/proveedores/pedido' });
+        // "Abierto N veces" cuenta las aperturas, no las recargas en vivo (?recarga=1) ni el canal.
+        const contarUso = req.method === 'GET' && req.path === '/proveedores/pedido' && req.query?.recarga !== '1';
+        const orden = await ordenPorToken(req.get('X-Token-Pedido'), { contarUso });
         if (!orden) {
             fallosToken.registrar(req);
             return res.status(404).json({ success: false, mensaje: NO_DISPONIBLE });
@@ -125,6 +136,35 @@ const datosDespacho = async (orden) => ({
     ...(await despachosDeOrden(orden.idOrdenCompra)),
     limites: LIMITES_DESPACHO
 });
+
+// GET /api/web/proveedores/pedido/eventos — canal en vivo de la orden (Server-Sent Events).
+// Llega detrás de exigirPedidoPortal: sin un token que sirva no se abre. La página lo abre con
+// fetch (no con EventSource, que no manda el header del token) y, cuando llega
+// 'pedido_actualizado', vuelve a pedir el pedido y compara. No viaja ningún dato del pedido.
+// Se cierra solo a los 30 minutos para que el token se revise de nuevo al reconectar.
+const MAX_CONEXIONES_POR_ORDEN = 10;
+const VIDA_CANAL_MS = 30 * 60 * 1000;
+export function eventosPedidoPortal(req, res) {
+    const canal = canalPortal(req.ordenPortal.idOrdenCompra);
+    if (cuantosClientes(canal) >= MAX_CONEXIONES_POR_ORDEN) {
+        return res.status(429).json({ success: false, mensaje: 'Hay demasiadas ventanas abiertas con este pedido.' });
+    }
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+    res.write('event: conectado\ndata: {}\n\n');
+
+    addClient(canal, res);
+    const latido = setInterval(() => res.write(': ping\n\n'), 25000);
+    const fin = setTimeout(() => res.end(), VIDA_CANAL_MS);
+    req.on('close', () => {
+        clearInterval(latido);
+        clearTimeout(fin);
+        removeClient(canal, res);
+    });
+}
 
 // GET /api/web/proveedores/pedido — el pedido del enlace y sus despachos.
 export async function verPedidoPortal(req, res) {
@@ -157,7 +197,8 @@ export async function guardarBorradorPortal(req, res) {
 export async function plantillaPortal(req, res) {
     const orden = req.ordenPortal;
     try {
-        const archivo = await plantillaDespacho({ numeroOrden: orden.numeroOrden, declarables: lineasDeclarables(orden.detalles) });
+        const [{ borrador }, enviados] = await Promise.all([despachosDeOrden(orden.idOrdenCompra), rollosEnviadosPorLinea(orden.idOrdenCompra)]);
+        const archivo = await plantillaDespacho({ numeroOrden: orden.numeroOrden, declarables: lineasDeclarables(orden.detalles), borrador: borrador?.rollos || [], enviados });
         res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         res.set('Content-Disposition', `attachment; filename="rollos-${orden.numeroOrden}.xlsx"`);
         return res.send(archivo);
@@ -171,7 +212,7 @@ export async function plantillaPortal(req, res) {
 export async function leerExcelPortal(req, res) {
     if (!req.file?.buffer) return res.status(422).json({ success: false, mensaje: 'No llegó ningún archivo.' });
     try {
-        const vista = await leerExcelDespacho(req.file.buffer, lineasDeclarables(req.ordenPortal.detalles));
+        const vista = await leerExcelDespacho(req.file.buffer, lineasDeclarables(req.ordenPortal.detalles), { enviados: await rollosEnviadosPorLinea(req.ordenPortal.idOrdenCompra) });
         return res.json({ success: true, ...vista });
     } catch (e) {
         return responderError(res, e, 'excel', 'No pudimos leer el archivo.');
@@ -182,6 +223,12 @@ export async function leerExcelPortal(req, res) {
 // { firmadoPor, confirmo: true }. Después del commit: correo al proveedor y aviso al panel.
 export async function enviarDespachoPortal(req, res) {
     const orden = req.ordenPortal;
+    // "Envíame esta lista de despacho a mi correo": si el correo de constancia lleva además la
+    // lista rollo por rollo. Solo un booleano; sin el campo, la constancia va sin la lista.
+    const enviarLista = req.body?.enviarLista;
+    if (enviarLista !== undefined && typeof enviarLista !== 'boolean') {
+        return res.status(422).json({ success: false, mensaje: 'Indica si quieres recibir la lista por correo.' });
+    }
     let enviado;
     try {
         enviado = await db.transaction((transaction) => enviarDespacho({
@@ -208,7 +255,8 @@ export async function enviarDespachoPortal(req, res) {
         await enviarDespachoRecibido({
             pedido: presentarPedidoProveedor(actualizada),
             despacho: despachos.enviados.find(d => d.numero === enviado.numero),
-            correo: orden.proveedor.emailProvedor
+            correo: orden.proveedor.emailProvedor,
+            conLista: enviarLista === true
         });
     } catch (e) { console.error('portalProveedor(correo despacho):', e.message); }
 

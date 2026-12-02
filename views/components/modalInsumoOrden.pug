@@ -43,7 +43,7 @@ mixin modalInsumoOrden(materiales, colores, altaInsumo, presentaciones)
                         select#li-material.field-text.appearance-none.pr-10
                             option(value="") Selecciona un insumo...
                             each m in materiales
-                                option(value=m.idMaterial data-unidad=m.unidadCompra || '' data-consumo=m.unidadConsumo data-tipo=m.tipo data-nombre=m.nombre data-codigo=m.codigoMaterial data-imagen=m.imagenUrl || m.icono data-sin-foto=m.imagenUrl ? false : '')= `${m.nombre} · código ${m.codigoMaterial}`
+                                option(value=m.idMaterial data-unidad=m.unidadCompra || '' data-consumo=m.unidadConsumo data-tipo=m.tipo data-nombre=m.nombre data-codigo=m.codigoMaterial data-imagen=m.imagenUrl || m.icono data-sin-foto=m.imagenUrl ? false : '' data-requiere-color=m.requiereColor ? '' : false)= `${m.nombre} · código ${m.codigoMaterial}`
                         span(class="select-icon")
                             i(class="fi-rr-chevron-double-down")
                     p#error-li-material(class="label-error text-xs hidden")
@@ -72,6 +72,13 @@ mixin modalInsumoOrden(materiales, colores, altaInsumo, presentaciones)
                     div#li-colores-chips(class="flex flex-wrap items-center gap-2 min-h-[2rem]")
                         span#li-colores-vacio(class="text-xs text-slate-400 italic") Sin color específico
                     p(class="helper-text") Solo colores simples del catálogo — un combinado se compra como dos insumos.
+                    //- Un insumo que se pide por color (toda tela, y los que ya se compraron con
+                    //- color: helpers/ordenesCompra.js materialesQuePidenColor) no deja escribir
+                    //- cantidad ni valor hasta elegir el color. El servidor lo exige igual.
+                    p#li-aviso-color(class="hidden items-center gap-1.5 text-xs font-semibold text-gh-primaryHover")
+                        i(class="fi fi-rr-palette text-[11px]")
+                        | Este insumo se pide por color: elige el color para escribir cantidad y valor.
+                    p#error-li-color(class="label-error text-xs hidden")
 
                 //- Sin color o con uno solo: una sola cantidad/valor.
                 div#li-cantidad-valor-simple(class="grid grid-cols-12 gap-4")

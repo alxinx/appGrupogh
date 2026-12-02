@@ -1,15 +1,66 @@
+import { QueryTypes } from 'sequelize';
 import db from '../config/bd.js';
 import {
     OrdenesCompra, DetallesOrdenCompra, DespachoProveedor, DespachoProveedorRollo, DespachoProveedorEstado, OrdenesCompraHistorial
 } from '../models/index.js';
 import { errorPublico } from './helpers.js';
+import { siguienteNumero } from './secuencias.js';
+import { codigoEtiquetaRollo } from './etiquetaCodigo.js';
 import { dec, a4 } from './unidadesInsumo.js';
-import { esTelaPorRollo } from './rollosTela.js';
 
 // Despacho que el proveedor declara en el portal (entrega 2, CLAUDE.md §6.3). Única copia de
 // las reglas: el navegador recibe LIMITES_DESPACHO y valida con lo mismo mientras se escribe,
 // pero lo que cuenta es esto, que corre en cada guardado y en el envío. Nada de lo declarado
 // toca el inventario: es lo que el proveedor DICE que manda; GH pesa y mide al recibir.
+
+/**
+ * El operador quitó o reemplazó líneas de una orden que el proveedor tiene abierta en el
+ * portal. Los rollos que el proveedor ya guardó en su BORRADOR de esas líneas no se pierden
+ * si la tela sigue en la orden (mismo insumo, color y presentación: editar una línea es
+ * quitarla y agregarla de nuevo): pasan a la línea nueva. Si la tela ya no está, se
+ * descartan y se devuelve cuáles, para el historial y el aviso al proveedor.
+ * Un rollo de un despacho YA ENVIADO no se mueve ni se borra: esa línea no se puede quitar.
+ * Corre dentro de la transacción del llamador, con las líneas nuevas ya creadas y ANTES de
+ * borrar las viejas (la llave foránea de los rollos lo exige).
+ */
+export async function reubicarRollosBorrador({ idOrdenCompra, idsQuitadas, transaction }) {
+    if (!idsQuitadas.length) return { movidos: 0, descartados: [] };
+    const rollos = await DespachoProveedorRollo.findAll({
+        where: { idDetalleOrdenCompra: idsQuitadas },
+        include: [{ model: DespachoProveedor, as: 'despacho', attributes: ['estado', 'idOrdenCompra'], where: { idOrdenCompra } }],
+        transaction
+    });
+    if (rollos.some(r => r.despacho.estado !== 'borrador')) {
+        throw errorPublico('El proveedor ya envió rollos de un insumo que quitaste o cambiaste: ese insumo ya no se puede modificar.', 409);
+    }
+    if (!rollos.length) return { movidos: 0, descartados: [] };
+
+    const lineas = await DetallesOrdenCompra.findAll({
+        where: { idOrdenCompra },
+        include: [{ association: 'material', attributes: ['tipo', 'unidadConsumo'] }, { association: 'color', attributes: ['valor'] }],
+        transaction
+    });
+    const clave = (l) => `${l.idMaterial}|${l.idAtributoColor ?? ''}|${l.unidadCompra ?? ''}`;
+    const destinos = new Map(lineas
+        .filter(l => !idsQuitadas.includes(l.idDetalleOrdenCompra) && seDeclaraEnPortal(l.material))
+        .map(l => [clave(l), l.idDetalleOrdenCompra]));
+
+    let movidos = 0;
+    const descartados = [];
+    for (const vieja of lineas.filter(l => idsQuitadas.includes(l.idDetalleOrdenCompra))) {
+        const ids = rollos.filter(r => r.idDetalleOrdenCompra === vieja.idDetalleOrdenCompra).map(r => r.idRolloDeclarado);
+        if (!ids.length) continue;
+        const destino = destinos.get(clave(vieja));
+        if (destino) {
+            await DespachoProveedorRollo.update({ idDetalleOrdenCompra: destino }, { where: { idRolloDeclarado: ids }, transaction });
+            movidos += ids.length;
+        } else {
+            await DespachoProveedorRollo.destroy({ where: { idRolloDeclarado: ids }, transaction });
+            descartados.push({ material: vieja.nombreMaterial, color: vieja.color?.valor || null, rollos: ids.length });
+        }
+    }
+    return { movidos, descartados };
+}
 
 export const LIMITES_DESPACHO = {
     maxRollos: 500,          // por despacho
@@ -18,6 +69,8 @@ export const LIMITES_DESPACHO = {
     maxMetros: 2000,
     decimalesMetros: 2,
     maxCodigo: 40,
+    maxValorKg: 999999,      // $ por kilo; más que esto es un error de dedo
+    decimalesValor: 2,
     minFirma: 3,
     maxFirma: 120
 };
@@ -29,6 +82,18 @@ const RE_FIRMA = /^[\p{L}][\p{L} '.-]*$/u;
 const limpiar = (v) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, '').trim() : '');
 
 /** Un número positivo con a lo sumo `decimales`, como string normalizado, o un mensaje de error. */
+/**
+ * Valor en pesos como lo escribe una persona en Colombia: "18.500", "$ 18.500", "18500",
+ * "18.500,50". El punto con tres cifras detrás es de miles; la coma, de decimales.
+ */
+function valorEnPesos(valor) {
+    if (typeof valor === 'number' && Number.isFinite(valor)) return String(valor);
+    let t = limpiar(valor).replace(/\$/g, '').replace(/\s/g, '');
+    if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)) t = t.replace(/\./g, '').replace(',', '.');
+    else if (/^\d+,\d+$/.test(t)) t = t.replace(',', '.');
+    return t;
+}
+
 function numeroPositivo(valor, { maximo, decimales, nombre }) {
     let texto = typeof valor === 'number' && Number.isFinite(valor) ? String(valor) : limpiar(valor);
     if (/^\d+,\d+$/.test(texto)) texto = texto.replace(',', '.');   // "25,1": la coma decimal de Colombia
@@ -41,7 +106,51 @@ function numeroPositivo(valor, { maximo, decimales, nombre }) {
 }
 
 /** Las líneas de la orden en las que el proveedor puede declarar rollos: las telas. */
-export const lineasDeclarables = (detalles) => detalles.filter(d => esTelaPorRollo(d.material));
+/**
+ * Qué se declara rollo por rollo en el portal (decidido con el dueño el 2026-11-26): toda
+ * MATERIA PRIMA —las telas que se gastan en cm, las que se compran por kilo (Rib, Burda…) y
+ * Blonda—. Los insumos (argollas, cierres, elásticos) solo se muestran. No es la regla del
+ * inventario de rollos (esTelaPorRollo, helpers/rollosTela.js), que sigue siendo solo telas en cm.
+ */
+export const seDeclaraEnPortal = (material) => material?.tipo === 'materia_prima';
+
+export const lineasDeclarables = (detalles) => detalles.filter(d => seDeclaraEnPortal(d.material));
+
+/**
+ * Cuántos rollos se pidieron de una línea, si se pidió POR ROLLOS (decidido con el dueño el
+ * 2026-11-26: el proveedor no agrega rollos, los pone el operador en la orden). Una línea
+ * pedida por kilo o por metro no dice cuántos rollos son: null, sin tope.
+ */
+export const rollosPedidos = (detalle) => (detalle.unidadCompra === 'rollo' ? Math.floor(Number(detalle.cantidad)) : null);
+
+/** Rollos ya enviados por línea en despachos anteriores: Map idDetalleOrdenCompra → n. */
+export async function rollosEnviadosPorLinea(idOrdenCompra, transaction) {
+    const filas = await DespachoProveedorRollo.findAll({
+        attributes: ['idDetalleOrdenCompra', [db.fn('COUNT', db.col('idRolloDeclarado')), 'n']],
+        include: [{ model: DespachoProveedor, as: 'despacho', attributes: [], where: { idOrdenCompra, estado: 'enviado' } }],
+        group: ['idDetalleOrdenCompra'], raw: true, transaction
+    });
+    return new Map(filas.map(f => [f.idDetalleOrdenCompra, Number(f.n)]));
+}
+
+/** Los rollos de una línea que pasan de lo pedido (menos lo ya enviado). [] si no sobra ninguno. */
+function rollosQueSobran(rollos, declarables, enviados) {
+    const errores = [];
+    const contados = new Map();
+    rollos.forEach((r, indice) => {
+        const linea = declarables.find(d => d.idDetalleOrdenCompra === r.idDetalleOrdenCompra);
+        const pedidos = linea && rollosPedidos(linea);
+        if (pedidos === null || pedidos === undefined) return;
+        const cupo = Math.max(0, pedidos - (enviados.get(r.idDetalleOrdenCompra) || 0));
+        const n = (contados.get(r.idDetalleOrdenCompra) || 0) + 1;
+        contados.set(r.idDetalleOrdenCompra, n);
+        if (n > cupo) {
+            const ya = enviados.get(r.idDetalleOrdenCompra) || 0;
+            errores.push({ indice, campo: 'pesoKg', mensaje: `La orden pide ${pedidos} rollo${pedidos === 1 ? '' : 's'} de esta tela${ya ? ` y ya enviaste ${ya}` : ''}: este sobra.` });
+        }
+    });
+    return errores;
+}
 
 /**
  * Valida los rollos que manda el navegador (o salen del Excel). `rollos` es
@@ -49,7 +158,7 @@ export const lineasDeclarables = (detalles) => detalles.filter(d => esTelaPorRol
  * lista de { indice, campo, mensaje } para pintarla en la fila exacta; `rollos` sale
  * normalizado solo si no hubo ningún error.
  */
-export function validarRollosDeclarados(rollos, declarables) {
+export function validarRollosDeclarados(rollos, declarables, { enviados = new Map() } = {}) {
     const errores = [];
     if (!Array.isArray(rollos)) return { errores: [{ indice: null, campo: null, mensaje: 'No llegaron los rollos.' }], rollos: [] };
     if (rollos.length > LIMITES_DESPACHO.maxRollos) {
@@ -75,6 +184,14 @@ export function validarRollosDeclarados(rollos, declarables) {
             else metrajeCm = a4(dec(metros.valor).times(100));
         }
 
+        // Valor por kilo: opcional. Es lo que el proveedor dice que cobra; no toca la orden.
+        let valorKg = null;
+        if (fila.valorKg !== undefined && fila.valorKg !== null && limpiar(String(fila.valorKg)) !== '') {
+            const v = numeroPositivo(valorEnPesos(fila.valorKg), { maximo: LIMITES_DESPACHO.maxValorKg, decimales: LIMITES_DESPACHO.decimalesValor, nombre: 'el valor por kilo' });
+            if (v.error) errores.push({ indice, campo: 'valorKg', mensaje: v.error });
+            else valorKg = v.valor;
+        }
+
         let codigo = null;
         const codigoTexto = limpiar(fila.codigo == null ? '' : String(fila.codigo));
         if (codigoTexto) {
@@ -86,9 +203,11 @@ export function validarRollosDeclarados(rollos, declarables) {
                 else { codigos.set(clave, indice); codigo = codigoTexto; }
             }
         }
-        return { idDetalleOrdenCompra: idLinea, pesoKg: peso.valor, metrajeCm, codigoProveedor: codigo };
+        return { idDetalleOrdenCompra: idLinea, pesoKg: peso.valor, valorKg, metrajeCm, codigoProveedor: codigo };
     });
 
+    // Una línea pedida por rollos no recibe más de los que pidió el operador.
+    if (!errores.length) errores.push(...rollosQueSobran(limpios, declarables, enviados));
     return errores.length ? { errores, rollos: [] } : { errores, rollos: limpios };
 }
 
@@ -130,8 +249,9 @@ export async function guardarBorradorDespacho({ idOrdenCompra, rollos, origen = 
     const orden = await ordenParaDespacho(idOrdenCompra, transaction);
     if (!orden || (validarOrden && validarOrden(orden))) throw errorPublico('Este pedido ya no admite cambios.', 409);
 
-    const { errores, rollos: limpios } = validarRollosDeclarados(rollos, lineasDeclarables(orden.detalles));
-    if (errores.length) throw Object.assign(errorPublico('Revisa los rollos marcados.', 422), { errores });
+    const enviados = await rollosEnviadosPorLinea(idOrdenCompra, transaction);
+    const { errores, rollos: limpios } = validarRollosDeclarados(rollos, lineasDeclarables(orden.detalles), { enviados });
+    if (errores.length) throw Object.assign(errorPublico(errores.find(e => e.indice === null)?.mensaje || errores.find(e => /sobra/.test(e.mensaje))?.mensaje || 'Revisa los rollos marcados.', 422), { errores });
 
     let despacho = await DespachoProveedor.findOne({ where: { idOrdenCompra, estado: 'borrador' }, transaction, lock: transaction.LOCK.UPDATE });
     if (!despacho) {
@@ -163,6 +283,19 @@ export async function guardarBorradorDespacho({ idOrdenCompra, rollos, origen = 
  * 'confirmada' (el proveedor confirmó qué manda) y queda en su historial a nombre del
  * proveedor. Devuelve lo necesario para el correo y el aviso al panel.
  */
+/**
+ * Reserva el código definitivo (R-N, secuencia 'rollo_tela', la de INSUMOS_ROLLOS) de cada
+ * rollo declarado que todavía no lo tiene, en el orden de `ids`. Con ese código el operador
+ * imprime la etiqueta antes de recibir, y al recibir el rollo nace con él.
+ */
+export async function reservarCodigosRollos(ids, transaction) {
+    if (!transaction) throw new Error('reservarCodigosRollos: va dentro de una transacción');
+    for (const id of ids) {
+        const n = await siguienteNumero('rollo_tela', transaction);
+        await DespachoProveedorRollo.update({ codigoRollo: `R-${n}` }, { where: { idRolloDeclarado: id, codigoRollo: null }, transaction });
+    }
+}
+
 export async function enviarDespacho({ idOrdenCompra, firmadoPor, confirmo, razonSocial, ip, navegador, transaction, validarOrden }) {
     if (confirmo !== true) throw Object.assign(errorPublico('Marca la casilla para confirmar los datos.', 422), { errores: [{ campo: 'confirmo', mensaje: 'Confirma que los datos son correctos.' }] });
     const firma = validarFirma(firmadoPor);
@@ -177,6 +310,9 @@ export async function enviarDespacho({ idOrdenCompra, firmadoPor, confirmo, razo
         transaction, lock: transaction.LOCK.UPDATE
     });
     if (!despacho?.rollos?.length) throw errorPublico('Todavía no has registrado ningún rollo.', 409);
+    // El operador pudo bajar la cantidad después de que el proveedor guardó: se revisa otra vez.
+    const sobran = rollosQueSobran(despacho.rollos, lineasDeclarables(orden.detalles), await rollosEnviadosPorLinea(idOrdenCompra, transaction));
+    if (sobran.length) throw errorPublico(`${sobran[0].mensaje.replace(': este sobra.', '')}. Revisa tus rollos antes de enviar.`, 409);
 
     const ahora = new Date();
     const [filas] = await DespachoProveedor.update(
@@ -184,6 +320,10 @@ export async function enviarDespacho({ idOrdenCompra, firmadoPor, confirmo, razo
         { where: { idDespacho: despacho.idDespacho, estado: 'borrador' }, transaction }
     );
     if (!filas) throw errorPublico('Este despacho ya se envió.', 409);
+
+    // Cada rollo enviado toma su código de bodega (la etiqueta se imprime antes de que llegue).
+    const enOrden = [...despacho.rollos].sort((a, b) => a.idDetalleOrdenCompra - b.idDetalleOrdenCompra || a.consecutivo - b.consecutivo);
+    await reservarCodigosRollos(enOrden.map(r => r.idRolloDeclarado), transaction);
 
     const resumen = resumenRollos(despacho.rollos);
     await DespachoProveedorEstado.create({
@@ -206,14 +346,53 @@ export async function enviarDespacho({ idOrdenCompra, firmadoPor, confirmo, razo
     return { numero: despacho.numero, firmadoPor: firma.valor, enviadoEn: ahora, resumen, numeroOrden: orden.numeroOrden };
 }
 
+// ── Etiquetas de los rollos declarados ───────────────────────────────────────────────────
+
+export const ETIQUETAS_DESPACHO_MAX = 300;
+
+/**
+ * Los rollos declarados de una orden que ya tienen código (despachos enviados), para su
+ * etiqueta: todos, o solo `ids` en ese orden. Una sola consulta (CLAUDE.md §7).
+ */
+export async function datosEtiquetasDespacho(idOrdenCompra, ids = []) {
+    const filtro = [...new Set(ids.map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, ETIQUETAS_DESPACHO_MAX);
+    const filas = await db.query(`
+        SELECT r.idRolloDeclarado, r.codigoRollo, r.consecutivo, r.pesoKg, d.numero numeroDespacho,
+               l.nombreMaterial material, a.valor color, o.numeroOrden
+        FROM DESPACHOS_PROVEEDOR_ROLLOS r
+        JOIN DESPACHOS_PROVEEDOR d ON d.idDespacho = r.idDespacho
+        JOIN DETALLES_ORDEN_COMPRA l ON l.idDetalleOrdenCompra = r.idDetalleOrdenCompra
+        JOIN ORDENES_COMPRA o ON o.idOrdenCompra = d.idOrdenCompra
+        LEFT JOIN ATRIBUTOS a ON a.idAtributo = l.idAtributoColor
+        WHERE d.idOrdenCompra = :idOrdenCompra AND d.estado = 'enviado' AND r.codigoRollo IS NOT NULL
+              ${filtro.length ? 'AND r.idRolloDeclarado IN (:ids)' : ''}
+        ORDER BY d.numero, r.idDetalleOrdenCompra, r.consecutivo
+        LIMIT ${ETIQUETAS_DESPACHO_MAX}`,
+        { replacements: { idOrdenCompra, ids: filtro }, type: QueryTypes.SELECT });
+    if (!filtro.length) return filas;
+    const porId = new Map(filas.map(f => [f.idRolloDeclarado, f]));
+    return filtro.map(id => porId.get(id)).filter(Boolean);
+}
+
+/** Texto de la etiqueta de un rollo declarado: código y color, tela y peso declarado, orden. */
+export const lineasEtiquetaDeclarado = (f) => {
+    const codigo = codigoEtiquetaRollo(f.codigoRollo, f.numeroOrden);
+    return [
+        { texto: f.color ? `${codigo} · ${f.color}` : codigo, tamano: 8.5, negrita: true, alto: 10, recortar: true },
+        { texto: `${f.material} · ${Number(f.pesoKg).toLocaleString('es-CO', { maximumFractionDigits: 3 })} kg`, tamano: 7, alto: 9, recortar: true },
+        { texto: `Despacho ${f.numeroDespacho} · Rollo ${f.consecutivo}`, tamano: 6.5, alto: 8, recortar: true }
+    ];
+};
+
 const numero = (d) => (d === null || d === undefined ? null : Number(d));
 
 /**
  * Los despachos de una orden, para el portal y el panel, en dos consultas.
  * { borrador: { numero, rollos } | null, enviados: [{ numero, firmadoPor, enviadoEn, rollos }] }.
- * Cada rollo: { idLinea, consecutivo, pesoKg, metros, codigo }.
+ * Cada rollo: { idLinea, consecutivo, pesoKg, metros, codigo, valorKg }; con `paraPanel`, además
+ * idRolloDeclarado y codigoRollo (el código de bodega reservado).
  */
-export async function despachosDeOrden(idOrdenCompra) {
+export async function despachosDeOrden(idOrdenCompra, { paraPanel = false } = {}) {
     const despachos = await DespachoProveedor.findAll({
         where: { idOrdenCompra },
         include: [{ model: DespachoProveedorRollo, as: 'rollos' }],
@@ -224,11 +403,14 @@ export async function despachosDeOrden(idOrdenCompra) {
         firmadoPor: d.firmadoPor,
         enviadoEn: d.enviadoEn,
         rollos: d.rollos.map(r => ({
+            // El id y el código de bodega son del panel (etiquetas): el portal no los recibe.
+            ...(paraPanel ? { idRolloDeclarado: r.idRolloDeclarado, codigoRollo: r.codigoRollo } : {}),
             idLinea: r.idDetalleOrdenCompra,
             consecutivo: r.consecutivo,
             pesoKg: numero(r.pesoKg),
             metros: r.metrajeCm === null ? null : Number(dec(r.metrajeCm).div(100).toFixed(2)),
-            codigo: r.codigoProveedor
+            codigo: r.codigoProveedor,
+            valorKg: r.valorKg === null ? null : Number(r.valorKg)
         }))
     });
     const borrador = despachos.find(d => d.estado === 'borrador');

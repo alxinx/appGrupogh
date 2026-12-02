@@ -22,10 +22,18 @@ const DespachoProveedorRollo = db.define('DESPACHOS_PROVEEDOR_ROLLOS', {
     },
     // 1, 2, 3… dentro de la línea: "Rollo 3 de Mallatex Negro".
     consecutivo: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
+    // Código definitivo del rollo en bodega (R-N, la misma secuencia de INSUMOS_ROLLOS), que se
+    // reserva cuando el proveedor envía el despacho: el operador imprime la etiqueta antes de
+    // que llegue, y al recibir el rollo nace con ese código (helpers/despachosProveedor.js
+    // reservarCodigosRollos, recibirEnTransaccion). NULL mientras el despacho es borrador.
+    codigoRollo: { type: DataTypes.STRING(20), allowNull: true, unique: true },
     pesoKg: { type: DataTypes.DECIMAL(10, 3), allowNull: false },
     // En cm, como INSUMOS_ROLLOS. El proveedor lo escribe en metros.
     metrajeCm: { type: DataTypes.DECIMAL(15, 4), allowNull: true },
-    codigoProveedor: { type: DataTypes.STRING(40), allowNull: true }
+    codigoProveedor: { type: DataTypes.STRING(40), allowNull: true },
+    // Lo que el proveedor dice que cobra por kilo de ESTE rollo (opcional, 2026-11-26). Es un
+    // dato declarado para comparar al recibir: no cambia el precio ni el total de la orden.
+    valorKg: { type: DataTypes.DECIMAL(15, 2), allowNull: true }
 }, {
     tableName: 'DESPACHOS_PROVEEDOR_ROLLOS',
     timestamps: true

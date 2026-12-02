@@ -150,7 +150,7 @@ form#form-nuevo-cliente(method="post" enctype="multipart/form-data" class="col-s
                 div(class="col-span-12 md:col-span-3")
                     label.label Fecha RUT
                         - const fechaRut = modoEdicion && tributario && tributario.fecha_rut ? String(tributario.fecha_rut).slice(0,10) : ''
-                        input.field-text(type="date" name="fecha_rut" value= fechaRut)
+                        input.field-text(type="text" data-fecha name="fecha_rut" value= fechaRut)
 
                 //- ── Sección: Ubicación ───────────────────────────────────────
                 div(class="col-span-12 -mx-6 pb-3 border-b border-gray-100 mt-2")

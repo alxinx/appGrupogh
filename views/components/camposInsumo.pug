@@ -8,17 +8,18 @@
 //- opts.tiposInsumo, opts.unidadesCompra, opts.unidadesConsumo, opts.limites
 mixin camposInsumo(opts)
     - const m = opts.material || null
-    //- ¿Es variante de otro material? Dos botones de modo.
+    //- ¿Es variante de otro material? Dos botones de modo. Material base es el principal:
+    //- el alta arranca ahí (formularioInsumo.js), variante es la opción secundaria.
     div(class="flex gap-2")
-        button#btn-modo-base(type="button" class="btn btn-secondary flex-1 justify-center gap-1.5")
-            i(class="fi fi-rr-hashtag")
+        button#btn-modo-base(type="button" class="btn btn-danger flex-1 justify-center gap-1.5")
+            i(class="fi fi-rr-cube")
             | Material base
-        button#btn-modo-variante(type="button" class="btn btn-danger flex-1 justify-center gap-1.5")
+        button#btn-modo-variante(type="button" class="btn btn-secondary flex-1 justify-center gap-1.5")
             i(class="fi fi-rr-diagram-project")
             | Variante de otro
 
     //- Panel VARIANTE: aparece antes del nombre cuando está activo
-    div#panel-codigo-variante(class="grid grid-cols-12 gap-4 items-end")
+    div#panel-codigo-variante(class="hidden grid grid-cols-12 gap-4 items-end")
         div(class="col-span-5 flex flex-col gap-1")
             label(class="label label-required" for="grupoMaterial") Material base
             div(class="select-wrapper")
@@ -39,7 +40,7 @@ mixin camposInsumo(opts)
     //- Grid código + nombre: base=[código col-3 | nombre col-9],
     //- variante=panel-base oculto y nombre arranca desde col-1 en 9 cols.
     div(class="grid grid-cols-12 gap-4 items-start")
-        div#panel-codigo-base(class="col-span-3 hidden flex flex-col gap-1")
+        div#panel-codigo-base(class="col-span-3 flex flex-col gap-1")
             label(class="label label-required" for="codigoMaterial") Código DXF
             input#codigoMaterial.field-text(name="codigoMaterial" type="text" inputmode="numeric" autocomplete="off" placeholder="1" maxlength="10" value=m ? m.codigoMaterial : undefined)
         div(class="col-span-9 flex flex-col gap-1")

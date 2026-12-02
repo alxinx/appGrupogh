@@ -1,8 +1,8 @@
 import dotenv from 'dotenv';
-import { PORTAL_URL, NOMBRE_EMPRESA } from '../config/marca.js';
+import { PORTAL_URL, OPERADOR_URL, NOMBRE_EMPRESA } from '../config/marca.js';
 import { plantillaMarca, ICONO_CORREO, filaCorreo, tarjetaCorreo, datosCorreo, parrafoCorreo, botonCorreo } from './plantillaCorreo.js';
 import { escaparHtml } from '../src/js/escaparHtml.js';
-import { enviarCorreoSes, REMITENTE_EMPLEADOS } from './emailSes.js';
+import { enviarCorreoSes, destinoCorreoPrueba, REMITENTE_EMPLEADOS } from './emailSes.js';
 dotenv.config();
 
 // Bienvenida a un empleado nuevo: sus credenciales de acceso y su código de vendedor.
@@ -12,16 +12,39 @@ dotenv.config();
 // Devuelve true/false y nunca lanza: en adminControllers.js se llama sin await (el alta
 // del empleado ya está confirmada cuando esto corre), y una promesa rechazada ahí era una
 // unhandled rejection.
-const mailWelcomeEmployer = async (datos) => {
-    const { emailEmpleado, PrimerNombre, codigoEmpleado } = datos;
+// Lo que cambia según por dónde entra la persona. El operador de corte (rol OPERADOR) tiene
+// su propio portal, operador.grupogh.co (config/marca.js OPERADOR_URL); el resto entra por
+// el portal de siempre.
+const ACCESO_POR_ROL = {
+    OPERADOR: {
+        url: `${OPERADOR_URL}/`,
+        boton: 'Ingresar al portal del operador',
+        etiquetaCodigo: 'Código de empleado',
+        usoCodigo: 'con él quedan registrados los trabajos que haces',
+        // El portal del operador todavía no tiene menú para cambiarla.
+        avisoContrasena: false,
+        // En local, CORREO_PRUEBA_OPERADORES recibe estos correos (nunca en producción).
+        buzonPrueba: 'CORREO_PRUEBA_OPERADORES'
+    }
+};
+const ACCESO_PORTAL = {
+    url: `${PORTAL_URL}/`,
+    boton: 'Acceder a mi portal',
+    etiquetaCodigo: 'Código de vendedor',
+    usoCodigo: 'con él se registran tus ventas y traslados',
+    avisoContrasena: true
+};
 
-    const url = `${PORTAL_URL}/`;
+const mailWelcomeEmployer = async (datos) => {
+    const { emailEmpleado, PrimerNombre, codigoEmpleado, rol } = datos;
+    const acceso = (rol && Object.hasOwn(ACCESO_POR_ROL, rol)) ? ACCESO_POR_ROL[rol] : ACCESO_PORTAL;
+    const { url } = acceso;
 
     const texto = `Hola ${PrimerNombre}, te damos la bienvenida a ${NOMBRE_EMPRESA}.\n\n`
         + `Usuario: ${emailEmpleado}\n`
         + `Contraseña: tu número de identidad\n`
-        + `Código de vendedor: ${codigoEmpleado}\n\n`
-        + `Tu código es personal e intransferible: con él se registran tus ventas y traslados.\n`
+        + `${acceso.etiquetaCodigo}: ${codigoEmpleado}\n\n`
+        + `Tu código es personal e intransferible: ${acceso.usoCodigo}.\n`
         + `Ingresa en ${url}`;
 
     // Diseño de marca (plantillaMarca, el de la confirmación de pedido). El logo lo pone la
@@ -32,11 +55,11 @@ const mailWelcomeEmployer = async (datos) => {
             html: datosCorreo([
                 ['Usuario', escaparHtml(emailEmpleado)],
                 ['Contraseña', 'Tu número de identidad'],
-                ['Código de vendedor', `<span style="color:#E24C95;font-size:16px;">${escaparHtml(codigoEmpleado)}</span>`]
+                [acceso.etiquetaCodigo, `<span style="color:#E24C95;font-size:16px;">${escaparHtml(codigoEmpleado)}</span>`]
             ])
         })),
-        filaCorreo(parrafoCorreo('Tu código es <strong>personal e intransferible</strong>: con él se registran tus ventas y traslados. Cuando entres, cambia tu contraseña en el menú → <strong>Cambiar contraseña</strong>.')),
-        filaCorreo(botonCorreo(url, 'Acceder a mi portal'), { arriba: 24 })
+        filaCorreo(parrafoCorreo(`Tu código es <strong>personal e intransferible</strong>: ${acceso.usoCodigo}.${acceso.avisoContrasena ? ' Cuando entres, cambia tu contraseña en el menú → <strong>Cambiar contraseña</strong>.' : ''}`)),
+        filaCorreo(botonCorreo(url, acceso.boton), { arriba: 24 })
     ].join('');
 
     const html = plantillaMarca({
@@ -50,7 +73,8 @@ const mailWelcomeEmployer = async (datos) => {
 
     return enviarCorreoSes({
         remitente: REMITENTE_EMPLEADOS,
-        destinatario: emailEmpleado,
+        // El usuario que muestra el correo sigue siendo el real: es con el que se entra.
+        destinatario: acceso.buzonPrueba ? destinoCorreoPrueba(acceso.buzonPrueba, emailEmpleado) : emailEmpleado,
         asunto: `Bienvenido ${PrimerNombre} a nuestra familia`,
         texto,
         html,

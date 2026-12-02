@@ -22,11 +22,11 @@ const nuevaTela = (reposoHoras = 48) => Material.create({
     codigoMaterial: String(++codigo), nombre: `Tela ${codigo}`, tipo: 'materia_prima', unidadCompra: 'rollo', unidadConsumo: 'cm', reposoHoras
 });
 // Una compra de tela con estos rollos (en metros), como la recepción.
-const comprarRollos = (material, metros, costoUnitario = 50) => db.transaction(async (transaction) => {
+const comprarRollos = (material, metros, costoUnitario = 50, codigos = []) => db.transaction(async (transaction) => {
     const metrajesCm = metrajesDesdeMetros(metros);
     const total = metrajesCm.reduce((s, m) => s.plus(m), metrajesCm[0].minus(metrajesCm[0]));
     const capa = await registrarEntrada({ idMaterial: material.idMaterial, cantidad: total, costoUnitario, actor: ACTOR, transaction });
-    return crearRollos({ capa, metrajesCm, actor: ACTOR, transaction });
+    return crearRollos({ capa, metrajesCm, codigos, actor: ACTOR, transaction });
 });
 const enTx = (fn) => db.transaction((transaction) => fn(transaction));
 
@@ -144,4 +144,13 @@ test('la bitácora de rollos no se edita ni se borra', async () => {
     const fila = await InsumoRolloEstado.findOne();
     await assert.rejects(() => db.query('UPDATE INSUMOS_ROLLOS_ESTADOS SET motivo = "x" WHERE idRegistro = :id', { replacements: { id: fila.idRegistro } }), /append-only/);
     await assert.rejects(() => db.query('DELETE FROM INSUMOS_ROLLOS_ESTADOS WHERE idRegistro = :id', { replacements: { id: fila.idRegistro } }), /append-only/);
+});
+
+test('un rollo que llega con su etiqueta impresa nace con ese código; el que no, toma uno nuevo', async () => {
+    const tela = await nuevaTela();
+    const reservado = `R-${900000 + (Date.now() % 99999)}`;
+    const rollos = await comprarRollos(tela, ['100', '120'], 50, [reservado]);
+    assert.equal(rollos[0].codigoRollo, reservado);
+    assert.match(rollos[1].codigoRollo, /^R-\d+$/);
+    assert.notEqual(rollos[1].codigoRollo, reservado);
 });

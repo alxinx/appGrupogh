@@ -1,4 +1,4 @@
-import { Op, UniqueConstraintError } from 'sequelize';
+import { Op, QueryTypes, UniqueConstraintError } from 'sequelize';
 import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
 import path from 'path';
@@ -18,12 +18,15 @@ import { errorPublico } from '../helpers/helpers.js';
 import { dec, a4, convertirRecepcion, factorFijo, UNIDAD_CONSUMO_CORTA, UNIDADES_CONSUMO, CONVERSIONES_FIJAS } from '../helpers/unidadesInsumo.js';
 import { registrarEntrada, recordarPresentacion, presentacionesRecordadas, actorDelPanel } from '../helpers/inventarioInsumos.js';
 import { crearRollos, esTelaPorRollo } from '../helpers/rollosTela.js';
-import { estadoPortalDeOrden, MOTIVO_REVOCACION_MAX, DIAS_VIGENCIA_ENLACE } from '../helpers/portalProveedor.js';
-import { despachosDeOrden, totalesPorLinea } from '../helpers/despachosProveedor.js';
+import { estadoPortalDeOrden, crearEnlacePedido, avisarPortal, MOTIVO_REVOCACION_MAX, DIAS_VIGENCIA_ENLACE } from '../helpers/portalProveedor.js';
+import { enviarCorreoDelEnlace } from '../helpers/mailPedidoProveedor.js';
+import { despachosDeOrden, totalesPorLinea, reubicarRollosBorrador, datosEtiquetasDespacho, lineasEtiquetaDeclarado, seDeclaraEnPortal } from '../helpers/despachosProveedor.js';
+import { nuevoDocEtiquetas, paginaEtiqueta, codigoEtiquetaRollo } from '../helpers/etiquetaCodigo.js';
 import {
     TIPOS_ORDEN, ESTADOS_ORDEN, IVA_PORCENTAJE_DEFECTO, UNIDAD_ETIQUETA_CORTA, coloresSimplesDisponibles, materialesDisponibles,
-    validarLineaOrden, calcularTotalesOrden, validarCabeceraOrden, validarColorNuevo,
-    validarEdicionOrden, permiteEditarLineasOrden, permiteRecibirOrden, validarRecepcionOrden, registrarMovimientoOrden
+    validarLineaOrden, calcularTotalesOrden, validarCabeceraOrden, validarColorNuevo, revisarLineasOrden, mensajeErrorLineas,
+    validarEdicionOrden, permiteEditarLineasOrden, permiteRecibirOrden, validarRecepcionOrden, registrarMovimientoOrden,
+    CAMINO_ORDEN, fechasDelCamino
 } from '../helpers/ordenesCompra.js';
 
 const SECUENCIA_ORDEN = 'orden_compra_insumo';
@@ -44,6 +47,29 @@ const ICONO_ACCION_HISTORIAL = {
     recepcion:  'fi-rr-box-check',
     enlace_proveedor: 'fi-rr-paper-plane',
     despacho_proveedor: 'fi-rr-truck-side'
+};
+
+// Color del punto de cada movimiento en la línea de tiempo del detalle.
+const TONO_ACCION_HISTORIAL = {
+    creacion: 'slate', edicion: 'indigo', conversion: 'amber', recepcion: 'emerald',
+    enlace_proveedor: 'blue', despacho_proveedor: 'emerald'
+};
+// Título corto de cada movimiento; el texto completo (`resumen`) va debajo. El del enlace
+// sale del propio resumen, que arma helpers/portalProveedor.js ("Envió…", "Reenvió…",
+// "Copió…", "Desactivó…").
+const tituloMovimientoOrden = (h) => {
+    if (h.accion === 'enlace_proveedor') {
+        if (h.resumen.startsWith('Reenvió')) return 'Reenvió el enlace del portal';
+        if (h.resumen.startsWith('Copió')) return 'Copió el enlace del portal';
+        if (h.resumen.startsWith('Desactivó')) return 'Desactivó el enlace del portal';
+        return 'Envió el enlace del portal';
+    }
+    if (h.accion === 'despacho_proveedor') {
+        const n = h.resumen.match(/despacho (\d+)/);
+        return n ? `El proveedor envió el despacho ${n[1]}` : 'El proveedor envió su despacho';
+    }
+    if (h.accion === 'creacion') return h.resumen.startsWith('Guardó') ? 'Guardó el borrador' : 'Creó la orden';
+    return { edicion: 'Editó la orden', conversion: 'Convirtió a orden de compra', recepcion: 'Recibió mercancía' }[h.accion] || 'Movimiento';
 };
 
 // Años/meses desde createdAt — lo único "real" que se puede mostrar hoy del historial de
@@ -230,6 +256,10 @@ const validarOrdenCompleta = async (body) => {
         if (errores) erroresLineas.push({ indice: i, errores });
         else lineasValidas.push(datos);
     }
+    // Ya válidas una por una: ahora como conjunto (color obligatorio, sin repetidas).
+    if (!erroresLineas.length && lineasValidas.length) {
+        erroresLineas.push(...await revisarLineasOrden({ nuevas: lineasValidas.map((linea, indice) => ({ indice, linea })) }));
+    }
 
     const errores = { ...(erroresCabecera || {}), ...(erroresLineas.length ? { lineas: erroresLineas } : {}) };
     if (Object.keys(errores).length) return { errores };
@@ -303,7 +333,7 @@ const insertarOrden = async ({ cabecera, lineas, estado, usuario, empleadoAutori
 // igual que el alta de un insumo (solo el permiso de sesión, pIns('CREATE') en la ruta).
 const guardarBorradorOrden = async (req, res) => {
     const { errores, cabecera, lineas } = await validarOrdenCompleta(req.body);
-    if (errores) return res.status(400).json({ success: false, errores, mensaje: 'Revisa los campos marcados.' });
+    if (errores) return res.status(400).json({ success: false, errores, mensaje: mensajeErrorLineas(errores) || 'Revisa los campos marcados.' });
 
     try {
         const ordenes = await db.transaction(async (transaction) =>
@@ -332,9 +362,21 @@ const guardarBorradorOrden = async (req, res) => {
 // `recepcion[i]` = { cantidadLlega, contenido } de la línea i de `lineas`, en el mismo orden.
 const crearOrdenCompra = async (req, res) => {
     const { errores, cabecera, lineas } = await validarOrdenCompleta(req.body);
-    if (errores) return res.status(400).json({ success: false, errores, mensaje: 'Revisa los campos marcados.' });
+    if (errores) return res.status(400).json({ success: false, errores, mensaje: mensajeErrorLineas(errores) || 'Revisa los campos marcados.' });
 
     const recibirAhora = req.body?.recibirAhora === true;
+    // Enviarle la orden al proveedor al crearla (interruptor de la ventana de confirmación).
+    // Solo un booleano de verdad; y solo para una orden de compra que no se recibe en el acto
+    // (una recibida ya no va al portal: motivoSinPortal).
+    const enviarAlProveedor = req.body?.enviarAlProveedor;
+    if (enviarAlProveedor !== undefined && typeof enviarAlProveedor !== 'boolean') {
+        return res.status(400).json({ success: false, mensaje: 'Indica si la orden se envía al proveedor.' });
+    }
+    if (enviarAlProveedor && (cabecera.tipo !== 'orden_compra' || recibirAhora)) {
+        return res.status(400).json({ success: false, mensaje: cabecera.tipo !== 'orden_compra'
+            ? 'Una cotización no se envía al proveedor desde acá.'
+            : 'Una orden que se recibe en el acto no se envía al proveedor.' });
+    }
     if (recibirAhora) {
         if (cabecera.tipo !== 'orden_compra') return res.status(400).json({ success: false, mensaje: 'Una cotización no se recibe: solo una orden de compra.' });
         const puede = await empleadoTienePermiso(req.empleadoVerificado?.idUsuario, 'Insumos', 'administrativo', 'EDIT');
@@ -343,6 +385,7 @@ const crearOrdenCompra = async (req, res) => {
 
     try {
         let rollos = [];   // los que nacieron al recibir, para imprimir sus etiquetas
+        let enlace = null; // el del portal, si se envía al proveedor
         const ordenes = await db.transaction(async (transaction) => {
             const creadas = await insertarOrden({
                 cabecera, lineas, estado: 'enviada',
@@ -361,14 +404,21 @@ const crearOrdenCompra = async (req, res) => {
                 const lineasBody = ids.map((idDetalleOrdenCompra, i) => ({ idDetalleOrdenCompra, ...(recepcion[i] || {}) }));
                 ({ rollos } = await recibirEnTransaccion({ orden, lineasBody, req, transaction }));
             }
+            // En la misma transacción: si el proveedor no puede recibirla (suspendido, sin
+            // correo válido), tampoco se crea la orden y el operador ve el motivo.
+            if (enviarAlProveedor) enlace = await crearEnlacePedido({ idOrdenCompra: creadas[0].idOrdenCompra, usuario: req.usuario, transaction });
             return creadas;
         });
+
+        // Después del commit (CLAUDE.md §9): el correo nunca tumba la orden ya creada.
+        const portal = enlace ? await enviarCorreoDelEnlace({ idOrdenCompra: ordenes[0].idOrdenCompra, enlace }) : null;
         return res.json({
             success: true,
             mensaje: ordenes.length > 1 ? `${ordenes.length} cotizaciones creadas.`
                 : recibirAhora ? 'Orden de compra creada y recibida: entró al inventario.' : 'Orden de compra creada.',
             recibida: recibirAhora,
             rollos,
+            portal: portal && { enviado: portal.enviado, destino: portal.destino, url: portal.url },
             ordenes: ordenes.map(o => ({ idOrdenCompra: o.idOrdenCompra, numeroOrden: o.numeroOrden }))
         });
     } catch (e) {
@@ -432,24 +482,38 @@ const historialComprasJson = async (req, res) => {
         const paginaNum = Math.max(1, parseInt(pagina, 10) || 1);
         const offset = (paginaNum - 1) * limit;
 
-        const where = {};
-        if (estado && ESTADOS_ORDEN.some(e => e.valor === estado)) where.estado = estado;
-        if (tipo && TIPOS_ORDEN.some(t => t.valor === tipo)) where.tipo = tipo;
+        // Búsqueda y tipo filtran todo; el estado solo filtra las filas: los chips de estado
+        // muestran cuántas hay de cada uno con la búsqueda y el tipo puestos.
+        const whereBase = {};
+        if (tipo && TIPOS_ORDEN.some(t => t.valor === tipo)) whereBase.tipo = tipo;
         if (busqueda) {
-            where[Op.or] = [
+            whereBase[Op.or] = [
                 { numeroOrden: { [Op.like]: `%${busqueda}%` } },
                 { '$proveedor.razonSocial$': { [Op.like]: `%${busqueda}%` } }
             ];
         }
+        const where = { ...whereBase };
+        if (estado && ESTADOS_ORDEN.some(e => e.valor === estado)) where.estado = estado;
 
-        const { count, rows } = await OrdenesCompra.findAndCountAll({
-            where,
-            include: [{ model: Provedores, as: 'proveedor', attributes: ['razonSocial'], required: false }],
-            attributes: ['idOrdenCompra', 'numeroOrden', 'tipo', 'estado', 'total', 'origen', 'idGrupoCotizacion', 'empleadoAutorizaNombre', 'createdAt'],
-            order: [['createdAt', 'DESC'], ['idOrdenCompra', 'DESC']],
-            limit, offset,
-            distinct: true
-        });
+        // PROVEDORES también tiene `estado`: la columna va calificada con la tabla.
+        const colEstado = db.col(`${OrdenesCompra.name}.estado`);
+        const [{ count, rows }, porEstado] = await Promise.all([
+            OrdenesCompra.findAndCountAll({
+                where,
+                include: [{ model: Provedores, as: 'proveedor', attributes: ['razonSocial'], required: false }],
+                attributes: ['idOrdenCompra', 'numeroOrden', 'tipo', 'estado', 'total', 'origen', 'idGrupoCotizacion', 'empleadoAutorizaNombre', 'createdAt'],
+                order: [['createdAt', 'DESC'], ['idOrdenCompra', 'DESC']],
+                limit, offset,
+                distinct: true
+            }),
+            OrdenesCompra.findAll({
+                where: whereBase,
+                include: [{ model: Provedores, as: 'proveedor', attributes: [], required: false }],
+                attributes: [[colEstado, 'estado'], [db.fn('COUNT', db.col(`${OrdenesCompra.name}.idOrdenCompra`)), 'n']],
+                group: [colEstado],
+                raw: true
+            })
+        ]);
 
         // Conteo de líneas por orden en una sola consulta agrupada, no un COUNT por cada
         // fila dentro de un map (CLAUDE.md §7).
@@ -483,7 +547,8 @@ const historialComprasJson = async (req, res) => {
             })),
             totalPaginas: Math.max(1, Math.ceil(count / limit)),
             paginaActual: paginaNum,
-            totalRegistros: count
+            totalRegistros: count,
+            conteoPorEstado: Object.fromEntries(porEstado.map(f => [f.estado, Number(f.n)]))
         });
     } catch (e) {
         console.error('ordenesCompraController(historialJson):', e);
@@ -515,6 +580,47 @@ const cargarOrdenParaDetalle = (idOrdenCompra) => OrdenesCompra.findOne({
 // permiteEditarLineasOrden lo permite (helpers/ordenesCompra.js: cotización que no llegó a
 // un estado terminal). El proveedor nunca se toca acá — cambiar a quién se le compró es
 // una orden distinta, no una edición.
+// Conciliación de la orden contra lo que el proveedor declaró en sus despachos enviados: por
+// línea, lo pedido y lo declarado (rollos, kg y cada rollo con su código para la etiqueta).
+// Coincide cuando lo declarado llega a lo pedido en su unidad (rollos o kg); por metro no se
+// puede decir (el proveedor declara kilos), así que esa línea no se califica. Solo informa.
+const conciliarDespachos = (lineas, enviados) => {
+    const rollosPorLinea = new Map();
+    for (const d of enviados) {
+        for (const r of d.rollos) {
+            const lista = rollosPorLinea.get(r.idLinea) || [];
+            lista.push({ ...r, despacho: d.numero });
+            rollosPorLinea.set(r.idLinea, lista);
+        }
+    }
+    const filas = lineas.map(l => {
+        const rollos = rollosPorLinea.get(l.idDetalleOrdenCompra) || [];
+        const kg = rollos.reduce((s, r) => s.plus(dec(r.pesoKg)), dec(0)).toNumber();
+        const declarado = l.unidadCompra === 'rollo' ? rollos.length : l.unidadCompra === 'kg' ? kg : null;
+        const porcentaje = l.declarable && declarado !== null && l.cantidad > 0 ? Math.round((declarado / l.cantidad) * 100) : null;
+        const valoresKg = [...new Set(rollos.map(r => r.valorKg).filter(v => v !== null))];
+        return {
+            ...l, rollos, kg, porcentaje,
+            faltanRollos: l.unidadCompra === 'rollo' && l.declarable ? Math.max(0, l.cantidad - rollos.length) : 0,
+            valorKg: valoresKg.length === 1 ? valoresKg[0] : null,
+            valorKgVaria: valoresKg.length > 1
+        };
+    });
+    const calificadas = filas.filter(f => f.porcentaje !== null);
+    const firmantes = [...new Set(enviados.map(d => d.firmadoPor).filter(Boolean))];
+    return {
+        filas,
+        firmantes,
+        coinciden: calificadas.filter(f => f.porcentaje === 100).length,
+        calificadas: calificadas.length,
+        rollosPedidos: filas.reduce((s, f) => s + (f.unidadCompra === 'rollo' ? f.cantidad : 0), 0),
+        rollosDeclarados: filas.reduce((s, f) => s + f.rollos.length, 0),
+        kgDeclarados: filas.reduce((s, f) => s.plus(dec(f.kg)), dec(0)).toNumber(),
+        faltanRollos: filas.reduce((s, f) => s + f.faltanRollos, 0),
+        conCodigo: filas.reduce((s, f) => s + f.rollos.filter(r => r.codigoRollo).length, 0)
+    };
+};
+
 const verOrdenCompra = async (req, res) => {
     try {
         const orden = await cargarOrdenParaDetalle(req.params.idOrdenCompra);
@@ -548,6 +654,8 @@ const verOrdenCompra = async (req, res) => {
             factorFijo: factorFijo(d.unidadCompra || 'unidad', d.material?.unidadConsumo || 'unidad'),
             // Tela comprada por rollo: la recepción pide los metros de cada rollo.
             porRollo: d.unidadCompra === 'rollo' && esTelaPorRollo(d.material),
+            // Se declara rollo por rollo en el portal (materia prima): entra a la conciliación.
+            declarable: seDeclaraEnPortal(d.material),
             contenidoSugerido: d.contenidoPorPresentacion !== null
                 ? Number(d.contenidoPorPresentacion)
                 : (recordadas[d.idMaterial]?.[d.unidadCompra] !== undefined ? Number(recordadas[d.idMaterial][d.unidadCompra]) : null)
@@ -569,7 +677,10 @@ const verOrdenCompra = async (req, res) => {
             }));
         }
 
-        const permiteLineas = permiteEditarLineasOrden(orden);
+        const permiteLineas = permiteEditarLineasOrden({
+            tipo: orden.tipo, estado: orden.estado,
+            entroAlInventario: (orden.detalles || []).some(d => Number(d.cantidadConsumoRecibida) > 0)
+        });
         const [colores, materiales] = permiteLineas
             ? await Promise.all([coloresSimplesDisponibles(), materialesDisponibles()])
             : [[], []];
@@ -583,6 +694,8 @@ const verOrdenCompra = async (req, res) => {
         const historial = movimientos.map(h => ({
             accion: h.accion,
             icono: ICONO_ACCION_HISTORIAL[h.accion] || 'fi-rr-info',
+            titulo: tituloMovimientoOrden(h),
+            tono: TONO_ACCION_HISTORIAL[h.accion] || 'slate',
             resumen: h.resumen,
             // El empleado que autorizó con su código, si lo hubo; si no (ej. "Guardar
             // borrador", que no lo pide), queda el nombre de quien tenía la sesión — nunca
@@ -591,11 +704,24 @@ const verOrdenCompra = async (req, res) => {
             fecha: new Date(h.createdAt).toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'medium', timeStyle: 'short' })
         }));
 
+        // Los pasos de la orden con la fecha en que llegó a cada uno (cabecera del detalle).
+        const fechasPaso = fechasDelCamino(movimientos, orden.createdAt);
+        const camino = CAMINO_ORDEN.map(valor => ({
+            valor,
+            etiqueta: etiquetaEstado(valor),
+            fecha: fechasPaso[valor]
+                ? new Date(fechasPaso[valor]).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', hour: 'numeric', minute: '2-digit' }).replace(',', ' ·')
+                : null
+        }));
+
         // Portal de proveedores: el enlace vigente y si se puede enviar (helpers/portalProveedor.js).
         const portal = { ...(await estadoPortalDeOrden(orden)), motivoMax: MOTIVO_REVOCACION_MAX, diasVigencia: DIAS_VIGENCIA_ENLACE };
 
         // Lo que el proveedor declaró en el portal, agrupado por línea (helpers/despachosProveedor.js).
-        const { borrador, enviados } = await despachosDeOrden(orden.idOrdenCompra);
+        const { borrador, enviados } = await despachosDeOrden(orden.idOrdenCompra, { paraPanel: true });
+        // Cuántos rollos tiene el proveedor en su borrador por línea: al quitar esa tela se
+        // descartan, y la ventana de guardar lo avisa antes.
+        for (const l of lineas) l.rollosBorrador = borrador?.rollos.filter(r => r.idLinea === l.idDetalleOrdenCompra).length || 0;
         const despachos = {
             rollosEnBorrador: borrador?.rollos.length || 0,
             enviados: enviados.map(d => {
@@ -614,7 +740,15 @@ const verOrdenCompra = async (req, res) => {
             })
         };
 
+        // Recibir: cada rollo de tela lleva el código que se le imprimió del despacho declarado.
+        const reservados = await codigosReservados({ idOrdenCompra: orden.idOrdenCompra });
+        for (const l of lineas) l.codigosRollos = reservados.get(l.idDetalleOrdenCompra) || [];
+
+        const conciliacion = enviados.length ? conciliarDespachos(lineas, enviados) : null;
+
         return res.render('./administrador/produccion/ordenCompraDetalle', {
+            conciliacion,
+            camino,
             portal,
             despachos,
             altaInsumo: permiteLineas ? altaInsumoSiPuede(res) : null,
@@ -670,19 +804,33 @@ const guardarEdicionOrden = async (req, res) => {
     try {
         const ordenActual = await OrdenesCompra.findOne({
             where: { idOrdenCompra: req.params.idOrdenCompra },
-            include: [{ model: DetallesOrdenCompra, as: 'detalles', attributes: ['idDetalleOrdenCompra', 'cantidadConsumoRecibida'] }]
+            include: [{ model: DetallesOrdenCompra, as: 'detalles', attributes: ['idDetalleOrdenCompra', 'cantidadConsumoRecibida', 'idMaterial', 'idAtributoColor', 'unidadCompra', 'caracteristicas'] }]
         });
         if (!ordenActual) return res.status(404).json({ success: false, mensaje: 'Esa orden no existe.' });
+
+        // La pantalla manda el estado en que la abrió. Si cambió mientras tanto (el proveedor
+        // envió su despacho desde el portal, otra pestaña), no se guarda nada encima.
+        const estadoLeido = req.body?.estadoLeido;
+        if (estadoLeido !== undefined && estadoLeido !== ordenActual.estado) {
+            return res.status(409).json({ success: false, mensaje: `La orden cambió mientras la tenías abierta (ahora está en "${etiquetaEstado(ordenActual.estado)}"). Recarga la página para ver cómo quedó.` });
+        }
+        const entroAlInventario = ordenActual.detalles.some(d => Number(d.cantidadConsumoRecibida) > 0);
+        const tocaLineas = (Array.isArray(req.body?.lineasNuevas) && req.body.lineasNuevas.length > 0)
+            || (Array.isArray(req.body?.idsLineasEliminar) && req.body.idsLineasEliminar.length > 0);
+        if (tocaLineas && !permiteEditarLineasOrden({ tipo: ordenActual.tipo, estado: ordenActual.estado, entroAlInventario })) {
+            return res.status(409).json({ success: false, mensaje: 'Esta orden ya avanzó: sus insumos no se pueden cambiar. Recarga la página.' });
+        }
 
         const idsLineasActuales = ordenActual.detalles.map(d => d.idDetalleOrdenCompra);
         const { errores, datos } = await validarEdicionOrden(req.body, {
             tipo: ordenActual.tipo,
             estado: ordenActual.estado,
-            entroAlInventario: ordenActual.detalles.some(d => Number(d.cantidadConsumoRecibida) > 0),
+            entroAlInventario,
             fechaOrden: ordenActual.fechaOrden,
-            idsLineasActuales
+            idsLineasActuales,
+            lineasActuales: ordenActual.detalles.map(d => d.get({ plain: true }))
         });
-        if (errores) return res.status(400).json({ success: false, errores, mensaje: 'Revisa los campos marcados.' });
+        if (errores) return res.status(400).json({ success: false, errores, mensaje: mensajeErrorLineas(errores) || 'Revisa los campos marcados.' });
 
         const totalFinal = idsLineasActuales.length - datos.idsLineasEliminar.length + datos.lineasNuevas.length;
         if (datos.permiteLineas && totalFinal <= 0) {
@@ -691,19 +839,31 @@ const guardarEdicionOrden = async (req, res) => {
 
         const estadoAnterior = ordenActual.estado;
         let totales;
+        let rollosProveedor = { movidos: 0, descartados: [] };
         try {
             await db.transaction(async (transaction) => {
-                if (datos.idsLineasEliminar.length) {
-                    await DetallesOrdenCompra.destroy({
-                        where: { idDetalleOrdenCompra: { [Op.in]: datos.idsLineasEliminar }, idOrdenCompra: ordenActual.idOrdenCompra },
-                        transaction
-                    });
-                }
+                // La orden bloqueada mientras se guarda: el proveedor puede estar guardando o
+                // enviando su despacho en el portal al mismo tiempo (guardarBorradorDespacho y
+                // enviarDespacho la bloquean igual). Si en el medio cambió de estado, no se pisa.
+                const bloqueada = await OrdenesCompra.findByPk(ordenActual.idOrdenCompra, {
+                    attributes: ['idOrdenCompra', 'estado'], transaction, lock: transaction.LOCK.UPDATE
+                });
+                if (bloqueada.estado !== estadoAnterior) throw new Error('CONFLICTO_CONCURRENCIA');
+
+                // Primero las líneas nuevas, después mover o descartar los rollos que el
+                // proveedor ya registró de las que se quitan, y recién ahí borrarlas.
                 if (datos.lineasNuevas.length) {
                     await DetallesOrdenCompra.bulkCreate(
                         datos.lineasNuevas.map(l => ({ ...l, idOrdenCompra: ordenActual.idOrdenCompra })),
                         { transaction }
                     );
+                }
+                if (datos.idsLineasEliminar.length) {
+                    rollosProveedor = await reubicarRollosBorrador({ idOrdenCompra: ordenActual.idOrdenCompra, idsQuitadas: datos.idsLineasEliminar, transaction });
+                    await DetallesOrdenCompra.destroy({
+                        where: { idDetalleOrdenCompra: { [Op.in]: datos.idsLineasEliminar }, idOrdenCompra: ordenActual.idOrdenCompra },
+                        transaction
+                    });
                 }
 
                 // Totales recalculados sobre lo que de verdad quedó en la base, no sobre lo
@@ -743,6 +903,9 @@ const guardarEdicionOrden = async (req, res) => {
                 if (datos.fechaEntregaEstimada !== (ordenActual.fechaEntregaEstimada || null)) partes.push('Actualizó la fecha estimada de entrega.');
                 if (datos.idsLineasEliminar.length) partes.push(`Quitó ${datos.idsLineasEliminar.length} insumo${datos.idsLineasEliminar.length === 1 ? '' : 's'}.`);
                 if (datos.lineasNuevas.length) partes.push(`Agregó ${datos.lineasNuevas.length} insumo${datos.lineasNuevas.length === 1 ? '' : 's'}.`);
+                for (const d of rollosProveedor.descartados) {
+                    partes.push(`Se descartaron ${d.rollos} rollo${d.rollos === 1 ? '' : 's'} que el proveedor había registrado de ${d.material}${d.color ? ` ${d.color}` : ''}.`);
+                }
 
                 await registrarMovimientoOrden({
                     idOrdenCompra: ordenActual.idOrdenCompra,
@@ -755,12 +918,15 @@ const guardarEdicionOrden = async (req, res) => {
             });
         } catch (e) {
             if (e.message === 'CONFLICTO_CONCURRENCIA') {
-                return res.status(409).json({ success: false, mensaje: 'La orden cambió mientras tanto en otra pestaña — recarga antes de guardar.' });
+                return res.status(409).json({ success: false, mensaje: 'La orden cambió mientras tanto (en otra pestaña o el proveedor desde el portal) — recarga antes de guardar.' });
             }
+            if (e.publico) return res.status(e.status || 400).json({ success: false, mensaje: e.message });
             throw e;
         }
 
-        return res.json({ success: true, mensaje: 'Cambios guardados.', estado: datos.estado, ...totales });
+        // Si el proveedor tiene la orden abierta en el portal, la ve cambiar al instante.
+        avisarPortal(ordenActual.idOrdenCompra);
+        return res.json({ success: true, mensaje: 'Cambios guardados.', estado: datos.estado, rollosProveedor, ...totales });
     } catch (e) {
         console.error('ordenesCompraController(guardarEdicion):', e);
         return res.status(500).json({ success: false, mensaje: 'No se pudo guardar. Intenta de nuevo.' });
@@ -847,6 +1013,23 @@ const convertirACompra = async (req, res) => {
 // la orden en 'recibida' y escribe la bitácora. Lo usan "Recibir orden" y la creación de una
 // orden con "La mercancía ya llegó" — una sola implementación de la entrada al inventario.
 // `orden` tiene que venir bloqueada (FOR UPDATE) o recién creada en esta transacción.
+// Los códigos reservados de los rollos que el proveedor declaró (despachos enviados, en
+// orden) que todavía no se usaron en bodega: Map idDetalleOrdenCompra → [códigos]. De toda
+// la orden o de una línea. Una sola consulta.
+const codigosReservados = async ({ idOrdenCompra, idDetalleOrdenCompra }, transaction) => {
+    const filas = await db.query(`
+        SELECT r.idDetalleOrdenCompra, r.codigoRollo FROM DESPACHOS_PROVEEDOR_ROLLOS r
+        JOIN DESPACHOS_PROVEEDOR d ON d.idDespacho = r.idDespacho
+        LEFT JOIN INSUMOS_ROLLOS i ON i.codigoRollo = r.codigoRollo
+        WHERE ${idDetalleOrdenCompra ? 'r.idDetalleOrdenCompra = :idDetalle' : 'd.idOrdenCompra = :idOrden'}
+              AND d.estado = 'enviado' AND r.codigoRollo IS NOT NULL AND i.idRollo IS NULL
+        ORDER BY d.numero, r.consecutivo`,
+        { replacements: { idDetalle: idDetalleOrdenCompra, idOrden: idOrdenCompra }, type: QueryTypes.SELECT, transaction });
+    const porLinea = new Map();
+    for (const f of filas) porLinea.set(f.idDetalleOrdenCompra, [...(porLinea.get(f.idDetalleOrdenCompra) || []), f.codigoRollo]);
+    return porLinea;
+};
+
 const recibirEnTransaccion = async ({ orden, lineasBody, req, transaction }) => {
     if (!permiteRecibirOrden(orden)) {
         throw errorPublico(orden.tipo !== 'orden_compra'
@@ -891,7 +1074,10 @@ const recibirEnTransaccion = async ({ orden, lineasBody, req, transaction }) => 
         // Una tela entra en rollos sin tender: uno por rollo, o una sola pieza si se compró
         // por metro o por kilo (helpers/rollosTela.js).
         if (esTelaPorRollo(d.material)) {
-            const rollos = await crearRollos({ capa, metrajesCm: metrajesCm || [capa.cantidadInicial], actor, transaction });
+            // Los rollos llegan con la etiqueta que el operador imprimió del despacho declarado:
+            // nacen con esos códigos, en el orden del despacho (los que no alcancen, uno nuevo).
+            const codigos = (await codigosReservados({ idDetalleOrdenCompra: d.idDetalleOrdenCompra }, transaction)).get(d.idDetalleOrdenCompra) || [];
+            const rollos = await crearRollos({ capa, metrajesCm: metrajesCm || [capa.cantidadInicial], codigos, actor, transaction });
             rollosCreados.push(...rollos.map(r => ({ idRollo: r.idRollo, codigo: r.codigoRollo })));
         }
         // El contenido confirmado queda como sugerencia para la próxima recepción.
@@ -914,6 +1100,26 @@ const recibirEnTransaccion = async ({ orden, lineasBody, req, transaction }) => 
         transaction
     });
     return { rollos: rollosCreados };
+};
+
+// GET /admin/insumos/compra/:idOrdenCompra/despacho/etiquetas[?ids=1,2] — etiquetas de los
+// rollos que el proveedor declaró, con su código de bodega reservado: todas o las pedidas.
+// Solo lee (el código se reservó al enviar el despacho). PDF en streaming (CLAUDE.md §11).
+const etiquetasDespacho = async (req, res) => {
+    try {
+        const ids = String(req.query.ids ?? '').split(',').map(s => s.trim()).filter(Boolean);
+        const rollos = await datosEtiquetasDespacho(req.params.idOrdenCompra, ids);
+        if (!rollos.length) return res.status(404).send('No hay rollos declarados con código en esta orden.');
+        const doc = nuevoDocEtiquetas();
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="${rollos[0].numeroOrden}_rollos_${rollos.length === 1 ? rollos[0].codigoRollo : rollos.length}.pdf"`);
+        doc.pipe(res);
+        for (const f of rollos) await paginaEtiqueta(doc, { codigo: codigoEtiquetaRollo(f.codigoRollo, f.numeroOrden), lineas: lineasEtiquetaDeclarado(f) });
+        doc.end();
+    } catch (e) {
+        console.error('ordenesCompraController(etiquetasDespacho):', e);
+        if (!res.headersSent) res.status(500).send('No se pudieron generar las etiquetas.');
+    }
 };
 
 const recibirOrden = async (req, res) => {
@@ -1061,5 +1267,5 @@ const pdfOrdenCompra = async (req, res) => {
 
 export {
     homeOrdenCompra, buscarProveedoresOrden, verProveedorOrden, guardarBorradorOrden, crearOrdenCompra, crearColorSimple,
-    homeHistorialCompras, historialComprasJson, verOrdenCompra, guardarEdicionOrden, convertirACompra, recibirOrden, pdfOrdenCompra
+    homeHistorialCompras, historialComprasJson, verOrdenCompra, guardarEdicionOrden, convertirACompra, recibirOrden, pdfOrdenCompra, etiquetasDespacho
 };

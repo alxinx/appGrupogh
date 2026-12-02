@@ -111,9 +111,9 @@ block contenedor
                                         div(class="flex flex-wrap items-center gap-2")
                                             div(class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white")
                                                 i(class="fi fi-rr-calendar text-slate-400 text-xs")
-                                                input#mov-desde(type="date" value=filtros.desde class="text-xs text-slate-600 bg-transparent focus:outline-none cursor-pointer")
+                                                input#mov-desde(type="text" data-fecha value=filtros.desde class="text-xs text-slate-600 bg-transparent focus:outline-none cursor-pointer")
                                                 span(class="text-slate-300 text-xs") –
-                                                input#mov-hasta(type="date" value=filtros.hasta class="text-xs text-slate-600 bg-transparent focus:outline-none cursor-pointer")
+                                                input#mov-hasta(type="text" data-fecha value=filtros.hasta class="text-xs text-slate-600 bg-transparent focus:outline-none cursor-pointer")
                                             select#mov-filtro-tipo(class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-600 focus:outline-none focus:ring-2 focus:ring-pink-300/40 cursor-pointer")
                                                 option(value="") Todos los tipos
                                                 option(value="ingreso") Ingresos
@@ -336,7 +336,7 @@ block contenedor
                                             label(for="mov-fecha" class="text-xs font-bold text-slate-500 block") Fecha del movimiento
                                             //- `max` evita fechas futuras desde el navegador; el servidor las rechaza
                                             //- igual, porque un movimiento adelantado descuadra el saldo corrido.
-                                            input#mov-fecha(type="datetime-local" name="fecha" value=filtros.ahora max=filtros.ahora required class="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-300/40 transition-colors")
+                                            input#mov-fecha(type="text" data-fecha="hora" name="fecha" value=filtros.ahora max=filtros.ahora required class="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-300/40 transition-colors")
                                             p(class="text-[10px] text-slate-400") Cuándo ocurrió, no cuándo se registra.
 
                                         div(class="space-y-1")

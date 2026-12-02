@@ -1,9 +1,12 @@
 extends ../../layout/index
 block contenedor
     //- Historial de compras (admin/insumos/compra/historial) — listado real de
-    //- ORDENES_COMPRA (controller/ordenesCompraController.js, historialComprasJson). Mismo
-    //- patrón que supplierList.js: busqueda + filtros + paginación de servidor
-    //- (src/js/paginador.js), nada inventado — una orden nueva aparece acá apenas se crea.
+    //- ORDENES_COMPRA (controller/ordenesCompraController.js, historialComprasJson): búsqueda,
+    //- tipo y estado + paginación de servidor (src/js/paginador.js). Las filas las pinta
+    //- src/js/historialCompras.js. Mismo armado que el listado de órdenes de corte
+    //- (ordenesCorte.pug): tarjeta blanca, chips de filtro, cabecera gris, badges con punto.
+    //- Los colores de cada estado salen de ESTADOS_ORDEN (helpers/ordenesCompra.js), una sola copia.
+    include ../../components/headerAdmin
 
     body(class="bg-gray-100 min-h-screen")
         main(class="flex-1 overflow-y-auto")
@@ -24,53 +27,80 @@ block contenedor
                                 span(class="text-slate-700 font-semibold") Historial de compras
 
                             //- ── HEADER ─────────────────────────────────────────────────
-                            div(class="col-span-12 bg-white/70 backdrop-blur-md rounded-2xl p-6 flex flex-col md:flex-row md:items-start md:justify-between gap-4")
-                                div(class="flex items-start gap-4")
-                                    div(class="w-14 h-14 rounded-2xl bg-gh-primary flex items-center justify-center flex-shrink-0 shadow-lg shadow-gh-primary/30")
-                                        i(class="fi fi-rr-clock-three text-white text-xl")
-                                    div
-                                        h1(class="text-2xl font-bold text-slate-800") Historial de compras
-                                        p(class="text-sm text-slate-500 mt-1") Órdenes de compra y cotizaciones a proveedores.
-                                a(href="/admin/insumos/compra" class="btn btn-danger btn-sm text-xs whitespace-nowrap flex items-center gap-1.5")
-                                    i(class="fi fi-rr-plus-small text-xs")
-                                    | Nueva orden
+                            div(class="col-span-12 bg-white/70 backdrop-blur-md rounded-2xl p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4")
+                                +headerAdmin({
+                                    icono:     'fi-rr-clock-three',
+                                    titulo:    'Historial de compras',
+                                    subtitulo: 'Órdenes de compra y cotizaciones a proveedores',
+                                    iconoSub:  'fi-rr-truck-side'
+                                })
+                                div(class="flex items-center gap-2 flex-shrink-0")
+                                    a(href="/admin/insumos/compra" class="btn btn-danger flex items-center gap-2")
+                                        i(class="fi fi-rr-plus-small")
+                                        | Nueva orden
 
                             //- ── LISTADO ────────────────────────────────────────────────
-                            section(class="col-span-12 cards cardsWhite p-6 flex flex-col gap-4")
-                                div(class="flex flex-wrap items-center gap-3")
-                                    div(class="relative flex-1 min-w-[220px]")
-                                        input#busqueda-historial(type="text" placeholder="Buscar por número de orden o proveedor..." autocomplete="off" class="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-100 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-gh-primaryHover/20")
-                                        i(class="fi-rr-search absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs")
-                                    select#filtro-tipo-historial(class="py-2 px-3 bg-slate-50 border border-slate-100 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-gh-primaryHover/20")
-                                        option(value="") Todos los tipos
-                                        each t in tiposOrden
-                                            option(value=t.valor)= t.etiqueta
-                                    select#filtro-estado-historial(class="py-2 px-3 bg-slate-50 border border-slate-100 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-gh-primaryHover/20")
-                                        option(value="") Todos los estados
+                            section#historial-compras(
+                                class="col-span-12 bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden"
+                                data-estados=JSON.stringify(estadosOrden)
+                                data-tipos=JSON.stringify(tiposOrden))
+
+                                div(class="p-4 flex flex-col gap-3 border-b border-slate-100")
+                                    div(class="flex flex-wrap items-center gap-3")
+                                        div(class="relative flex-1 min-w-[220px]")
+                                            label(for="busqueda-historial" class="sr-only") Buscar orden
+                                            input#busqueda-historial(type="search" placeholder="Buscar por número de orden o proveedor..." autocomplete="off" class="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-100 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-gh-primaryHover/20")
+                                            i(class="fi-rr-search absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs")
+                                        //- Tipo: tres opciones fijas, mejor a la vista que dentro de un select.
+                                        div#filtro-tipo-historial(class="inline-flex p-1 rounded-xl bg-slate-100" role="group" aria-label="Tipo de orden")
+                                            button(type="button" data-tipo="" aria-pressed="true" class="tipo-historial-btn") Todas
+                                            each t in tiposOrden
+                                                button(type="button" data-tipo=t.valor aria-pressed="false" class="tipo-historial-btn")= t.valor === 'orden_compra' ? 'Órdenes' : 'Cotizaciones'
+                                        span#contador-historial(class="text-sm text-slate-500 ml-auto tabular-nums" aria-live="polite")
+
+                                    //- Estado: chips con cuántas órdenes hay de cada uno (con la búsqueda y el tipo puestos).
+                                    nav#filtro-estado-historial(class="flex flex-wrap gap-1.5" aria-label="Filtrar por estado")
+                                        button(type="button" data-estado="" aria-pressed="true" class="estado-historial-chip")
+                                            | Todos
+                                            span(class="estado-historial-n" data-n-estado="")
                                         each e in estadosOrden
-                                            option(value=e.valor)= e.etiqueta
-                                    span#contador-historial(class="text-sm text-slate-500 ml-auto")
+                                            button(type="button" data-estado=e.valor aria-pressed="false" class="estado-historial-chip")
+                                                span(class=`w-2 h-2 rounded-full ${e.dot}`)
+                                                = e.etiqueta
+                                                span(class="estado-historial-n" data-n-estado=e.valor)
 
                                 div(class="overflow-x-auto")
                                     table(class="w-full text-sm")
                                         thead
-                                            tr(class="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200")
-                                                th(class="py-2 pr-3 font-semibold") Orden
-                                                th(class="py-2 pr-3 font-semibold") Proveedor
-                                                th(class="py-2 pr-3 font-semibold") Tipo
-                                                th(class="py-2 pr-3 font-semibold") Estado
-                                                th(class="py-2 pr-3 font-semibold text-center") Ítems
-                                                th(class="py-2 pr-3 font-semibold text-right") Total
-                                                th(class="py-2 pr-3 font-semibold") Origen
-                                                th(class="py-2 pr-3 font-semibold") Fecha
-                                                th(class="py-2 font-semibold text-right") Acciones
+                                            tr(class="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200 bg-slate-50")
+                                                th(class="py-3 px-5") Orden
+                                                th(class="py-3 px-5") Proveedor
+                                                th(class="py-3 px-5") Estado
+                                                th(class="py-3 px-5 text-right") Total
+                                                th(class="py-3 px-5 hidden lg:table-cell") Registró
+                                                th(class="py-3 px-5 text-right")
+                                                    span(class="sr-only") Acciones
                                         tbody#tabla-historial
-                                            tr
-                                                td(colspan="9" class="py-12 text-center text-sm text-slate-400")
-                                                    i(class="fi fi-rr-spinner animate-spin mr-2")
-                                                    | Cargando...
+                                            //- Esqueleto mientras llega la primera página.
+                                            each _ in [1, 2, 3, 4, 5]
+                                                tr(class="border-b border-slate-100 last:border-0 animate-pulse")
+                                                    td(class="py-4 px-5")
+                                                        div(class="h-3.5 w-16 bg-slate-200 rounded")
+                                                        div(class="h-2.5 w-24 bg-slate-100 rounded mt-2")
+                                                    td(class="py-4 px-5")
+                                                        div(class="flex items-center gap-3")
+                                                            div(class="w-9 h-9 rounded-full bg-slate-100")
+                                                            div(class="h-3 w-28 bg-slate-200 rounded")
+                                                    td(class="py-4 px-5")
+                                                        div(class="h-5 w-24 bg-slate-100 rounded-full")
+                                                    td(class="py-4 px-5")
+                                                        div(class="h-3.5 w-24 bg-slate-200 rounded ml-auto")
+                                                    td(class="py-4 px-5 hidden lg:table-cell")
+                                                        div(class="h-3 w-28 bg-slate-100 rounded")
+                                                    td(class="py-4 px-5")
+                                                        div(class="h-8 w-20 bg-slate-100 rounded-lg ml-auto")
 
-                                div#paginacion-historial
+                                div#paginacion-historial(class="px-4")
 
         script(src="/js/paginador.js")
         script(src="/js/historialCompras.js")

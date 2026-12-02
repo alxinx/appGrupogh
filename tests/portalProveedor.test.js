@@ -4,7 +4,8 @@ import { randomUUID } from 'crypto';
 import { prepararBaseDePrueba, cerrarBase, crearEmpleadoConUsuario, llamar } from './bdPrueba.js';
 import db from '../config/bd.js';
 import { Provedores, Material, OrdenesCompra, DetallesOrdenCompra, OrdenCompraAcceso, OrdenesCompraHistorial } from '../models/index.js';
-import { crearEnlacePedido, revocarEnlacePedido, pedidoPorToken, motivoSinPortal, DIAS_VIGENCIA_ENLACE } from '../helpers/portalProveedor.js';
+import { crearEnlacePedido, revocarEnlacePedido, copiarEnlacePedido, pedidoPorToken, motivoSinPortal, urlPedidoProveedor, DIAS_VIGENCIA_ENLACE } from '../helpers/portalProveedor.js';
+import { CIFRADO_DISPONIBLE, cifrar, descifrar } from '../helpers/cifrado.js';
 import { hashToken } from '../helpers/contrasena.js';
 import { construirHtmlPedidoProveedor } from '../helpers/mailPedidoProveedor.js';
 import { exigirPedidoPortal, verPedidoPortal } from '../controller/portalProveedorController.js';
@@ -99,10 +100,11 @@ test('el enlace muere con la orden, con el proveedor suspendido y con el tiempo'
     assert.equal(await pedidoPorToken(token, despues), null);
 });
 
-test('no se envía una cotización, un borrador ni a un proveedor sin correo', async () => {
+test('no se envía una cotización ni un borrador; el correo se revisa al enviar, no en el portal', async () => {
     await assert.rejects(enviar(await nuevaOrden({ tipo: 'cotizacion' })), (e) => e.status === 409);
     await assert.rejects(enviar(await nuevaOrden({ estado: 'borrador' })), (e) => e.status === 409);
-    assert.match(motivoSinPortal({ tipo: 'orden_compra', estado: 'enviada', proveedor: { estado: true, emailProvedor: 'no-es-correo' } }), /correo/);
+    // El correo no impide que la orden esté en el portal: se revisa al enviar (crearEnlacePedido).
+    assert.equal(motivoSinPortal({ tipo: 'orden_compra', estado: 'enviada', proveedor: { estado: true, emailProvedor: 'no-es-correo' } }), null);
 });
 
 test('la API pública responde igual a cualquier token que no sirve', async () => {
@@ -138,4 +140,74 @@ test('el correo escapa lo que escribió una persona', () => {
     assert.equal(html.includes('<script>x'), false);
     assert.equal(html.includes('<img src=x>'), false);
     assert.equal(html.includes('url(x)'), false, 'un color que no es hexadecimal no entra al estilo');
+});
+
+// ── Copiar enlace y enviar a otro correo (2026-11-26) ──
+
+const copiar = (orden, ahora) => db.transaction((transaction) => copiarEnlacePedido({ idOrdenCompra: orden.idOrdenCompra, usuario, transaction, ahora }));
+
+test('el cifrado devuelve lo mismo y rechaza un valor alterado', { skip: !CIFRADO_DISPONIBLE && 'sin LLAVE_CIFRADO' }, () => {
+    const guardado = cifrar('hola');
+    assert.notEqual(guardado, cifrar('hola'), 'cada cifrado usa su propio vector');
+    assert.equal(descifrar(guardado), 'hola');
+    const [v, iv, tag, cuerpo] = guardado.split('.');
+    const alterado = [v, iv, tag, (cuerpo[0] === 'A' ? 'B' : 'A') + cuerpo.slice(1)].join('.');
+    assert.throws(() => descifrar(alterado));
+});
+
+test('copiar devuelve el mismo enlace del correo, sin crear otro, y deja constancia', { skip: !CIFRADO_DISPONIBLE && 'sin LLAVE_CIFRADO' }, async () => {
+    const orden = await nuevaOrden();
+    const { token, acceso } = await enviar(orden);
+    const fila = await OrdenCompraAcceso.findByPk(acceso.idAcceso, { raw: true });
+    assert.ok(fila.tokenCifrado && !fila.tokenCifrado.includes(token), 'se guarda cifrado, no en claro');
+
+    assert.equal(await copiar(orden), urlPedidoProveedor(token));
+    assert.equal(await OrdenCompraAcceso.count({ where: { idOrdenCompra: orden.idOrdenCompra } }), 1);
+    assert.ok(await pedidoPorToken(token), 'el enlace del correo sigue sirviendo');
+    const ultima = await OrdenesCompraHistorial.findOne({ where: { idOrdenCompra: orden.idOrdenCompra }, order: [['idHistorial', 'DESC']], raw: true });
+    assert.match(ultima.resumen, /Copió el enlace/);
+});
+
+test('no se copia un enlace sin cifrar, vencido o desactivado', { skip: !CIFRADO_DISPONIBLE && 'sin LLAVE_CIFRADO' }, async () => {
+    const vieja = await nuevaOrden();
+    const { acceso } = await enviar(vieja);
+    await OrdenCompraAcceso.update({ tokenCifrado: null }, { where: { idAcceso: acceso.idAcceso } });
+    await assert.rejects(copiar(vieja), (e) => e.status === 409 && /Reenviar/.test(e.message));
+
+    const otra = await nuevaOrden();
+    const { acceso: a2 } = await enviar(otra);
+    const despues = new Date(a2.createdAt).getTime() + (DIAS_VIGENCIA_ENLACE + 1) * 24 * 60 * 60 * 1000;
+    await assert.rejects(copiar(otra, despues), (e) => e.status === 409 && /venció/.test(e.message));
+
+    await db.transaction((transaction) => revocarEnlacePedido({ idOrdenCompra: otra.idOrdenCompra, motivo: 'prueba', usuario, transaction }));
+    await assert.rejects(copiar(otra), (e) => e.status === 409);
+});
+
+test('enviar a otro correo: solo esta orden, queda anotado, y uno inválido no pasa', async () => {
+    const orden = await nuevaOrden();
+    const { acceso } = await db.transaction((transaction) => crearEnlacePedido({ idOrdenCompra: orden.idOrdenCompra, usuario, transaction, correo: ' Compras@Otro.CO ' }));
+    assert.equal(acceso.enviadoA, 'compras@otro.co');
+    const ficha = await Provedores.findByPk(proveedor.idProveedor, { raw: true });
+    assert.equal(ficha.emailProvedor, proveedor.emailProvedor, 'la ficha del proveedor no cambia');
+    const ultima = await OrdenesCompraHistorial.findOne({ where: { idOrdenCompra: orden.idOrdenCompra }, order: [['idHistorial', 'DESC']], raw: true });
+    assert.match(ultima.resumen, /No es el correo de la ficha/);
+
+    await assert.rejects(
+        db.transaction((transaction) => crearEnlacePedido({ idOrdenCompra: orden.idOrdenCompra, usuario, transaction, correo: 'no-es-correo' })),
+        (e) => e.status === 422);
+});
+
+test('los correos al proveedor invitan a conocer Billware; los demás llevan solo el pie pequeño', async () => {
+    const { plantillaMarca } = await import('../helpers/plantillaCorreo.js');
+    const html = construirHtmlPedidoProveedor({
+        url: 'https://grupogh.co/proveedores/pedido#t',
+        pedido: {
+            numeroOrden: 'OC-1', comprador: 'Grupo GH', fechaOrden: '2026-11-25', fechaEntregaEstimada: null, total: 100,
+            subtotal: 100, porcentajeIva: 0, valorIva: 0, proveedor: { razonSocial: 'X', documento: 'NIT 1', contacto: 'Ana' }, lineas: []
+        }
+    });
+    assert.match(html, /Conoce Billware/);
+    assert.match(html, /codedream\.co/);
+    const otro = plantillaMarca({ titulo: 'Hola', filasHtml: '' });
+    assert.doesNotMatch(otro, /Conoce Billware/);
 });

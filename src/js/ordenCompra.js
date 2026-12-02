@@ -72,6 +72,9 @@ if (form) {
     // AGREGA a una lista en vez de reemplazar la selección — ordenesCompraController.js
     // crea una fila de ORDENES_COMPRA por proveedor (insertarOrden), todas unidas por
     // idGrupoCotizacion cuando hay más de una.
+    // Los proveedores elegidos: la búsqueda los llena y la confirmación los muestra.
+    let proveedoresElegidos = []; // [{ idProveedor, razonSocial, iniciales, correo, activo, ... }]
+
     (function () {
         const inputBuscar    = document.getElementById('input-buscar-proveedor');
         const panel          = document.getElementById('resultados-proveedor');
@@ -88,7 +91,6 @@ if (form) {
         let ultimaPeticion = 0;
         let timer = null;
         let modoMultiple = false;     // false = orden de compra (1 proveedor), true = cotización (1+)
-        let proveedoresElegidos = []; // [{ idProveedor, razonSocial, iniciales, ciudad, departamento, activo, ... }]
 
         const ocultarPanel = () => { panel.classList.add('hidden'); panel.innerHTML = ''; };
         const sincronizarInputOculto = () => { inputIdProvs.value = JSON.stringify(proveedoresElegidos.map(p => p.idProveedor)); };
@@ -430,13 +432,6 @@ if (form) {
 
     const renumerar = () => Array.from(tabla.querySelectorAll('tr')).forEach((tr, i) => { tr.children[0].textContent = i + 1; });
 
-    const agregarLinea = (l) => {
-        lineas.push(l);
-        filaVacia.classList.add('hidden');
-        renderFilaLinea(l);
-        recalcularResumen();
-    };
-
     tabla.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-quitar-linea]');
         if (!btn) return;
@@ -454,13 +449,19 @@ if (form) {
     iniciarModalLineaInsumo({
         tabla,
         buscarLinea: (uid) => lineas.find(x => x.uid === uid),
-        alConfirmar: ({ filas, editandoUid }) => {
+        lineasActuales: () => lineas,
+        alConfirmar: ({ filas, editandoUid, sumas }) => {
             if (editandoUid !== null) {
                 const i = lineas.findIndex(x => x.uid === editandoUid);
                 if (i !== -1) lineas.splice(i, 1);
             }
-            filas.forEach(f => agregarLinea({ uid: proximoUid++, ...f }));
-            renumerar();
+            // Un insumo + color que ya estaba crece en su misma línea (y en su misma fila).
+            sumas.forEach(({ uid, ...cambio }) => Object.assign(lineas.find(x => x.uid === uid) || {}, cambio));
+            filas.forEach(f => lineas.push({ uid: proximoUid++, ...f }));
+            tabla.innerHTML = '';
+            lineas.forEach(renderFilaLinea);
+            filaVacia.classList.toggle('hidden', lineas.length > 0);
+            recalcularResumen();
         }
     });
 
@@ -551,6 +552,51 @@ if (form) {
         };
     });
 
+    // ── Ventana de confirmación: el resumen de lo que se va a crear ─────────────────────
+    const fechaLegible = (iso) => {
+        const [a, m, d] = String(iso || '').slice(0, 10).split('-').map(Number);
+        return a && m && d ? new Date(a, m - 1, d).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
+    };
+
+    const resumenOrdenHtml = (cab) => {
+        const filas = lineas.map(l => `
+            <li class="flex items-start justify-between gap-4 py-2.5">
+                <div class="min-w-0">
+                    <p class="text-sm font-semibold text-slate-800 truncate">${esc(l.nombreMaterial)}${l.colorNombre ? ` <span class="font-normal text-slate-500">· ${esc(l.colorNombre)}</span>` : ''}</p>
+                    <p class="text-xs text-slate-500 tabular-nums">${l.cantidad.toLocaleString('es-CO')} ${esc(UNIDAD_ETIQUETA[l.unidadCompra] || '')} × ${money(l.valorUnitario)}</p>
+                </div>
+                <p class="text-sm font-semibold text-slate-700 tabular-nums flex-shrink-0">${money(l.valorTotal)}</p>
+            </li>`).join('');
+        const entrega = fechaLegible(cab.fechaEntregaEstimada);
+        return `
+            <div>
+                <div class="flex items-center justify-between text-xs text-slate-500 pb-2 border-b border-slate-100">
+                    <span>Orden del ${esc(fechaLegible(cab.fechaOrden) || '—')}</span>
+                    <span>${entrega ? `Entrega estimada ${esc(entrega)}` : 'Sin fecha de entrega'}</span>
+                </div>
+                <ul class="divide-y divide-slate-100 max-h-56 overflow-y-auto pr-1">${filas}</ul>
+                <div class="pt-2 border-t border-slate-100 flex flex-col gap-1 text-xs text-slate-500 tabular-nums">
+                    <div class="flex justify-between"><span>Subtotal</span><span>${esc(document.getElementById('resumen-subtotal').textContent)}</span></div>
+                    <div class="flex justify-between"><span>${esc(document.getElementById('resumen-iva-label').textContent)}</span><span>${esc(document.getElementById('resumen-iva').textContent)}</span></div>
+                </div>
+            </div>`;
+    };
+
+    // El mismo interruptor que "El IVA ya está calculado" (ordenCompra.pug).
+    const interruptorEnvioHtml = (id, proveedor, motivo) => `
+        <label for="${id}" class="flex items-center justify-between gap-4 rounded-xl border px-4 py-3 ${motivo ? 'border-slate-200 bg-slate-50 cursor-not-allowed' : 'border-gh-primary/40 bg-gh-primarySoft/60 cursor-pointer'}">
+            <span class="min-w-0">
+                <span class="block text-sm font-bold text-slate-800">Enviar la orden al proveedor</span>
+                <span class="block text-xs ${motivo ? 'text-rose-600' : 'text-slate-600'} break-words">${motivo
+                    ? esc(motivo)
+                    : `Le llega a <strong>${esc(proveedor.correo)}</strong> con el pedido y un enlace para registrar su despacho.`}</span>
+            </span>
+            <span class="relative inline-flex items-center flex-shrink-0">
+                <input id="${id}" type="checkbox" class="sr-only peer" ${motivo ? 'disabled' : 'checked'}>
+                <span class="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-gh-primary peer-focus-visible:ring-2 peer-focus-visible:ring-gh-primary peer-focus-visible:ring-offset-2"></span>
+            </span>
+        </label>`;
+
     form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const cab = validarAntesDeEnviar();
@@ -566,13 +612,32 @@ if (form) {
 
         const CODIGO_ID = 'oc-codigo-empleado';
         const ESTADO_ID = 'oc-codigo-estado';
+        const ENVIAR_ID = 'oc-enviar-proveedor';
+        // Enviarle la orden al proveedor: solo una orden de compra que no se recibe en el acto.
+        // Arranca prendido; si el proveedor no puede recibirla, apagado y con el motivo. El
+        // servidor lo revisa igual (crearOrdenCompra → crearEnlacePedido).
+        const proveedor = proveedoresElegidos[0];
+        const ofreceEnvio = cab.tipo === 'orden_compra' && !recibirAhora && Boolean(proveedor);
+        const motivoSinEnvio = !ofreceEnvio ? null
+            : !proveedor.activo ? 'El proveedor está suspendido.'
+            : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(proveedor.correo || '') ? 'El proveedor no tiene un correo válido. Corrígelo en su ficha para enviarle la orden.'
+            : null;
+
         const { isConfirmed, value } = await Swal.fire(opcionesConfirmacion({
             variante: 'neutro',
+            width: '38rem',
             html: `
                 <div class="gh-conf-html">
-                    ${cabeceraConfirmacion({ icono: recibirAhora ? 'fi-rr-box-check' : 'fi-rr-file-signature', badge: recibirAhora ? 'Crear y recibir orden de compra' : 'Confirmar orden de compra', contexto: `${lineas.length} ítem${lineas.length === 1 ? '' : 's'} · ${document.getElementById('resumen-total').textContent}` })}
-                    <div class="px-7 pt-1 pb-5">
-                        <div class="gh-conf-aviso"><i class="fi fi-rr-info"></i>
+                    ${cabeceraConfirmacion({
+                        icono: recibirAhora ? 'fi-rr-box-check' : 'fi-rr-file-signature',
+                        badge: recibirAhora ? 'Crear y recibir orden de compra' : cab.tipo === 'cotizacion' ? 'Confirmar cotización' : 'Confirmar orden de compra',
+                        monto: document.getElementById('resumen-total').textContent,
+                        contexto: `${esc(proveedoresElegidos.map(p => p.razonSocial).join(', '))} · ${lineas.length} ítem${lineas.length === 1 ? '' : 's'}`
+                    })}
+                    <div class="px-7 pt-4 pb-5 flex flex-col gap-4 text-left">
+                        ${resumenOrdenHtml(cab)}
+                        ${ofreceEnvio ? interruptorEnvioHtml(ENVIAR_ID, proveedor, motivoSinEnvio) : ''}
+                        <div class="gh-conf-aviso" style="margin:0"><i class="fi fi-rr-info"></i>
                             <span>${recibirAhora
                                 ? 'Se crea la orden y lo que llegó entra al inventario de una vez. Queda a nombre del empleado que lo autoriza, que también necesita permiso para recibir.'
                                 : 'Queda registrada a nombre del empleado que la autoriza. No se puede deshacer, solo cancelar después.'}</span></div>
@@ -597,6 +662,7 @@ if (form) {
             preConfirm: async () => {
                 const codigoEmpleado = codigoRequerido(CODIGO_ID, ESTADO_ID);
                 if (!codigoEmpleado) return false;
+                const enviarAlProveedor = ofreceEnvio && !motivoSinEnvio && Boolean(document.getElementById(ENVIAR_ID)?.checked);
                 const boton = Swal.getConfirmButton();
                 boton.disabled = true;
                 boton.textContent = 'Creando…';
@@ -604,7 +670,11 @@ if (form) {
                     const r = await fetch('/admin/insumos/compra', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json'},
-                        body: JSON.stringify({ ...cab, codigoEmpleado, lineas: payloadLineas(), ...(recibirAhora ? { recibirAhora: true, recepcion } : {}) })
+                        body: JSON.stringify({
+                            ...cab, codigoEmpleado, lineas: payloadLineas(),
+                            ...(recibirAhora ? { recibirAhora: true, recepcion } : {}),
+                            ...(ofreceEnvio ? { enviarAlProveedor } : {})
+                        })
                     });
                     const d = await r.json().catch(() => ({}));
                     if (d.logout) { window.location.href = '/'; return false; }
@@ -621,7 +691,8 @@ if (form) {
         if (!isConfirmed) return;
         const numerosOrden = value.ordenes.map(o => o.numeroOrden).join(', ');
         if (value.recibida) await avisoRecepcion({ badge: 'Orden creada y recibida', contexto: `${numerosOrden} · ya está en el inventario`, rollos: value.rollos || [] });
-        else await aviso({ variante: 'ingreso', icono: 'fi-rr-check', badge: value.ordenes.length > 1 ? 'Órdenes creadas' : 'Orden creada', contexto: numerosOrden });
+        else if (value.portal && !value.portal.enviado) await aviso({ variante: 'neutro', icono: 'fi-rr-exclamation', badge: `Orden ${numerosOrden} creada`, contexto: 'El correo al proveedor no salió. Ábrela y usa "Reenviar" en la tarjeta Portal del proveedor.' });
+        else await aviso({ variante: 'ingreso', icono: 'fi-rr-check', badge: value.ordenes.length > 1 ? 'Órdenes creadas' : 'Orden creada', contexto: value.portal ? `${numerosOrden} · enviada a ${value.portal.destino}` : numerosOrden });
         window.location.href = '/admin/insumos';
     });
 }

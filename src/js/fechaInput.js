@@ -5,8 +5,12 @@ import { Spanish } from 'flatpickr/dist/l10n/es.js';
 
 // Calendario del panel (Flatpickr) con la identidad visual de la marca — reemplaza el
 // <input type="date"> nativo, cuyo selector no se puede estilizar y cambia de un sistema
-// operativo a otro. La skin (clases .flatpickr-*) vive en views/components/fechaInput.pug;
-// cualquier vista que use esto tiene que incluir ese partial.
+// operativo a otro. La skin (clases .flatpickr-*) vive en views/components/fechaInput.pug y la
+// incluye el layout raíz (views/layout/index.pug) para todas las pantallas.
+//
+// Un campo nuevo NO llama a esto: se declara `input(type="text" data-fecha)` en la vista y
+// src/js/fechasAuto.js lo activa. Llamarlo directo solo hace falta para opciones que no se
+// pueden poner en el HTML (p. ej. un rango que se arma en JavaScript).
 //
 // `altInput: true` separa lo que ve la persona (dd/mm/aaaa) de lo que de verdad viaja al
 // servidor: el <input> original —mismo id, mismo name— sigue mandando "Y-m-d" tal cual lo

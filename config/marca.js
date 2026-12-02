@@ -58,9 +58,33 @@ export const PORTAL_URL = (() => {
     return `${base}:${puerto}`;
 })();
 
+/**
+ * Portal del operador (personal de corte). Lo sirve este mismo backend: en producción por
+ * su propio subdominio, `operador.grupogh.co`, que el proxy manda a esta app y
+ * `middlewares/hostOperador.js` traduce a las rutas `/operador`. En local no hay
+ * subdominio: el portal queda en `PORTAL_URL/operador`.
+ *
+ * `OPERADOR_URL` en el entorno la fija a mano (por ejemplo, para probar el subdominio en local).
+ */
+export const OPERADOR_URL = (() => {
+    if (process.env.OPERADOR_URL) return sinBarraFinal(process.env.OPERADOR_URL);
+    if (/^https:\/\//i.test(PORTAL_URL)) return 'https://operador.grupogh.co';
+    return `${PORTAL_URL}/operador`;
+})();
+
+/** Host propio del portal del operador, o null si el portal vive en una ruta del portal. */
+export const HOST_OPERADOR = (() => {
+    const host = new URL(OPERADOR_URL).hostname;
+    return host === new URL(PORTAL_URL).hostname ? null : host;
+})();
+
 // ─── Identidad y contacto ───────────────────────────────────────────────────
 
 export const NOMBRE_EMPRESA = process.env.APP_NAME || 'Grupo GH';
+
+// Billware, el software con que funciona todo esto (CodeDream). Los correos a proveedores y
+// confeccionistas lo ofrecen (invitacionBillware en plantillaMarca): también lo pueden tener.
+export const BILLWARE_URL = process.env.BILLWARE_URL || 'https://www.codedream.co';
 export const DIRECCION_EMPRESA = process.env.APP_COMPANY_ADDRESS || 'Medellín, Colombia';
 export const SOPORTE_EMAIL = process.env.SOPORTE_EMAIL || 'info@grupogh.co';
 export const SOPORTE_WHATSAPP = process.env.SOPORTE_WHATSAPP || '';

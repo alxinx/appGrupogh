@@ -7,7 +7,7 @@ import { catalogosRegistroProveedor, consultarDocumentoProveedorWeb, registrarPr
 import { recibirComprobante } from '../middlewares/uploadComprobante.js';
 import { getConfig, getCategorias, getCatalogo, getProducto, getFiltros, postInteresado, darDeBajaInteresado, getPaginaBySlug, getPuntosVenta, getDepartamentosPublico, getMunicipiosPublico, getCiiuPublico, trackVisita, identificarVisitante, crearPedidoWeb, iniciarPagoWompi, consultarEstadoPedido, webhookWompi, subirComprobantePagoWeb, sincronizarReservasWeb, demandaCarritoWeb } from '../controller/webApiController.js';
 
-import { exigirPedidoPortal, verPedidoPortal, guardarBorradorPortal, plantillaPortal, leerExcelPortal, enviarDespachoPortal } from '../controller/portalProveedorController.js';
+import { exigirPedidoPortal, verPedidoPortal, guardarBorradorPortal, plantillaPortal, leerExcelPortal, enviarDespachoPortal, eventosPedidoPortal } from '../controller/portalProveedorController.js';
 import { listarEntidadesQrPublico, getQrPagoPublico } from '../controller/qrPagoControllers.js';
 
 const routes = express.Router();
@@ -115,6 +115,7 @@ const portalProveedorEscrituraRateLimit = crearRateLimit({
 });
 routes.get('/proveedores/pedido', portalProveedorRateLimit, exigirPedidoPortal, verPedidoPortal);
 routes.get('/proveedores/pedido/plantilla', portalProveedorRateLimit, exigirPedidoPortal, plantillaPortal);
+routes.get('/proveedores/pedido/eventos', portalProveedorRateLimit, exigirPedidoPortal, eventosPedidoPortal);
 routes.post('/proveedores/pedido/borrador', portalProveedorEscrituraRateLimit, exigirPedidoPortal, guardarBorradorPortal);
 // El token se revisa ANTES de que multer lea el archivo: sin enlace válido no se recibe nada.
 routes.post('/proveedores/pedido/excel', portalProveedorEscrituraRateLimit, exigirPedidoPortal, recibirExcelDespacho, leerExcelPortal);

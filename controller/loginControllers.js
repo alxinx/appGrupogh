@@ -184,7 +184,20 @@ const registerLoginPost = async (req,res)=>{
 
 }
 
-const loginUser = async (req, res)=>{
+/**
+ * Arma un handler de login. Lo usan el ingreso del portal (`loginUser`) y el del portal del
+ * operador (controller/operadorController.js): una sola copia del limitador, del mensaje
+ * único para "no existe" / "contraseña mala" y del tiempo igualado de bcrypt.
+ *
+ * - `vista`: la plantilla que se repinta con el error.
+ * - `datosVista(req)`: datos extra para esa plantilla (títulos, enlaces).
+ * - `destino(usuario, req)`: a dónde va una sesión correcta, o null si ese usuario no entra
+ *   por esta puerta.
+ * - `mensajeOtraPuerta`: si se da, un usuario con la contraseña correcta pero sin entrada
+ *   por esta puerta ve ese mensaje (no cuenta como intento fallido: la contraseña era
+ *   correcta). Sin él, se trata como credenciales inválidas.
+ */
+const crearLogin = ({ vista, datosVista = () => ({}), destino, mensajeOtraPuerta = null }) => async (req, res)=>{
 
 
     //Validacion de los campos de texto.
@@ -202,7 +215,8 @@ const loginUser = async (req, res)=>{
     const {emailUsuario, password}= req.body
     //Valido que todos los campos esten llenos. 
      if (!erroresValidacion.isEmpty()) {
-        return res.status(200).render("./auth/login",{
+        return res.status(200).render(vista,{
+            ...datosVista(req),
             titulo : 'Login',
             errores  : errsPorCampo,
             usuario : {
@@ -219,7 +233,8 @@ const loginUser = async (req, res)=>{
         const restantes = intentosRestantes(req);
         console.warn(`[login] intento fallido · ip=${req.ip} · correo=${String(emailUsuario || '').trim().toLowerCase()} · motivo=${motivo} · restantes=${restantes}`);
 
-        return res.status(401).render("./auth/login",{
+        return res.status(401).render(vista,{
+            ...datosVista(req),
             titulo : 'Login',
             errores  : {
                 msg : restantes <= 2 && restantes > 0
@@ -248,8 +263,17 @@ const loginUser = async (req, res)=>{
      if(!(await usuario.checkPassword(password))) return credencialesInvalidas('contraseña incorrecta');
 
      // Un rol sin área (no debería existir: es un ENUM) no puede terminar en redirect(null).
-     const urlRedireccion = redireccion(usuario.permisos);
-     if (!urlRedireccion) return credencialesInvalidas(`rol sin área: ${usuario.permisos}`);
+     const urlRedireccion = destino(usuario, req);
+     if (!urlRedireccion) {
+        if (!mensajeOtraPuerta) return credencialesInvalidas(`rol sin área: ${usuario.permisos}`);
+        console.warn(`[login] usuario por otra puerta · ip=${req.ip} · correo=${usuario.emailUsuario} · rol=${usuario.permisos}`);
+        return res.status(403).render(vista, {
+            ...datosVista(req),
+            titulo : 'Login',
+            errores : { msg : mensajeOtraPuerta },
+            usuario : { emailUsuario : usuario.emailUsuario }
+        });
+     }
 
      // Credenciales correctas: se limpian los contadores para que un error anterior
      // no siga penalizando a este usuario ni a su IP.
@@ -262,6 +286,9 @@ const loginUser = async (req, res)=>{
 
 }
 
+
+// Ingreso del portal (panel y tienda): cada rol va a su área (helpers/redireccion.js).
+const loginUser = crearLogin({ vista: './auth/login', destino: (usuario) => redireccion(usuario.permisos) });
 
 const logout = (req, res) => {
     // Mismas opciones con las que se creó: algunos navegadores no borran una cookie
@@ -282,5 +309,6 @@ export {
             cambiarContrasenaPost,
             registerLoginPost,
             loginUser,
+            crearLogin,
             logout
     }

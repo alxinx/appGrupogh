@@ -5,6 +5,8 @@ export default {
     devtool: false,
     entry: {
         textoLista: './src/js/textoLista.js',
+        // Calendario de la marca en todo input[data-fecha] (lo carga views/layout/index.pug).
+        fechasAuto: './src/js/fechasAuto.js',
         dataAsync: './src/js/dataAsync.js',
         dropdownBtn: './src/js/dropdownBtn',
         steepForms: './src/js/steepForms.js',

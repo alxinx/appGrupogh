@@ -1,6 +1,6 @@
 // Sidebar container
 aside(
-  id="sidebar" class="fixed md:static inset-y-0 left-0 z-40 w-64 bg-white border-r border-gray-200 transform -translate-x-full md:translate-x-0 transition-transform duration-300 ease-in-out flex flex-col")
+  id="sidebar" class="fixed min-[1025px]:static inset-y-0 left-0 z-40 w-64 bg-white border-r border-gray-200 transform -translate-x-full min-[1025px]:translate-x-0 transition-transform duration-300 ease-in-out flex flex-col")
 
   // Logo
   div(class="h-40 flex items-center justify-center border-b  border-gray-300 bg-[#eae1f2]")
@@ -294,3 +294,8 @@ aside(
          class="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium shadow-neutral-500 shadow-2xl cursor-pointer"    )
              i(class="fi fi-rr-sign-out-alt")
              span Cerrar sesión
+
+   //- Firma del producto (decidido con el dueño, 2026-11-26): solo en el panel interno, no en lo
+   //- que ven clientes y proveedores (ahí la marca es Grupo GH). Sin bot ni WhatsApp hasta que existan.
+   p(class="px-4 pb-4 text-center text-[11px] leading-snug text-gray-500")
+     | #[span(class="font-bold text-gray-700") Billware] · Facturación, inventario, producción y tienda en línea en un solo sistema · #[a(href="https://www.codedream.co" target="_blank" rel="noopener noreferrer" class="font-semibold text-gray-600 underline-offset-2 hover:text-gh-primaryHover hover:underline") codedream.co]

@@ -63,6 +63,7 @@
     "db:migrar-credito-disponible-historial": "node ./seed/migracionCreditoDisponibleClienteHistorial.js",
     "db:migrar-permiso-mis-clientes": "node ./seed/migracionPermisoMisClientes.js",
     "db:migrar-abono-caja-banco": "node ./seed/migracionAbonoCajaBanco.js",
+    "db:migrar-material-nombre-unico": "node ./seed/migracionMaterialNombreUnico.js",
     "db:migrar-pack-vendido": "node ./seed/migracionPackVendido.js",
     "db:migrar-traslado-devuelto": "node ./seed/migracionTrasladoDevuelto.js",
     "db:migrar-secuencia-sku": "node ./seed/migracionSecuenciaSku.js",
@@ -86,6 +87,7 @@
     "db:migrar-ordenes-produccion": "node ./seed/migracionOrdenesProduccion.js",
     "db:migrar-rollos-tela": "node ./seed/migracionRollosTela.js",
     "db:migrar-ordenes-corte": "node seed/migracionOrdenesCorte.js",
+    "db:migrar-area-operativa": "node ./seed/migracionAreaOperativa.js",
     "test": "DB_NAME=grupogh_test DB_HOST=127.0.0.1 REDIS_HOST= node --test --test-concurrency=1 --test-force-exit \"tests/**/*.test.js\""
   },
   "keywords": [

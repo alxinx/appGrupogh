@@ -17,6 +17,8 @@ const form = document.getElementById('form-orden-detalle');
 if (form) {
     const ID_ORDEN = form.dataset.idOrden;
     const PERMITE_LINEAS = form.dataset.permiteLineas === '1';
+    // La orden está abierta en el portal del proveedor: lo que se guarde le llega en vivo.
+    const EN_PORTAL = form.dataset.enPortal === '1';
     const FECHA_ORDEN = form.dataset.fechaOrden; // 'YYYY-MM-DD', de solo lectura en esta pantalla
     const PORCENTAJE_IVA = Number(form.dataset.porcentajeIva) || 0;
 
@@ -54,48 +56,6 @@ if (form) {
         return !invalido;
     };
 
-    // ── Estado (tarjetas de color, no <select>) ─────────────────────────────────────────
-    // Mismo patrón que el toggle de régimen fiscal en dataCliente.js: swap de className
-    // completo por tarjeta, leyendo el color de cada una de su propio data-attribute
-    // (ordenCompraDetalle.pug ya lo pintó ahí, uno por ESTADOS_ORDEN). Así una tarjeta
-    // nueva en el catálogo no necesita tocar este archivo.
-    (function () {
-        const contenedorEstado = document.getElementById('estadoOrden');
-        if (!contenedorEstado) return;
-
-        const BASE = 'gh-estado-opcion relative flex items-center gap-2 rounded-xl border-2 px-3 py-2.5 cursor-pointer overflow-hidden transition-all has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-offset-1 has-[:focus-visible]:ring-gh-primary';
-        // Activa: color propio + sombra + el barrido de brillo de .gh-estado-shine (CSS,
-        // un solo barrido por `::before`, no en bucle). Inactiva: se ve apagada —
-        // opacity-60, sube a 100 solo en hover — para que la elegida resalte de verdad y
-        // no compita con cinco tarjetas iguales de "disponibles".
-        const INACTIVO = 'border-slate-200 bg-white opacity-60 hover:opacity-100 hover:border-slate-300 hover:bg-slate-50';
-
-        const repintar = () => {
-            contenedorEstado.querySelectorAll('.gh-estado-opcion').forEach((tarjeta) => {
-                const activa = tarjeta.querySelector('input[name="estado"]').checked;
-                tarjeta.className = `${BASE} ${activa ? `${tarjeta.dataset.borde} ${tarjeta.dataset.fondo} opacity-100 shadow-sm gh-estado-shine` : INACTIVO}`;
-                const texto = tarjeta.querySelector('.gh-estado-texto');
-                if (texto) texto.className = `gh-estado-texto text-xs font-semibold flex-1 truncate ${activa ? tarjeta.dataset.texto : 'text-slate-600'}`;
-                const check = tarjeta.querySelector('.gh-estado-check');
-                if (check) check.className = `gh-estado-check w-4 h-4 rounded-full items-center justify-center flex-shrink-0 ${tarjeta.dataset.check} ${activa ? 'flex' : 'hidden'}`;
-            });
-        };
-        // "Recibida" no se elige a mano: la tarjeta abre "Recibir orden", que es lo que mete la
-        // mercancía al inventario (el servidor rechaza el cambio manual igual). El estado
-        // vuelve al que estaba hasta que la recepción se confirme.
-        const estadoInicial = contenedorEstado.querySelector('input[name="estado"]:checked')?.value;
-        contenedorEstado.querySelectorAll('input[name="estado"]').forEach((radio) => radio.addEventListener('change', () => {
-            if (radio.value === 'recibida' && estadoInicial !== 'recibida') {
-                const anterior = contenedorEstado.querySelector(`input[name="estado"][value="${estadoInicial}"]`);
-                if (anterior) anterior.checked = true;
-                repintar();
-                document.getElementById('btn-recibir-orden')?.click();
-                return;
-            }
-            repintar();
-        }));
-    })();
-
     // ── Líneas (insumos) ────────────────────────────────────────────────────────────────
     const tabla = document.getElementById('tabla-lineas-orden');
     const filaVacia = document.getElementById('sin-lineas-orden');
@@ -108,7 +68,8 @@ if (form) {
     // el texto formateado de la celda.
     const lineasExistentesBase = Array.from(tabla.querySelectorAll('tr[data-origen="existente"]')).map(tr => ({
         idDetalleOrdenCompra: Number(tr.dataset.uid),
-        valorTotal: Number(tr.dataset.valorTotal)
+        valorTotal: Number(tr.dataset.valorTotal),
+        rollos: Number(tr.dataset.rollos) || 0
     }));
     let idsLineasEliminar = [];
 
@@ -132,8 +93,17 @@ if (form) {
         const valorIva = PORCENTAJE_IVA > 0 ? round2(subtotal * (PORCENTAJE_IVA / 100)) : 0;
         const total = round2(subtotal + valorIva);
         const totalItems = tabla.querySelectorAll('tr[data-origen]').length;
+        // Rollos pedidos: las líneas que se compran por rollo (las demás van en kg o metros).
+        const rollos = lineasExistentesBase
+            .filter(l => !idsLineasEliminar.includes(l.idDetalleOrdenCompra))
+            .reduce((acc, l) => acc + l.rollos, 0)
+            + lineasNuevas.reduce((acc, l) => acc + (l.unidadCompra === 'rollo' ? Number(l.cantidad) || 0 : 0), 0);
 
         document.getElementById('resumen-items').textContent = totalItems.toLocaleString('es-CO');
+        const elRollos = document.getElementById('resumen-rollos');
+        if (elRollos) {
+            elRollos.textContent = rollos ? `(${rollos.toLocaleString('es-CO')} ${rollos === 1 ? 'rollo' : 'rollos'})` : '';
+        }
         document.getElementById('resumen-subtotal').textContent = money(subtotal);
         const elIva = document.getElementById('resumen-iva');
         if (elIva) elIva.textContent = PORCENTAJE_IVA > 0 ? money(valorIva) : 'Incluido';
@@ -199,13 +169,35 @@ if (form) {
     if (PERMITE_LINEAS) iniciarModalLineaInsumo({
         tabla,
         buscarLinea: (uid) => (uid > 0 ? mapaLineasExistentes.get(uid) : lineasNuevas.find(x => x.uid === uid)),
-        alConfirmar: ({ filas, editandoUid }) => {
+        // Las que la orden conserva: las guardadas que no se quitaron y las nuevas de esta sesión.
+        lineasActuales: () => [
+            ...[...mapaLineasExistentes.values()]
+                .filter(l => !idsLineasEliminar.includes(l.idDetalleOrdenCompra))
+                .map(l => ({ ...l, uid: l.idDetalleOrdenCompra })),
+            ...lineasNuevas
+        ],
+        alConfirmar: ({ filas, editandoUid, sumas }) => {
             if (editandoUid !== null) {
                 if (editandoUid > 0) idsLineasEliminar.push(editandoUid);
                 else lineasNuevas = lineasNuevas.filter(x => x.uid !== editandoUid);
             }
+            // Un insumo + color que ya estaba crece en vez de repetirse. Una nueva se cambia en
+            // su lugar; una guardada se reemplaza por una nueva con la suma (el servidor ya sabe
+            // quitar una línea y agregar otra en la misma edición).
+            sumas.forEach(({ uid, ...cambio }) => {
+                tabla.querySelector(`tr[data-uid="${uid}"]`)?.remove();
+                if (uid > 0) {
+                    idsLineasEliminar.push(uid);
+                    const { idDetalleOrdenCompra, cantidadRecibida, ...base } = mapaLineasExistentes.get(uid);
+                    filas.push({ ...base, ...cambio });
+                } else {
+                    const linea = lineasNuevas.find(x => x.uid === uid);
+                    lineasNuevas = lineasNuevas.filter(x => x.uid !== uid);
+                    filas.push({ ...linea, ...cambio });
+                }
+            });
             filas.forEach(f => {
-                const nueva = { uid: proximoUidNueva--, ...f };
+                const nueva = { ...f, uid: proximoUidNueva-- };
                 lineasNuevas.push(nueva);
                 filaVacia.classList.add('hidden');
                 renderFilaNueva(nueva);
@@ -227,10 +219,25 @@ if (form) {
         }
         if (!ok) return;
 
-        const estado = document.querySelector('#estadoOrden input[name="estado"]:checked')?.value;
+        // El estado no se elige en esta pantalla: avanza con sus propios pasos (el proveedor
+        // confirma en el portal, "Recibir y verificar"). Al guardar se conserva el que tiene.
+        const estado = form.dataset.estadoLeido;
         const notas = document.getElementById('notas').value.trim() || null;
         const fechaEntregaEstimada = document.getElementById('fechaEntregaEstimada').value || null;
         const payloadLineasNuevas = lineasNuevas.map(aPayloadLinea);
+
+        // Telas que se quitan y de las que el proveedor ya registró rollos en su borrador: si
+        // la misma tela (insumo, color, presentación) sigue en la orden, sus rollos pasan a
+        // ella; si no, se descartan. Lo decide el servidor (reubicarRollosBorrador); acá se avisa.
+        const claveTela = (l) => `${l.idMaterial}|${l.idAtributoColor ?? ''}|${l.unidadCompra ?? ''}`;
+        const quedan = new Set([
+            ...[...mapaLineasExistentes.values()].filter(l => !idsLineasEliminar.includes(l.idDetalleOrdenCompra)),
+            ...lineasNuevas
+        ].map(claveTela));
+        const seDescartan = idsLineasEliminar
+            .map(id => mapaLineasExistentes.get(id))
+            .filter(l => l?.rollosBorrador && !quedan.has(claveTela(l)));
+        const cambianLineas = idsLineasEliminar.length > 0 || lineasNuevas.length > 0;
 
         const CODIGO_ID = 'oc-codigo-empleado';
         const ESTADO_ID = 'oc-codigo-estado';
@@ -240,7 +247,11 @@ if (form) {
                 <div class="gh-conf-html">
                     ${cabeceraConfirmacion({ icono: 'fi-rr-file-signature', badge: 'Confirmar cambios', contexto: document.getElementById('resumen-total').textContent })}
                     <div class="px-7 pt-1 pb-5">
-                        <div class="gh-conf-aviso"><i class="fi fi-rr-info"></i>
+                        ${seDescartan.length ? `<div class="gh-conf-aviso gh-conf-aviso--alerta" style="margin:0 0 .75rem"><i class="fi fi-rr-exclamation"></i>
+                            <span>El proveedor ya registró rollos de ${seDescartan.map(l => `<strong>${esc(l.nombreMaterial)}${l.colorNombre ? ` ${esc(l.colorNombre)}` : ''}</strong> (${l.rollosBorrador})`).join(', ')}. Al quitar esa tela se descartan.</span></div>` : ''}
+                        ${EN_PORTAL && cambianLineas ? `<div class="gh-conf-aviso" style="margin:0 0 .75rem"><i class="fi fi-rr-signal-stream"></i>
+                            <span>El proveedor tiene esta orden en su portal: verá el cambio al instante, con un aviso.</span></div>` : ''}
+                        <div class="gh-conf-aviso" style="margin:0"><i class="fi fi-rr-info"></i>
                             <span>Los cambios quedan registrados a nombre del empleado que los autoriza.</span></div>
                     </div>
                     <p class="gh-conf-campo-label">Código de empleado que autoriza</p>
@@ -249,7 +260,7 @@ if (form) {
                 </div>`,
             showCancelButton: true,
             confirmButtonText: 'Guardar cambios',
-            cancelButtonText: 'Cancelar',
+            cancelButtonText: 'Volver',
             focusCancel: false,
             reverseButtons: true,
             didOpen: () => abrirConCodigoEmpleado(CODIGO_ID, ESTADO_ID),
@@ -263,7 +274,7 @@ if (form) {
                     const r = await fetch(`/admin/insumos/compra/${ID_ORDEN}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json'},
-                        body: JSON.stringify({ estado, notas, fechaEntregaEstimada, lineasNuevas: payloadLineasNuevas, idsLineasEliminar, codigoEmpleado })
+                        body: JSON.stringify({ estado, estadoLeido: form.dataset.estadoLeido, notas, fechaEntregaEstimada, lineasNuevas: payloadLineasNuevas, idsLineasEliminar, codigoEmpleado })
                     });
                     const d = await r.json().catch(() => ({}));
                     if (d.logout) { window.location.href = '/'; return false; }
@@ -279,9 +290,8 @@ if (form) {
         }));
         if (!isConfirmed) return;
 
-        const etiquetaEstadoGuardado = document.querySelector('#estadoOrden input[name="estado"]:checked')?.dataset.etiqueta || '';
         await Swal.fire({
-            ...opcionesConfirmacion({ variante: 'ingreso', html: `<div class="gh-conf-html">${cabeceraConfirmacion({ icono: 'fi-rr-check', badge: 'Cambios guardados', contexto: etiquetaEstadoGuardado ? `Estado: ${etiquetaEstadoGuardado}` : '' })}</div>` }),
+            ...opcionesConfirmacion({ variante: 'ingreso', html: `<div class="gh-conf-html">${cabeceraConfirmacion({ icono: 'fi-rr-check', badge: 'Cambios guardados', contexto: '' })}</div>` }),
             showCancelButton: false,
             confirmButtonText: 'Entendido'
         });
@@ -425,3 +435,32 @@ if (form) {
         });
     })();
 }
+
+// Conciliación con el despacho declarado: cada tela abre y cierra su lista de rollos (con la
+// etiqueta de cada uno para imprimir). Funciona aunque la orden no tenga formulario editable.
+document.getElementById('card-conciliacion')?.addEventListener('click', (ev) => {
+    const boton = ev.target.closest('[data-desglose]');
+    if (!boton) return;
+    const fila = document.getElementById(`desglose-${boton.dataset.desglose}`);
+    if (!fila) return;
+    const abierto = fila.classList.toggle('hidden') === false;
+    boton.setAttribute('aria-expanded', String(abierto));
+    boton.querySelector('[data-texto]').textContent = abierto ? 'Ocultar' : 'Ver rollos';
+    boton.querySelector('i')?.classList.toggle('rotate-180', abierto);
+});
+
+// Notas: cuántos caracteres quedan (el máximo lo pone el maxlength del campo; el servidor
+// lo revalida igual).
+(function () {
+    const notas = document.getElementById('notas');
+    const contador = document.getElementById('notas-contador');
+    if (!notas || !contador) return;
+    const max = Number(notas.maxLength) || 1000;
+    const pintar = () => {
+        const n = notas.value.length;
+        contador.textContent = `${n.toLocaleString('es-CO')} / ${max.toLocaleString('es-CO')}`;
+        contador.classList.toggle('text-amber-600', n > max * 0.9);
+    };
+    notas.addEventListener('input', pintar);
+    pintar();
+})();

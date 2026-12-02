@@ -1,6 +1,7 @@
 import { escaparHtml as esc } from './escaparHtml.js';
 import { activarFormularioInsumo } from './formularioInsumo.js';
 import { crearModalColores } from './modalColores.js';
+import { opcionesConfirmacion, cabeceraConfirmacion } from './modalConfirmacion.js';
 
 // Modal "Agregar insumo" de una orden de compra (también edita: mismo formulario, con los
 // datos de la línea precargados). Lo usan la orden nueva (ordenCompra.js) y el detalle de
@@ -10,10 +11,14 @@ import { crearModalColores } from './modalColores.js';
 //
 //   buscarLinea(uid)  → la línea que abre el lápiz de una fila (cada pantalla las guarda
 //                       distinto: la nueva en un arreglo, el detalle separa existentes y nuevas).
-//   alConfirmar({ filas, editandoUid }) → qué hacer con lo que salió del formulario. `filas`
-//                       es una línea por color elegido (o una sola, sin color), todas con el
-//                       mismo insumo y características; `editandoUid` es el uid de la línea
-//                       que se está reemplazando, o null si es un alta.
+//   lineasActuales()  → las líneas que ya tiene la orden, cada una con su `uid`. Con eso el
+//                       modal reconoce un insumo + color que ya está y lo suma ahí (con la
+//                       misma regla del servidor, claveLineaOrden en helpers/ordenesCompra.js).
+//   alConfirmar({ filas, editandoUid, sumas }) → qué hacer con lo que salió del formulario.
+//                       `filas` es una línea nueva por color elegido (o una sola, sin color),
+//                       todas con el mismo insumo y características; `sumas` son las que ya
+//                       estaban y crecen: [{ uid, cantidad, valorUnitario, valorTotal }];
+//                       `editandoUid` es el uid de la línea que se está reemplazando, o null.
 //
 // Editar es, por dentro, quitar la línea original y agregar la(s) que salga(n) del
 // formulario: si una edición pasa de un color a dos, la línea se parte en dos sin un caso
@@ -36,8 +41,43 @@ export const aPayloadLinea = (l) => ({
 
 // Mismo patrón que round2 de helpers/formatMoney.js.
 const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+const pesos = (n) => `$${Math.round(n).toLocaleString('es-CO')}`;
 
-export function iniciarModalLineaInsumo({ tabla, buscarLinea, alConfirmar }) {
+// Qué hace que dos líneas sean "lo mismo": insumo, color, presentación y características.
+// La misma regla que claveLineaOrden (helpers/ordenesCompra.js), que la revisa en el servidor.
+export const claveLinea = (l) => JSON.stringify([
+    String(l.idMaterial),
+    l.idAtributoColor ? String(l.idAtributoColor) : null,
+    l.unidadCompra || null,
+    Object.entries(l.caracteristicas || {}).sort(([a], [b]) => a.localeCompare(b))
+]);
+
+// El insumo + color ya está en la orden con otro precio: ¿con cuál quedan todos? null = volver.
+async function precioAlSumar({ nombre, cantidadAntes, cantidadSuma, unidad, precioAntes, precioNuevo }) {
+    const total = cantidadAntes + cantidadSuma;
+    const r = await Swal.fire(opcionesConfirmacion({
+        variante: 'neutro',
+        html: `
+            <div class="gh-conf-html">
+                ${cabeceraConfirmacion({ icono: 'fi-rr-layer-plus', badge: 'Ya está en la orden', contexto: esc(nombre) })}
+                <div class="px-7 pt-1 pb-5 text-sm text-slate-600 leading-relaxed">
+                    <p>Se suma a la misma línea: <strong class="text-slate-800 tabular-nums">${cantidadAntes.toLocaleString('es-CO')} + ${cantidadSuma.toLocaleString('es-CO')} = ${total.toLocaleString('es-CO')} ${esc(unidad)}</strong>.</p>
+                    <p class="mt-2">Tenía un valor unitario de <strong class="tabular-nums">${pesos(precioAntes)}</strong> y escribiste <strong class="tabular-nums">${pesos(precioNuevo)}</strong>. ¿Cuál queda para las ${total.toLocaleString('es-CO')}?</p>
+                </div>
+            </div>`,
+        showDenyButton: true,
+        showCancelButton: true,
+        confirmButtonText: `Usar ${pesos(precioNuevo)}`,
+        denyButtonText: `Dejar ${pesos(precioAntes)}`,
+        cancelButtonText: 'Volver',
+        customClass: { denyButton: 'gh-conf-btn gh-conf-cancelar' }
+    }));
+    if (r.isConfirmed) return precioNuevo;
+    if (r.isDenied) return precioAntes;
+    return null;
+}
+
+export function iniciarModalLineaInsumo({ tabla, buscarLinea, lineasActuales = () => [], alConfirmar }) {
     const modal = document.getElementById('modal-agregar-insumo');
     if (!modal) return;
     const tituloModal    = document.getElementById('modal-agregar-insumo-titulo');
@@ -137,9 +177,27 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, alConfirmar }) {
         sufijoUnidad.textContent = u;
         modal.querySelectorAll('[data-sufijo-unidad]').forEach(el => { el.textContent = u; });
     };
+    // Un insumo que se pide por color (data-requiere-color, lo decide el servidor) no deja
+    // escribir cantidad ni valor hasta elegir el color.
+    const avisoColor = document.getElementById('li-aviso-color');
+    const errorColor = document.getElementById('error-li-color');
+    const requiereColor = () => selMaterial.selectedOptions[0]?.dataset.requiereColor !== undefined;
+    const pintarBloqueoColor = () => {
+        const bloqueado = requiereColor() && coloresElegidos.length === 0;
+        [inpCantidad, inpValor].forEach(inp => {
+            inp.disabled = bloqueado;
+            inp.classList.toggle('opacity-50', bloqueado);
+            inp.classList.toggle('cursor-not-allowed', bloqueado);
+        });
+        avisoColor?.classList.toggle('hidden', !bloqueado);
+        avisoColor?.classList.toggle('flex', bloqueado);
+        if (!bloqueado) { errorColor?.classList.add('hidden'); }
+    };
+
     selMaterial.addEventListener('change', () => {
         if (selPresentacion) selPresentacion.value = selMaterial.selectedOptions[0]?.dataset.unidad || '';
         pintarSufijos();
+        pintarBloqueoColor();
     });
     selPresentacion?.addEventListener('change', pintarSufijos);
 
@@ -162,12 +220,14 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, alConfirmar }) {
             contChips.appendChild(chip);
         });
     };
-    contChips.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-quitar-color]');
-        if (!btn) return;
-        coloresElegidos = coloresElegidos.filter(c => String(c.idAtributo) !== btn.dataset.quitarColor);
+    const quitarColor = (idAtributo) => {
+        coloresElegidos = coloresElegidos.filter(c => String(c.idAtributo) !== String(idAtributo));
         renderChipsColores();
         renderSeccionCantidadValor();
+    };
+    contChips.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-quitar-color]');
+        if (btn) quitarColor(btn.dataset.quitarColor);
     });
 
     // Una fila de cantidad/valor por color — solo cuando hay 2 o más elegidos.
@@ -187,24 +247,52 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, alConfirmar }) {
             <div class="relative flex-1">
                 <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">$</span>
                 <input type="text" inputmode="numeric" autocomplete="off" placeholder="Valor unitario" class="field-text text-sm pl-6" data-val>
-            </div>`;
+            </div>
+            <button type="button" data-quitar-fila-color="${esc(String(color.idAtributo))}" title="Quitar ${esc(color.valor)}" aria-label="Quitar ${esc(color.valor)}"
+                    class="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-50 transition-colors cursor-pointer">
+                <i class="fi fi-rr-trash text-xs"></i>
+            </button>`;
         window.initMoneyInput?.(fila.querySelector('[data-cant]'));
         window.initMoneyInput?.(fila.querySelector('[data-val]'));
         return fila;
     };
+    contFilasColor.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-quitar-fila-color]');
+        if (btn) quitarColor(btn.dataset.quitarFilaColor);
+    });
 
+    // Lo escrito se conserva al agregar o quitar colores: cada fila guarda lo suyo, y al pasar
+    // de un color a varios (o al revés) la cantidad y el valor viajan entre los dos bloques.
     const renderSeccionCantidadValor = () => {
+        const escrito = new Map();
+        contFilasColor.querySelectorAll('[data-fila-color]').forEach(f => escrito.set(f.dataset.filaColor, {
+            cant: f.querySelector('[data-cant]').value, val: f.querySelector('[data-val]').value
+        }));
+        const veniaSimple = seccionPorColor.classList.contains('hidden');
+
         if (coloresElegidos.length >= 2) {
+            if (veniaSimple && coloresElegidos[0] && (inpCantidad.value || inpValor.value)) {
+                escrito.set(String(coloresElegidos[0].idAtributo), { cant: inpCantidad.value, val: inpValor.value });
+            }
             seccionSimple.classList.add('hidden');
             seccionPorColor.classList.remove('hidden');
             seccionPorColor.classList.add('flex');
             contFilasColor.innerHTML = '';
-            coloresElegidos.forEach(c => contFilasColor.appendChild(construirFilaColor(c)));
+            coloresElegidos.forEach(c => {
+                const fila = construirFilaColor(c);
+                const previo = escrito.get(String(c.idAtributo));
+                if (previo) { fila.querySelector('[data-cant]').value = previo.cant; fila.querySelector('[data-val]').value = previo.val; }
+                contFilasColor.appendChild(fila);
+            });
         } else {
+            const queda = coloresElegidos[0] && escrito.get(String(coloresElegidos[0].idAtributo));
+            if (!veniaSimple && queda) { inpCantidad.value = queda.cant; inpValor.value = queda.val; }
+            contFilasColor.innerHTML = '';
             seccionPorColor.classList.add('hidden');
             seccionPorColor.classList.remove('flex');
             seccionSimple.classList.remove('hidden');
         }
+        pintarBloqueoColor();
     };
 
     // Lee cada fila de #li-filas-por-color; null si alguna cantidad/valor no es válido (y
@@ -287,6 +375,8 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, alConfirmar }) {
         renderSeccionCantidadValor();
         ['material', 'cantidad', 'valorUnitario'].forEach(c => pintarErrorLi(c, ''));
         errorPorColor.classList.add('hidden');
+        errorColor?.classList.add('hidden');
+        pintarBloqueoColor();
     };
     document.getElementById('btn-limpiar-li')?.addEventListener('click', limpiarModal);
     document.getElementById('btn-agregar-insumo')?.addEventListener('click', limpiarModal);
@@ -336,10 +426,14 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, alConfirmar }) {
         if (l) abrirParaEditar(l, uid);
     });
 
-    btnConfirmarLi?.addEventListener('click', () => {
+    btnConfirmarLi?.addEventListener('click', async () => {
         const op = selMaterial.selectedOptions[0];
         let huboError = false;
         if (!selMaterial.value) { pintarErrorLi('material', 'Elige un insumo.'); huboError = true; } else pintarErrorLi('material', '');
+        if (selMaterial.value && requiereColor() && !coloresElegidos.length) {
+            if (errorColor) { errorColor.textContent = 'Elige el color de este insumo.'; errorColor.classList.remove('hidden'); }
+            return;
+        }
 
         // Una línea por color elegido (o una sola, sin color, si no se eligió ninguno) —
         // todas comparten insumo y características, cada una con su propia cantidad/valor.
@@ -383,10 +477,34 @@ export function iniciarModalLineaInsumo({ tabla, buscarLinea, alConfirmar }) {
             caracteristicas
         }));
 
+        // Un insumo + color que ya está en la orden no se repite: se suma a esa línea. Si el
+        // precio es otro, se pregunta con cuál quedan; "Volver" deja el formulario como estaba.
+        const yaEstan = new Map(lineasActuales()
+            .filter(l => l.uid !== editandoUid)
+            .map(l => [claveLinea(l), l]));
+        const nuevas = [];
+        const sumas = [];
+        for (const f of filas) {
+            const existente = yaEstan.get(claveLinea(f));
+            if (!existente) { nuevas.push(f); continue; }
+            const cantidad = existente.cantidad + f.cantidad;
+            let valorUnitario = existente.valorUnitario;
+            if (f.valorUnitario !== existente.valorUnitario) {
+                valorUnitario = await precioAlSumar({
+                    nombre: `${f.nombreMaterial}${f.colorNombre ? ` · ${f.colorNombre}` : ''}`,
+                    cantidadAntes: existente.cantidad, cantidadSuma: f.cantidad,
+                    unidad: UNIDAD_ETIQUETA[f.unidadCompra] || '',
+                    precioAntes: existente.valorUnitario, precioNuevo: f.valorUnitario
+                });
+                if (valorUnitario === null) return;
+            }
+            sumas.push({ uid: existente.uid, cantidad, valorUnitario, valorTotal: round2(cantidad * valorUnitario) });
+        }
+
         // La fila original se saca de la tabla acá; cada pantalla saca la línea de su
         // propio estado en alConfirmar.
         if (editandoUid !== null) tabla.querySelector(`tr[data-uid="${editandoUid}"]`)?.remove();
-        alConfirmar({ filas, editandoUid });
+        alConfirmar({ filas: nuevas, editandoUid, sumas });
         cerrar();
     });
 }

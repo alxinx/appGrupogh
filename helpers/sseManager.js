@@ -14,6 +14,8 @@ export const sendEvent = (res, event, data) => {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 };
 
+export const cuantosClientes = (idPdv) => clients.get(idPdv)?.size ?? 0;
+
 export const broadcast = (idPdv, event, data) => {
     clients.get(idPdv)?.forEach(res => sendEvent(res, event, data));
 };

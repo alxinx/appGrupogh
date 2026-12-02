@@ -353,7 +353,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div style="padding: 1.125rem 1.75rem 0; display:flex; gap:.75rem;">
                         <div style="flex:1;">
                             <label for="gh-input-fecha-abono" style="display:block; text-align:left; font-size:12px; font-weight:600; color:#64748b; margin-bottom:8px;">Fecha</label>
-                            <input id="gh-input-fecha-abono" type="datetime-local" value="${datos.ahora || ''}" max="${datos.ahora || ''}"
+                            <input id="gh-input-fecha-abono" type="text" data-fecha="hora" value="${datos.ahora || ''}" max="${datos.ahora || ''}"
                                    style="width:100%; box-sizing:border-box; padding:11px 12px; font-size:13px; border:1px solid #cbd5e1; border-radius:10px; outline:none;" />
                         </div>
                         <div style="flex:1;">

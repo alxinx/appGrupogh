@@ -13,6 +13,10 @@ import { errorPublico } from './helpers.js';
 export const CODIGOS_TIPO_DOCUMENTO_EMPLEADO = Empleados.getAttributes().TipoDocumento.values;
 export const CARGOS_EMPLEADO     = Empleados.getAttributes().cargo.values;
 export const CONTRATOS_EMPLEADO  = Empleados.getAttributes().tipoContrato.values;
+/** Sub-áreas de un cargo 'operario' (corte, confección, despacho). */
+export const AREAS_OPERATIVAS    = Empleados.getAttributes().areaOperativa.values;
+/** Nombre de cada área operativa en pantalla (formulario de Personal). */
+export const ETIQUETA_AREA_OPERATIVA = { corte: 'Corte y Preparación', confeccion: 'Confección', despacho: 'Despacho' };
 
 /** Sede de quien no trabaja en un punto de venta (administrativo, operario, otro). */
 export const ID_SEDE_ADMINISTRATIVA = '00000000-0000-0000-0000-000000000000';
@@ -21,9 +25,20 @@ export const CARGOS_CON_SEDE = ['vendedor', 'bodega'];
 
 // Cargo → rol de USUARIOS. Un cargo que no está acá no tiene acceso al sistema.
 const ROL_POR_CARGO = { vendedor: 'STORE', bodega: 'EMPLOYER', administrativo: 'ADMIN' };
+// Un operario solo tiene acceso según su área: hoy, corte, por el portal del operador
+// (decidido con el dueño el 2026-12-01). Confección y despacho todavía no entran.
+const ROL_POR_AREA_OPERATIVA = { corte: 'OPERADOR' };
 
-/** Rol de acceso del cargo, o null si no tiene. `hasOwn`: 'constructor' no es un cargo. */
-export const rolDeCargo = (cargo) => (Object.hasOwn(ROL_POR_CARGO, cargo) ? ROL_POR_CARGO[cargo] : null);
+/**
+ * Rol de acceso del cargo (y del área, si es operario), o null si no tiene.
+ * `hasOwn`: 'constructor' no es un cargo ni un área.
+ */
+export const rolDeCargo = (cargo, areaOperativa = null) => {
+    if (cargo === 'operario') {
+        return Object.hasOwn(ROL_POR_AREA_OPERATIVA, areaOperativa) ? ROL_POR_AREA_OPERATIVA[areaOperativa] : null;
+    }
+    return Object.hasOwn(ROL_POR_CARGO, cargo) ? ROL_POR_CARGO[cargo] : null;
+};
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const texto = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -64,6 +79,14 @@ export const validarDatosEmpleado = async (body, { documentoVigente = null } = {
     const cargo = body.cargo;
     if (!CARGOS_EMPLEADO.includes(cargo)) errores.cargo = 'El área de desempeño es inválida';
 
+    // La sub-área solo existe para un operario, y ahí es obligatoria: de ella depende si
+    // la persona tiene acceso. En cualquier otro cargo se guarda NULL.
+    let areaOperativa = null;
+    if (cargo === 'operario') {
+        areaOperativa = texto(body.areaOperativa);
+        if (!AREAS_OPERATIVAS.includes(areaOperativa)) errores.areaOperativa = 'Selecciona el área operativa';
+    }
+
     if (!texto(body.departamentoSelect)) errores.departamento = 'El departamento es requerido';
     if (!texto(body.ciudadSelect))       errores.ciudad       = 'La ciudad es requerida';
 
@@ -93,6 +116,7 @@ export const validarDatosEmpleado = async (body, { documentoVigente = null } = {
             SegundoApellido: texto(body.SegundoApellido) || null,
             emailEmpleado,
             cargo,
+            areaOperativa,
             idPuntoDeVenta
         }
     };

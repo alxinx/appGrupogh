@@ -4,6 +4,7 @@ import { crearConCodigo } from './secuencias.js';
 import { errorPublico } from './helpers.js';
 import { dec, a4 } from './unidadesInsumo.js';
 import { columnasActor, registrarSalidaAjuste } from './inventarioInsumos.js';
+import { codigoEtiquetaRollo } from './etiquetaCodigo.js';
 
 // Rollos de tela (decidido con el dueño el 2026-11-21). Toda tela que entra queda "sin
 // tender"; el operador elige los rollos que tiende y desde ahí reposan las horas del
@@ -55,18 +56,25 @@ const constancia = (rollo, { accion, desde, hacia, cantidadCm = null, motivo = n
 /**
  * Crea los rollos de una capa recién entrada. `metrajesCm` es la lista de lo que mide cada
  * uno (en cm); su suma tiene que ser la cantidad de la capa. Nacen sin tender.
+ * `codigos` (opcional): los códigos ya reservados para estos rollos, en el mismo orden (los
+ * que el proveedor declaró y el operador etiquetó antes de recibir). Los que falten toman
+ * el siguiente número de la secuencia.
  */
-export async function crearRollos({ capa, metrajesCm, actor, transaction }) {
+export async function crearRollos({ capa, metrajesCm, codigos = [], actor, transaction }) {
     if (!transaction) throw new Error('crearRollos: va dentro de una transacción');
     const total = metrajesCm.reduce((s, m) => s.plus(dec(m)), dec(0));
     if (!total.eq(dec(capa.cantidadInicial))) throw new Error('crearRollos: los rollos no suman lo que entró a la capa');
     const creados = [];
-    for (const m of metrajesCm) {
-        // Uno por uno: cada rollo toma su número de SECUENCIAS. Acotado por ROLLOS_POR_LINEA_MAX.
-        const rollo = await crearConCodigo(InsumoRollo, 'codigoRollo', 'R-', 'rollo_tela', {
+    for (const [i, m] of metrajesCm.entries()) {
+        // Uno por uno: cada rollo toma su código reservado o su número de SECUENCIAS.
+        // Acotado por ROLLOS_POR_LINEA_MAX.
+        const datos = {
             idCapa: capa.idCapa, idMaterial: capa.idMaterial, idAtributoColor: capa.idAtributoColor ?? null,
             metrajeInicialCm: a4(m), metrajeActualCm: a4(m), estado: 'sin_tender'
-        }, transaction);
+        };
+        const rollo = codigos[i]
+            ? await InsumoRollo.create({ ...datos, codigoRollo: codigos[i] }, { transaction })
+            : await crearConCodigo(InsumoRollo, 'codigoRollo', 'R-', 'rollo_tela', datos, transaction);
         await constancia(rollo, { accion: 'recibido', desde: null, hacia: 'sin_tender', cantidadCm: m }, actor, transaction);
         creados.push(rollo);
     }
@@ -215,9 +223,10 @@ export async function datosEtiquetasRollos(ids) {
 export const lineasEtiquetaRollo = (f) => {
     const metros = (Number(f.metrajeInicialCm) / 100).toLocaleString('es-CO', { maximumFractionDigits: 2 });
     const fecha = new Date(f.createdAt).toLocaleDateString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: 'short', year: 'numeric' });
+    const codigo = codigoEtiquetaRollo(f.codigoRollo, f.numeroOrden);
     return [
-        { texto: f.color ? `${f.codigoRollo} · ${f.color}` : f.codigoRollo, tamano: 8.5, negrita: true, alto: 10, recortar: true },
+        { texto: f.color ? `${codigo} · ${f.color}` : codigo, tamano: 8.5, negrita: true, alto: 10, recortar: true },
         { texto: `${f.material} · ${metros} m`, tamano: 7, alto: 9, recortar: true },
-        { texto: f.numeroOrden ? `${fecha} · ${f.numeroOrden}` : fecha, tamano: 6.5, alto: 8, recortar: true }
+        { texto: fecha, tamano: 6.5, alto: 8, recortar: true }
     ];
 };

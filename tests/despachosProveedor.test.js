@@ -9,7 +9,8 @@ import {
     DespachoProveedorEstado, OrdenesCompraHistorial
 } from '../models/index.js';
 import {
-    validarRollosDeclarados, guardarBorradorDespacho, enviarDespacho, despachosDeOrden, lineasDeclarables, LIMITES_DESPACHO
+    validarRollosDeclarados, guardarBorradorDespacho, enviarDespacho, despachosDeOrden, lineasDeclarables, LIMITES_DESPACHO, seDeclaraEnPortal,
+    datosEtiquetasDespacho
 } from '../helpers/despachosProveedor.js';
 import { plantillaDespacho, leerExcelDespacho } from '../helpers/excelDespacho.js';
 import { migrarTablaAppendOnly } from '../seed/tablaAppendOnly.js';
@@ -22,6 +23,8 @@ let proveedor, tela, insumo, camel, negro, codigo = 0;
 before(async () => {
     await prepararBaseDePrueba();
     await migrarTablaAppendOnly({ modelo: DespachoProveedorEstado, tabla: 'DESPACHOS_PROVEEDOR_ESTADOS', mensaje: 'DESPACHOS_PROVEEDOR_ESTADOS es append-only: no se edita ni se borra.', argv: [] });
+    // El clon de prueba no trae las secuencias: los rollos enviados toman su código R-N de aquí.
+    await db.query("INSERT IGNORE INTO SECUENCIAS (nombre, valor) VALUES ('rollo_tela', 0)");
     const { idUsuario } = await crearEmpleadoConUsuario();
     proveedor = await Provedores.create({
         razonSocial: 'Telas del Valle', tipoDocumento: 'NIT', taxIdSupplier: String(Date.now()).slice(-10), nombreContacto: 'Carlos',
@@ -144,37 +147,140 @@ test('la constancia del despacho no se edita ni se borra', async () => {
     await assert.rejects(() => db.query('DELETE FROM DESPACHOS_PROVEEDOR_ESTADOS WHERE idRegistro = :id', { replacements: { id: fila.idRegistro } }), /append-only/);
 });
 
-test('la plantilla de la orden se llena y se vuelve a leer igual', async () => {
+test('la plantilla viene llena (una fila por rollo, con tela y color) y se vuelve a leer igual', async () => {
     const { orden, lineaCamel, lineaNegro } = await nuevaOrden();
+    // Camel se pide por rollos (3) y ya tiene uno guardado; Negro sigue por kilo (sin tope).
+    await lineaCamel.update({ cantidad: 3, unidadCompra: 'rollo', valorTotal: 3 * 20000 });
+    await guardar(orden, [{ idLinea: lineaCamel.idDetalleOrdenCompra, pesoKg: '25,1', valorKg: '18.500' }]);
     const declarables = await declarablesDe(orden);
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(await plantillaDespacho({ numeroOrden: orden.numeroOrden, declarables }));
-    const hoja = wb.getWorksheet('ROLLOS');
-    hoja.getRow(2).values = ['Poli lycra · Camel', 25.1, 61, 'BL-1'];
-    hoja.getRow(3).values = ['Poli lycra · Negro', '23,4', '', ''];
-    hoja.getRow(4).values = ['Poli lycra · Camel', 999, '', ''];
-    const archivo = Buffer.from(await wb.xlsx.writeBuffer());
 
-    const vista = await leerExcelDespacho(archivo, declarables);
-    assert.equal(vista.filas.length, 3);
-    assert.deepEqual(vista.rollos.map(r => [r.idLinea, r.pesoKg]), [[lineaCamel.idDetalleOrdenCompra, '25.1'], [lineaNegro.idDetalleOrdenCompra, '23.4']]);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await plantillaDespacho({
+        numeroOrden: orden.numeroOrden, declarables,
+        borrador: (await despachosDeOrden(orden.idOrdenCompra)).borrador.rollos
+    }));
+    const hoja = wb.getWorksheet('ROLLOS');
+    const fila = (n) => hoja.getRow(n).values.slice(1, 6);
+    assert.deepEqual(hoja.getRow(1).values.slice(1, 6), ['NUM', 'TELA', 'COLOR', 'KG', 'VALOR KG']);
+    assert.deepEqual(fila(2), [1, 'Poli lycra', 'Camel', 25.1, 18500]);       // lo guardado
+    assert.deepEqual(fila(3).slice(0, 3), [2, 'Poli lycra', 'Camel']);         // los otros 2 rollos pedidos
+    assert.deepEqual(fila(4).slice(0, 3), [3, 'Poli lycra', 'Camel']);
+    assert.deepEqual(fila(5).slice(0, 3), [4, 'Poli lycra', 'Negro']);         // por kilo: una fila
+
+    // Hoja protegida: NUM, TELA y COLOR bloqueados en las filas llenas; KG y VALOR KG libres;
+    // en las filas libres también se eligen TELA y COLOR. Las filas alternan su color.
+    assert.ok(hoja.sheetProtection?.sheet, 'la hoja va protegida');
+    assert.notEqual(hoja.getCell('B2').protection?.locked, false, 'en Excel una celda está bloqueada salvo que diga lo contrario');
+    assert.equal(hoja.getCell('D2').protection?.locked, false);
+    assert.equal(hoja.getCell('E2').protection?.locked, false);
+    assert.equal(hoja.getCell('B6').protection?.locked, false, 'fila libre: se elige la tela');
+    assert.notEqual(hoja.getCell('B2').fill?.fgColor?.argb, hoja.getCell('B3').fill?.fgColor?.argb, 'franjas alternas');
+
+    // El proveedor llena dos rollos de Camel (el tercero lo deja vacío) y uno de Negro con un peso imposible.
+    hoja.getCell('D3').value = 24.6;
+    hoja.getCell('E3').value = '$ 18.500';
+    hoja.getCell('D5').value = 999;
+    const vista = await leerExcelDespacho(Buffer.from(await wb.xlsx.writeBuffer()), declarables);
+    assert.equal(vista.filas.length, 3, 'la fila de Camel vacía no cuenta');
+    assert.deepEqual(vista.rollos.map(r => [r.idLinea, r.pesoKg]), [[lineaCamel.idDetalleOrdenCompra, '25.1'], [lineaCamel.idDetalleOrdenCompra, '24.6']]);
     assert.match(vista.filas[2].error, /no puede pasar/);
+
+    // El valor por kilo se guarda tal como lo escribió ("$ 18.500" son dieciocho mil quinientos).
+    await guardar(orden, vista.rollos);
+    const { borrador } = await despachosDeOrden(orden.idOrdenCompra);
+    assert.deepEqual(borrador.rollos.map(r => r.valorKg), [18500, 18500]);
 });
 
-test('lee el Excel propio del proveedor por color y avisa si el precio no coincide', async () => {
-    const { orden, lineaNegro } = await nuevaOrden();
+test('lee el Excel propio del proveedor (NUM, TELA, COLOR, KG, VALOR KILOGRAMO) y marca los rollos de más', async () => {
+    const { orden, lineaCamel, lineaNegro } = await nuevaOrden();
+    await lineaCamel.update({ cantidad: 1, unidadCompra: 'rollo', valorTotal: 20000 });
     const declarables = await declarablesDe(orden);
     const wb = new ExcelJS.Workbook();
     const hoja = wb.addWorksheet('POLI LYCRA');
     hoja.addRow(['Remisión 123']);
-    hoja.addRow(['COLOR', 'KG', 'VALOR KG', 'TOTAL']);
-    hoja.addRow(['NEGRO', 23.7, 21000, 497700]);
-    hoja.addRow(['VINO', 23.0, 20000, 460000]);
+    hoja.addRow(['Num', 'Tela', 'Color', 'KG', 'Valor Kilogramo']);
+    hoja.addRow([1, 'Poli lycra', 'NEGRO', 23.7, 21000]);
+    hoja.addRow([2, 'Poli lycra', 'Camel', 22.1, 21000]);
+    hoja.addRow([3, 'Poli lycra', 'Camel', 22.4, 21000]);   // la orden pide 1 rollo de Camel
+    hoja.addRow([4, 'Poli lycra', 'VINO', 23.0, 20000]);
     const vista = await leerExcelDespacho(Buffer.from(await wb.xlsx.writeBuffer()), declarables);
-    assert.deepEqual(vista.rollos.map(r => r.idLinea), [lineaNegro.idDetalleOrdenCompra]);
-    assert.match(vista.filas[1].error, /VINO/);
-    assert.equal(vista.avisos.length, 1);
-    assert.match(vista.avisos[0], /Se mantiene el de la orden/);
+    assert.deepEqual(vista.rollos.map(r => r.idLinea), [lineaNegro.idDetalleOrdenCompra, lineaCamel.idDetalleOrdenCompra]);
+    assert.match(vista.filas[2].error, /pide 1 rollo de esta tela: este sobra/);
+    assert.match(vista.filas[3].error, /VINO/);
+    assert.equal(vista.avisos.length, 0, 'el valor por kilo ya no se descarta: es un dato del rollo');
 
     await assert.rejects(leerExcelDespacho(Buffer.from('no soy un excel'), declarables), (e) => e.status === 422);
+});
+
+test('en el portal se declara toda materia prima (en cm, por kilo o por unidad); un insumo no', () => {
+    assert.equal(seDeclaraEnPortal({ tipo: 'materia_prima', unidadConsumo: 'cm' }), true);    // Mallatex
+    assert.equal(seDeclaraEnPortal({ tipo: 'materia_prima', unidadConsumo: 'g' }), true);     // Rib, por kilo
+    assert.equal(seDeclaraEnPortal({ tipo: 'materia_prima', unidadConsumo: 'unidad' }), true); // Blonda
+    assert.equal(seDeclaraEnPortal({ tipo: 'insumo', unidadConsumo: 'unidad' }), false);       // argolla
+    assert.equal(seDeclaraEnPortal(null), false);
+});
+
+test('pedida por rollos: el proveedor no declara más rollos de los pedidos, ni sumando lo ya enviado', async () => {
+    const { orden, lineaCamel } = await nuevaOrden();
+    await lineaCamel.update({ cantidad: 3, unidadCompra: 'rollo', valorTotal: 3 * 20000 });
+    const rollo = (peso) => ({ idLinea: lineaCamel.idDetalleOrdenCompra, pesoKg: peso });
+
+    await assert.rejects(guardar(orden, [rollo('20'), rollo('21'), rollo('22'), rollo('23')]), (e) =>
+        e.status === 422 && e.errores.length === 1 && e.errores[0].indice === 3 && /pide 3 rollos de esta tela: este sobra/.test(e.errores[0].mensaje));
+
+    await guardar(orden, [rollo('20'), rollo('21')]);
+    await enviar(orden, { firmadoPor: 'Carlos Gómez', confirmo: true });
+    // Despacho 2: quedaba 1 rollo por enviar.
+    await assert.rejects(guardar(orden, [rollo('20'), rollo('21')]), (e) => e.status === 422 && /ya enviaste 2/.test(e.errores[0].mensaje));
+    await guardar(orden, [rollo('19')]);
+
+    // El operador baja la cantidad a 2 después de que el proveedor guardó: no se puede enviar.
+    await lineaCamel.update({ cantidad: 2 });
+    await assert.rejects(enviar(orden, { firmadoPor: 'Carlos Gómez', confirmo: true }), (e) => e.status === 409 && /Revisa tus rollos/.test(e.message));
+});
+
+test('el correo de constancia lleva la lista rollo por rollo solo si el proveedor la pidió', async () => {
+    const { construirHtmlDespachoRecibido } = await import('../helpers/mailPedidoProveedor.js');
+    const pedido = {
+        numeroOrden: 'OC-9', proveedor: { razonSocial: 'Telas', contacto: 'Ana' },
+        lineas: [{ idLinea: 1, material: 'Blonda <b>', color: { nombre: 'Lila' } }]
+    };
+    const despacho = {
+        numero: 1, firmadoPor: 'Carlos',
+        rollos: [{ idLinea: 1, pesoKg: 22.8, metros: null, valorKg: 18500 }, { idLinea: 1, pesoKg: 22.4, metros: null, valorKg: null }]
+    };
+    const sin = construirHtmlDespachoRecibido({ pedido, despacho });
+    const con = construirHtmlDespachoRecibido({ pedido, despacho, conLista: true });
+    assert.doesNotMatch(sin, /Lista de despacho/);
+    assert.match(con, /Lista de despacho/);
+    assert.match(con, /Rollo 2/);
+    assert.match(con, /\$18\.500\/kg/);
+    assert.ok(!con.includes('<b>'), 'lo que escribió una persona va escapado');
+});
+
+test('al enviar, cada rollo toma su código de bodega: el panel lo ve e imprime, el portal no', async () => {
+    const { orden, lineaCamel, lineaNegro } = await nuevaOrden();
+    await guardar(orden, [
+        { idLinea: lineaCamel.idDetalleOrdenCompra, pesoKg: '20' },
+        { idLinea: lineaCamel.idDetalleOrdenCompra, pesoKg: '21' },
+        { idLinea: lineaNegro.idDetalleOrdenCompra, pesoKg: '22' }
+    ], 'portal');
+    const { borrador } = await despachosDeOrden(orden.idOrdenCompra, { paraPanel: true });
+    assert.ok(borrador.rollos.every(r => r.codigoRollo === null), 'el borrador no reserva códigos');
+
+    await enviar(orden, { firmadoPor: 'Diego Perez', confirmo: true });
+    const panel = await despachosDeOrden(orden.idOrdenCompra, { paraPanel: true });
+    const codigos = panel.enviados[0].rollos.map(r => r.codigoRollo);
+    assert.ok(codigos.every(c => /^R-\d+$/.test(c)), 'todos con código R-N');
+    assert.equal(new Set(codigos).size, 3, 'códigos distintos');
+
+    const portal = await despachosDeOrden(orden.idOrdenCompra);
+    assert.ok(portal.enviados[0].rollos.every(r => !('codigoRollo' in r) && !('idRolloDeclarado' in r)), 'el portal no recibe código ni id');
+
+    const todas = await datosEtiquetasDespacho(orden.idOrdenCompra);
+    assert.equal(todas.length, 3);
+    const una = await datosEtiquetasDespacho(orden.idOrdenCompra, [String(panel.enviados[0].rollos[2].idRolloDeclarado)]);
+    assert.deepEqual(una.map(f => f.codigoRollo), [codigos[2]], 'solo la pedida');
+    const ajena = await datosEtiquetasDespacho(randomUUID(), [String(panel.enviados[0].rollos[0].idRolloDeclarado)]);
+    assert.equal(ajena.length, 0, 'un rollo de otra orden no se imprime');
 });

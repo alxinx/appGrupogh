@@ -15,6 +15,8 @@ href="https://fonts.googleapis.com/icon?family=Material+Icons+Round"
             )
 
         title Billware || #{pagina}
+        //- Piel del calendario de fechas (Flatpickr): una sola vez para todo el panel y la tienda.
+        include ../components/fechaInput
             
     body(class="min-h-screen bg-gradient-to-b from-purple-100 from-25% to-fuchsia-100 to-100%  flex items-center justify-center" )
     #sidebar-overlay    
@@ -22,3 +24,5 @@ href="https://fonts.googleapis.com/icon?family=Material+Icons+Round"
     script(src="/js/navigation.js")
     //- window.tc para las tablas que se pintan desde JS
     script(src="/js/textoLista.js")
+    //- Todo input[data-fecha] usa el calendario de la marca (src/js/fechasAuto.js).
+    script(src="/js/fechasAuto.js")

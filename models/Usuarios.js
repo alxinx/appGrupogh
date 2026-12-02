@@ -39,7 +39,8 @@ const Usuarios =  db.define('USUARIOS', {
         allowNull : true,
     },
     permisos : {
-        type : DataTypes.ENUM('ADMIN', 'STORE', 'EMPLOYER'),
+        // OPERADOR: personal de producción (hoy solo corte), entra por el portal del operador.
+        type : DataTypes.ENUM('ADMIN', 'STORE', 'EMPLOYER', 'OPERADOR'),
         defaultValue : 'ADMIN'
     }
 },

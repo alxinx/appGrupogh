@@ -20,6 +20,16 @@ dotenv.config();
 //   ORDENES_COMPRA_HISTORIAL.accion      + 'despacho_proveedor'
 //   ORDENES_COMPRA_HISTORIAL.idUsuario   NULL permitido: lo que hace el proveedor no tiene usuario
 //
+//   Copiar enlace (2026-11-26)
+//   ORDENES_COMPRA_ACCESOS.tokenCifrado  nueva, NULL: el enlace cifrado (helpers/cifrado.js)
+//
+//   Valor por kilo declarado (2026-11-26)
+//   DESPACHOS_PROVEEDOR_ROLLOS.valorKg   nueva, DECIMAL(15,2) NULL, CHECK > 0
+//
+//   Etiqueta del rollo antes de recibir (2026-11-26)
+//   DESPACHOS_PROVEEDOR_ROLLOS.codigoRollo  nueva, VARCHAR(20) NULL UNIQUE: el código R-N
+//   reservado. Los rollos de despachos ya enviados reciben el suyo aquí.
+//
 //   npm run db:migrar-portal-proveedores
 //   npm run db:migrar-portal-proveedores -- --revertir     (solo si nunca se envió un enlace)
 
@@ -68,6 +78,13 @@ async function migrar() {
                     REFERENCES ORDENES_COMPRA (idOrdenCompra) ON UPDATE CASCADE ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
         console.log(`✓ ${TABLA} creada`);
+    }
+
+    if (await columna(TABLA, 'tokenCifrado')) {
+        console.log(`· ${TABLA}.tokenCifrado ya existe`);
+    } else {
+        await db.query(`ALTER TABLE ${TABLA} ADD COLUMN tokenCifrado VARCHAR(160) NULL AFTER tokenHash`);
+        console.log(`✓ ${TABLA}.tokenCifrado agregada`);
     }
 
     const accion = await columna('ORDENES_COMPRA_HISTORIAL', 'accion');
@@ -142,6 +159,34 @@ async function migrar() {
             CONSTRAINT despachos_estados_despacho_fk FOREIGN KEY (idDespacho)
                 REFERENCES DESPACHOS_PROVEEDOR (idDespacho) ON UPDATE CASCADE ON DELETE RESTRICT
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+
+    if (await columna('DESPACHOS_PROVEEDOR_ROLLOS', 'valorKg')) {
+        console.log('· DESPACHOS_PROVEEDOR_ROLLOS.valorKg ya existe');
+    } else {
+        await db.query(`ALTER TABLE DESPACHOS_PROVEEDOR_ROLLOS
+            ADD COLUMN valorKg DECIMAL(15,2) NULL AFTER pesoKg,
+            ADD CONSTRAINT despachos_rollos_valor_ck CHECK (valorKg IS NULL OR valorKg > 0)`);
+        console.log('✓ DESPACHOS_PROVEEDOR_ROLLOS.valorKg agregada');
+    }
+
+    if (await columna('DESPACHOS_PROVEEDOR_ROLLOS', 'codigoRollo')) {
+        console.log('· DESPACHOS_PROVEEDOR_ROLLOS.codigoRollo ya existe');
+    } else {
+        await db.query(`ALTER TABLE DESPACHOS_PROVEEDOR_ROLLOS
+            ADD COLUMN codigoRollo VARCHAR(20) NULL AFTER consecutivo,
+            ADD UNIQUE KEY despachos_rollos_codigo_uq (codigoRollo)`);
+        console.log('✓ DESPACHOS_PROVEEDOR_ROLLOS.codigoRollo agregada');
+    }
+    // Los rollos de despachos ya enviados toman su código (solo llena la columna nueva).
+    const { reservarCodigosRollos } = await import('../helpers/despachosProveedor.js');
+    const sinCodigo = await db.query(`SELECT r.idRolloDeclarado FROM DESPACHOS_PROVEEDOR_ROLLOS r
+        JOIN DESPACHOS_PROVEEDOR d ON d.idDespacho = r.idDespacho
+        WHERE d.estado = 'enviado' AND r.codigoRollo IS NULL
+        ORDER BY d.enviadoEn, d.numero, r.idDetalleOrdenCompra, r.consecutivo`, { type: QueryTypes.SELECT });
+    if (sinCodigo.length) {
+        await db.transaction(t => reservarCodigosRollos(sinCodigo.map(r => r.idRolloDeclarado), t));
+        console.log(`✓ ${sinCodigo.length} rollo(s) declarados con su código reservado`);
+    }
 
     // La tabla ya existe: esto solo pone los dos triggers que la sellan.
     await migrarTablaAppendOnly({ modelo: DespachoProveedorEstado, tabla: 'DESPACHOS_PROVEEDOR_ESTADOS', mensaje: MENSAJE_ESTADOS, argv: [] });

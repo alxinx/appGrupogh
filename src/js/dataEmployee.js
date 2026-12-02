@@ -170,6 +170,8 @@ import { tituloLista as tc } from '../../helpers/textoLista.js';
 
             const cargo = cargoSelect.value;
             if (cargo === 'vendedor' || cargo === 'bodega') required.push('idPuntoDeVenta');
+            // El servidor también la exige (helpers/empleados.js validarDatosEmpleado).
+            if (cargo === 'operario') required.push('areaOperativa');
 
             let valid = true;
             required.forEach(id => {
@@ -279,6 +281,23 @@ import { tituloLista as tc } from '../../helpers/textoLista.js';
             sedeSelect.disabled = false;
         }
     }
+
+    // 7.1 ÁREA OPERATIVA: solo para "Operativo". Deshabilitada, el select no viaja en el
+    // formulario, así que un cargo distinto nunca manda un área vieja.
+    const campoAreaOperativa = document.getElementById('campoAreaOperativa');
+    const areaOperativaSelect = document.getElementById('areaOperativa');
+    const avisoAreaCorte = document.getElementById('avisoAreaCorte');
+    const actualizarAreaOperativa = () => {
+        if (!cargoSelect || !campoAreaOperativa || !areaOperativaSelect) return;
+        const esOperario = cargoSelect.value === 'operario';
+        campoAreaOperativa.hidden = !esOperario;
+        areaOperativaSelect.disabled = !esOperario;
+        if (!esOperario) areaOperativaSelect.value = '';
+        if (avisoAreaCorte) avisoAreaCorte.hidden = !(esOperario && areaOperativaSelect.value === 'corte');
+    };
+    cargoSelect?.addEventListener('change', actualizarAreaOperativa);
+    areaOperativaSelect?.addEventListener('change', actualizarAreaOperativa);
+    actualizarAreaOperativa();
 
     // 8. SECCIÓN DE PERMISOS SEGÚN CARGO
     const seccionPermisos        = document.getElementById('seccionPermisos');

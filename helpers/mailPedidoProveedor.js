@@ -7,7 +7,9 @@ import {
 import { enviarCorreoSes, REMITENTE_COMPRAS } from './emailSes.js';
 import { UNIDAD_COMPRA_CORTA } from './insumos.js';
 import { escaparHtml } from '../src/js/escaparHtml.js';
-import { DIAS_VIGENCIA_ENLACE, destinoCorreoProveedor } from './portalProveedor.js';
+import {
+    DIAS_VIGENCIA_ENLACE, destinoCorreoProveedor, cargarPedidoProveedor, presentarPedidoProveedor, urlPedidoProveedor
+} from './portalProveedor.js';
 import { totalesPorLinea, resumenRollos } from './despachosProveedor.js';
 
 // "Tienes un pedido de Grupo GH": el correo con el enlace del portal de proveedores
@@ -49,6 +51,7 @@ export function construirHtmlPedidoProveedor({ pedido, url, reenvio = false }) {
     ].join('');
 
     return plantillaMarca({
+        invitacionBillware: true,
         icono: { simbolo: '&#128230;', ...ICONO_CORREO.marca },
         titulo: `Tienes un pedido de ${escaparHtml(pedido.comprador)}`,
         saludo: `Hola, ${escaparHtml(nombre)}`,
@@ -89,7 +92,30 @@ export function enviarPedidoProveedor({ pedido, correo, url, reenvio }) {
 const kg = (n) => `${Number(n).toLocaleString('es-CO', { maximumFractionDigits: 3 })} kg`;
 
 /** `despacho` es uno de despachosDeOrden().enviados; `pedido`, presentarPedidoProveedor(orden). */
-export function construirHtmlDespachoRecibido({ pedido, despacho }) {
+/**
+ * La lista de despacho rollo por rollo (tela, rollo, peso y precio por kilo que declaró el
+ * proveedor), agrupada por tela. Va en el correo de constancia si el proveedor la pidió.
+ */
+function listaDeRollos(pedido, despacho) {
+    const celda = 'padding:6px 8px;border-bottom:1px solid #eef0f4;font-size:13px;color:#1f2937;';
+    const derecha = `${celda}text-align:right;white-space:nowrap;`;
+    const filas = pedido.lineas.flatMap(l => {
+        const rollos = despacho.rollos.filter(r => r.idLinea === l.idLinea);
+        if (!rollos.length) return [];
+        const nombre = `${escaparHtml(l.material)}${l.color ? ` · ${escaparHtml(l.color.nombre)}` : ''}`;
+        return [
+            `<tr><td colspan="3" style="padding:10px 8px 4px;font-size:13px;font-weight:700;color:#111827;">${nombre}</td></tr>`,
+            ...rollos.map((r, i) => `<tr>
+                <td style="${celda}color:#6b7280;">Rollo ${i + 1}</td>
+                <td style="${derecha}">${kg(r.pesoKg)}</td>
+                <td style="${derecha}">${r.valorKg === null || r.valorKg === undefined ? '—' : `$${money(r.valorKg)}/kg`}</td>
+            </tr>`)
+        ];
+    }).join('');
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">${filas}</table>`;
+}
+
+export function construirHtmlDespachoRecibido({ pedido, despacho, conLista = false }) {
     const totales = totalesPorLinea(despacho.rollos);
     const filas = pedido.lineas.filter(l => totales.has(l.idLinea)).map(l => {
         const t = totales.get(l.idLinea);
@@ -108,12 +134,14 @@ export function construirHtmlDespachoRecibido({ pedido, despacho }) {
                 ['Firmó', escaparHtml(despacho.firmadoPor)]
             ])
         })),
+        ...(conLista ? [filaCorreo(tarjetaCorreo({ titulo: 'Lista de despacho', html: listaDeRollos(pedido, despacho) }))] : []),
         filaCorreo(avisoCorreo('Qué sigue', `
             Cuando la tela llegue, la pesamos y medimos rollo por rollo. Si algo no coincide con lo
             que declaraste, te escribimos.`))
     ].join('');
 
     return plantillaMarca({
+        invitacionBillware: true,
         icono: { simbolo: '&#10003;', ...ICONO_CORREO.ok },
         titulo: 'Recibimos tu despacho',
         saludo: `Hola, ${escaparHtml(pedido.proveedor.contacto || pedido.proveedor.razonSocial)}`,
@@ -124,14 +152,33 @@ export function construirHtmlDespachoRecibido({ pedido, despacho }) {
 }
 
 /** Nunca lanza: devuelve true/false (enviarCorreoSes). */
-export function enviarDespachoRecibido({ pedido, despacho, correo }) {
+export function enviarDespachoRecibido({ pedido, despacho, correo, conLista = false }) {
     if (!despacho) return false;
     return enviarCorreoSes({
         remitente: REMITENTE_COMPRAS,
         destinatario: destinoCorreoProveedor(correo),
         asunto: `Recibimos tu despacho ${despacho.numero} · Orden ${pedido.numeroOrden}`,
         texto: `Quedó registrado tu despacho ${despacho.numero} de la orden ${pedido.numeroOrden}: ${despacho.rollos.length} rollos. Firmó ${despacho.firmadoPor}.`,
-        html: construirHtmlDespachoRecibido({ pedido, despacho }),
+        html: construirHtmlDespachoRecibido({ pedido, despacho, conLista }),
         contexto: 'despacho-proveedor'
     });
+}
+
+/**
+ * Manda el correo del enlace que acaba de crear `crearEnlacePedido` (ya con commit). Lo usan
+ * "Enviar al proveedor" del detalle y el envío automático al crear la orden. Nunca lanza
+ * (CLAUDE.md §9): si el correo no sale, el enlace existe igual y se puede reenviar.
+ * Devuelve { enviado, url, destino, correoProveedor }.
+ */
+export async function enviarCorreoDelEnlace({ idOrdenCompra, enlace }) {
+    const url = urlPedidoProveedor(enlace.token);
+    const correoProveedor = enlace.acceso.enviadoA;
+    let enviado = false;
+    try {
+        const orden = await cargarPedidoProveedor(idOrdenCompra);
+        enviado = await enviarPedidoProveedor({ pedido: presentarPedidoProveedor(orden), correo: correoProveedor, url, reenvio: enlace.reenvio });
+    } catch (e) {
+        console.error('portalProveedor(correo):', e);
+    }
+    return { enviado, url, destino: destinoCorreoProveedor(correoProveedor), correoProveedor };
 }

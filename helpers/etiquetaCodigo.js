@@ -10,6 +10,18 @@ export const ETIQUETA = { ancho: 155.91, alto: 70.87, margen: 4 };   // puntos P
 
 const margenes = () => ({ top: ETIQUETA.margen, bottom: ETIQUETA.margen, left: ETIQUETA.margen, right: ETIQUETA.margen });
 
+/**
+ * Código impreso (y en el código de barras) de la etiqueta de un rollo: `T-{orden}R-{rollo}`,
+ * p. ej. orden OC-12 y rollo R-45 → "T-12R-45". El R-N sigue siendo el consecutivo GLOBAL de
+ * la bodega (secuencia 'rollo_tela'); la orden solo se antepone para leerla en la etiqueta.
+ * Un rollo sin orden de compra (ajuste de entrada) lleva solo su R-N. Al escanear, el
+ * buscador de rollos se queda con el R-N del final (src/js/rollosTela.js).
+ */
+export const codigoEtiquetaRollo = (codigoRollo, numeroOrden) => {
+    const nro = String(numeroOrden ?? '').match(/(\d+)\s*$/)?.[1];
+    return nro ? `T-${nro}${codigoRollo}` : codigoRollo;
+};
+
 /** Documento vacío del tamaño de la etiqueta: cada etiqueta es una página (paginaEtiqueta). */
 export const nuevoDocEtiquetas = () => new PDFDocument({ size: [ETIQUETA.ancho, ETIQUETA.alto], margins: margenes(), autoFirstPage: false });
 

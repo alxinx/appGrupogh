@@ -72,9 +72,9 @@ const pintarRollos = (fila, l) => {
     const previos = [...caja.querySelectorAll('[data-metros-rollo]')].map(i => i.value);
     const sugerido = l.contenidoSugerido ? window.mostrarDecimal(Math.round(l.contenidoSugerido) / 100) : '';
     caja.innerHTML = n
-        ? `<p class="text-xs text-slate-500">Metros de cada rollo, como los trae su etiqueta. Entran sin tender.</p>
+        ? `<p class="text-xs text-slate-500">Metros de cada rollo, como los trae su etiqueta. Entran sin tender${l.codigosRollos?.length ? ', con el código que se les imprimió' : ''}.</p>
            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">${Array.from({ length: n }, (_, i) => `
-               <label class="flex items-center gap-1.5 text-xs text-slate-500"><span class="whitespace-nowrap">Rollo ${i + 1}</span>
+               <label class="flex items-center gap-1.5 text-xs text-slate-500"><span class="whitespace-nowrap font-mono">${esc(l.codigosRollos?.[i] || `Rollo ${i + 1}`)}</span>
                    <input type="text" inputmode="decimal" autocomplete="off" data-metros-rollo class="field-text text-sm text-right w-full" value="${esc(previos[i] ?? sugerido)}" placeholder="0">
                    m</label>`).join('')}</div>`
         : (llega > 0 ? '<p class="text-[11px] font-semibold text-rose-600">Los rollos se reciben enteros.</p>' : '');

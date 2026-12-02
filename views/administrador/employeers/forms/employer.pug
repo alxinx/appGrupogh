@@ -76,7 +76,7 @@ form(action="", method="post" id="formularioEmpleado" enctype="multipart/form-da
 
                 div(class="col-span-12 md:col-span-4")
                     label.label Fecha de Nacimiento
-                        input(class="field-text" type="date" name="fechaNacimiento" id="fechaNacimiento" placeholder="Cuándo nació?" value = (empleado && empleado.fechaNacimiento) ? empleado.fechaNacimiento : "")
+                        input(class="field-text" type="text" data-fecha name="fechaNacimiento" id="fechaNacimiento" placeholder="Cuándo nació?" value = (empleado && empleado.fechaNacimiento) ? empleado.fechaNacimiento : "")
                         #divError
 
 
@@ -163,7 +163,7 @@ form(action="", method="post" id="formularioEmpleado" enctype="multipart/form-da
 
                 div(class="col-span-12 md:col-span-3")
                     label.label Cuándo inició labores?
-                        input(class="field-text" type="date" name="fechaIngreso" id="fechaIngreso"  value = (empleado && empleado.fechaIngreso) ? empleado.fechaIngreso : "")
+                        input(class="field-text" type="text" data-fecha name="fechaIngreso" id="fechaIngreso"  value = (empleado && empleado.fechaIngreso) ? empleado.fechaIngreso : "")
                         #divError
 
 
@@ -191,6 +191,20 @@ form(action="", method="post" id="formularioEmpleado" enctype="multipart/form-da
                         span.select-icon
                             i.fi-rr-chevron-double-down
 
+                //- Sub-área de un operario: solo aparece con "Operativo" (src/js/dataEmployee.js).
+                //- Corte y Preparación recibe acceso al portal del operador (helpers/empleados.js rolDeCargo).
+                - var esOperario = empleado && empleado.cargo === 'operario'
+                div(class="col-span-12 md:col-span-3" id="campoAreaOperativa" hidden=!esOperario)
+                    label.label Área operativa
+                        select(name="areaOperativa" id="areaOperativa" class = (errores && errores.areaOperativa) ? "field-text field-text-error" : "field-text" disabled=!esOperario)
+                                    option(value="") --Selecciona el área--
+                                    each area in areasOperativas
+                                        option(value=area.codigo selected=(empleado && empleado.areaOperativa == area.codigo))= area.nombre
+                        span.select-icon
+                            i.fi-rr-chevron-double-down
+                    p(id="avisoAreaCorte" class="text-xs text-gray-500 mt-1" hidden=!(esOperario && empleado.areaOperativa === 'corte'))
+                        | Recibe usuario y un correo para entrar al portal del operador.
+
                 div(class="col-span-12 md:col-span-3")
                     label.label Asignar Sede
                         select(name="idPuntoDeVenta" id="idPuntoDeVenta" class = (errores && errores.idPuntoDeVenta) ? "field-text field-text-error" : "field-text" disabled)
@@ -201,12 +215,13 @@ form(action="", method="post" id="formularioEmpleado" enctype="multipart/form-da
                         span.select-icon
                             i.fi-rr-chevron-double-down
 
-                div(class="col-span-12 md:col-span-6")
+                div(class="col-span-12 md:col-span-3")
                     label.label Salario Base
                         input(class="field-text" type="text" id="salarioBase" name="salarioBase" placeholder="$ 1.700.000" value = (empleado && empleado.salarioBase) ? parseInt(empleado.salarioBase).toLocaleString('es-CO') : "" )
 
 
-                div(class="col-span-12 md:col-span-6 pt-8 flex items-center gap-4")
+                //- Al lado del salario: con o sin "Área operativa" visible, los dos caben en la fila.
+                div(class="col-span-12 md:col-span-3 md:pt-8 flex flex-wrap items-center gap-4")
                     label.flex.items-center.cursor-pointer
                         input(type="checkbox" class="sr-only" id="comisiones" name="comisiones" checked=(empleado && (empleado.comisiones == true || empleado.comisiones == 1 || empleado.comisiones === '1')))
                         span.switch
@@ -366,7 +381,7 @@ form(action="", method="post" id="formularioEmpleado" enctype="multipart/form-da
                     i.fi-rr-camera.pr-2
                     | Fotografía del empleado
                 div(class="shadow-sm")
-                    div(class="relative group")
+                    div(class="relative group mb-8")
                         input(type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" name="fotoEmpleado" id="upload-foto" accept=".jpg, .jpeg, .png, .webp")
                         div(class="inputUpload_mini")
                             div(class="w-16 h-16 bg-white shadow-sm rounded-full flex items-center justify-center mb-4 text-purple-500")

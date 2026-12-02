@@ -1,4 +1,4 @@
-import { COLORES_CORREO as C, LOGO_URL } from '../config/marca.js';
+import { COLORES_CORREO as C, LOGO_URL, BILLWARE_URL } from '../config/marca.js';
 import { money } from './formatMoney.js';
 
 // La estructura de TODOS los correos de la webapp (plantillaMarca) y sus piezas, más los
@@ -197,7 +197,25 @@ export const avisoCorreo = (titulo, html) => `
  *   despedida  la línea en negrita del pie (por defecto, ninguna)
  *   pieBaja    URL de baja, solo para correos que salen por lista (producto disponible)
  */
-export function plantillaMarca({ icono, titulo, saludo, intro, filasHtml = '', despedida, pieBaja }) {
+/**
+ * Invitación a conocer Billware, para los correos que reciben proveedores y confeccionistas:
+ * ven el portal funcionando y pueden querer lo mismo para su empresa. Va encima del pie.
+ */
+const invitacionBillwareHtml = () => `
+    <tr><td style="padding:4px 32px 0;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f7f5fb;border:1px solid #ece8f3;border-radius:14px;">
+            <tr><td style="padding:18px 20px;text-align:center;font-family:Helvetica,Arial,sans-serif;">
+                <p style="margin:0 0 6px;font-size:14px;font-weight:700;color:#241f38;">¿Tu empresa también compra, produce o factura?</p>
+                <p style="margin:0 auto 14px;max-width:44ch;font-size:13px;line-height:1.55;color:#4b4560;">
+                    Grupo GH maneja sus compras, inventario y producción con <strong style="color:#241f38;">Billware</strong>,
+                    y este portal de proveedores es parte de él. Lo puedes tener en tu empresa.
+                </p>
+                <a href="${BILLWARE_URL}" style="display:inline-block;padding:10px 22px;border:1px solid ${C.primary};border-radius:12px;font-size:13px;font-weight:700;color:${C.primary};text-decoration:none;">Conoce Billware</a>
+            </td></tr>
+        </table>
+    </td></tr>`;
+
+export function plantillaMarca({ icono, titulo, saludo, intro, filasHtml = '', despedida, pieBaja, invitacionBillware = false }) {
     return `<!DOCTYPE html>
 <html lang="es">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
@@ -219,12 +237,14 @@ export function plantillaMarca({ icono, titulo, saludo, intro, filasHtml = '', d
 
     ${filasHtml}
 
+    ${invitacionBillware ? invitacionBillwareHtml() : ''}
+
     <tr><td style="padding:26px 32px 30px;text-align:center;font-family:Helvetica,Arial,sans-serif;">
         ${despedida ? `<p style="margin:0 0 4px;font-size:13px;font-weight:700;color:#241f38;">${despedida}</p>` : ''}
         <p style="margin:0;font-size:12px;color:#8a84a0;">Grupo GH · Medellín, Colombia</p>
         <p style="margin:8px 0 0;font-size:12px;color:#8a84a0;">Este es un mensaje automático — no respondas directamente a este correo.</p>
         ${pieBaja ? `<p style="margin:8px 0 0;font-size:12px;"><a href="${pieBaja}" style="color:#8a84a0;text-decoration:underline;">Dar de baja este aviso</a></p>` : ''}
-        ${process.env.FOOTER_CODEDREAM ? `<p style="margin:14px 0 0;font-size:9.5px;color:#8a84a0;opacity:.75;">${process.env.FOOTER_CODEDREAM}</p>` : ''}
+        ${process.env.FOOTER_CODEDREAM && !invitacionBillware ? `<p style="margin:14px 0 0;font-size:9.5px;color:#8a84a0;opacity:.75;">${process.env.FOOTER_CODEDREAM}</p>` : ''}
     </td></tr>
 
 </table>

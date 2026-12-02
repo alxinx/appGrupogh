@@ -41,11 +41,14 @@ export function activarFormularioInsumo(opts) {
     if (!form) return;
 
     const LIM  = { nombreMax: Number(form.dataset.nombreMax) };
+    const normalizarNombre = (v) => String(v ?? '').trim().replace(/\s+/g, ' ');
+    const claveNombre = (v) => normalizarNombre(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
     // ── MODO DE CÓDIGO (base vs variante) ───────────────────────────────────────
-    let modoVariante   = true;  // variante es el modo por defecto
+    let modoVariante   = false; // material base es el modo por defecto (variante, a elección)
     let grupos         = null;  // cache: null = no cargado, [] = vacío, [...] = cargado
     let codigoOcupado  = null;  // último código que el servidor confirmó como ocupado
+    let nombreOcupado  = null;  // { clave, texto }: último nombre que el servidor confirmó como ocupado
 
     const btnModoBase      = document.getElementById('btn-modo-base');
     const btnModoVariante  = document.getElementById('btn-modo-variante');
@@ -198,10 +201,9 @@ export function activarFormularioInsumo(opts) {
     } else if (codigoInicial) {
         // edición con código base → cambiar a modo base
         cambiarModo(false);
-    } else {
-        // alta nueva → ya empieza en variante, cargar grupos de inmediato
-        cargarGrupos();
     }
+    // alta nueva → arranca en material base, como lo pinta camposInsumo.pug; los materiales
+    // base se cargan solo al elegir "Variante de otro" (cambiarModo).
 
     // ── VALIDACIÓN Y LECTURA ─────────────────────────────────────────────────────
     const leerCodigo = () => {
@@ -241,9 +243,10 @@ export function activarFormularioInsumo(opts) {
             }
         }
 
-        const nombre = campos.nombre?.value.trim() || '';
+        const nombre = normalizarNombre(campos.nombre?.value);
         if (!nombre) e.nombre = 'Escribe el nombre del material.';
         else if (nombre.length > LIM.nombreMax) e.nombre = `El nombre no puede pasar de ${LIM.nombreMax} caracteres.`;
+        else if (nombreOcupado && nombreOcupado.clave === claveNombre(nombre)) e.nombre = `Ya existe un material llamado "${nombreOcupado.texto}".`;
 
         if (!tipoElegido()) e.tipo = 'Elige si es materia prima o insumo.';
         if (!campos.unidadConsumo?.value) e.unidadConsumo = 'Elige en qué se gasta este material.';
@@ -260,7 +263,7 @@ export function activarFormularioInsumo(opts) {
 
     const leer = () => ({
         codigoMaterial: leerCodigo(),
-        nombre:         campos.nombre?.value.trim(),
+        nombre:         normalizarNombre(campos.nombre?.value),
         tipo:           tipoElegido()?.value,
         unidadCompra:   campos.unidadCompra?.value || null,
         unidadConsumo:  campos.unidadConsumo?.value || null,
@@ -473,7 +476,25 @@ export function activarFormularioInsumo(opts) {
         }
     });
 
-    campos.nombre?.addEventListener('blur', () => revalidar('nombre'));
+    // ── VERIFICACIÓN DE NOMBRE ÚNICO ─────────────────────────────────────────────
+    // Mismo criterio que el índice UNIQUE de la base (utf8mb4_0900_ai_ci): sin distinguir
+    // mayúsculas ni tildes, con los espacios juntados (normalizarNombreMaterial del servidor).
+    const verificarNombre = async () => {
+        const nombre = normalizarNombre(campos.nombre?.value);
+        if (!nombre || validar().nombre) return;
+        try {
+            const qs = new URLSearchParams({ nombre });
+            if (idExcluir) qs.set('excluir', idExcluir);
+            const r = await fetch(`/admin/insumos/nombre?${qs}`, { headers: { Accept: 'application/json' } });
+            const data = await r.json();
+            if (!data.success || claveNombre(campos.nombre?.value) !== claveNombre(nombre)) return;
+            nombreOcupado = data.existe ? { clave: claveNombre(nombre), texto: data.material?.nombre || nombre } : null;
+            revalidar('nombre');
+        } catch {
+            // Sin respuesta no se bloquea el formulario: el servidor rechaza el repetido igual (409).
+        }
+    };
+    campos.nombre?.addEventListener('blur', async () => { revalidar('nombre'); await verificarNombre(); });
     campos.nombre?.addEventListener('input', () => {
         if (!document.getElementById('error-nombre')?.classList.contains('hidden')) revalidar('nombre');
     });
@@ -501,6 +522,7 @@ export function activarFormularioInsumo(opts) {
     document.getElementById('btn-limpiar-insumo')?.addEventListener('click', () => {
         form.reset();
         codigoOcupado = null;
+        nombreOcupado = null;
         // Volver al modo base y limpiar todos los errores y el preview del código compuesto.
         modoVariante = false;
         panelBase?.classList.remove('hidden');

@@ -25,6 +25,21 @@ export const REMITENTE_ALERTAS   = "alertas@notificaciones.grupogh.co";
 //
 // `texto` es opcional: la alternativa en texto plano para los clientes que no
 // rendericen HTML (y un punto menos de spam score).
+/**
+ * Buzón de prueba para un tipo de correo: si la variable de entorno `variable` tiene un
+ * correo y no estamos en producción, todo ese correo va ahí en vez de a `correo`. Desde
+ * local SES entrega de verdad (CLAUDE.md §2), así que sin esto probar un alta le escribe a
+ * la persona real. Con NODE_ENV=production se ignora siempre.
+ *
+ * Variables en uso: CORREO_PRUEBA_PROVEEDORES (portal de proveedores) y
+ * CORREO_PRUEBA_OPERADORES (bienvenida del operador de corte).
+ */
+export function destinoCorreoPrueba(variable, correo) {
+    const prueba = String(process.env[variable] || '').trim();
+    if (prueba && process.env.NODE_ENV !== 'production') return prueba;
+    return correo;
+}
+
 export async function enviarCorreoSes({ remitente, destinatario, asunto, html, texto, contexto }) {
     if (!destinatario) {
         console.warn(`[ses:${contexto}] sin destinatario; no se envía nada.`);

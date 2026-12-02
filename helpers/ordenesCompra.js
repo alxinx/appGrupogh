@@ -4,6 +4,7 @@ import { round2 } from './formatMoney.js';
 import { cantidadValida, resolverContenido, dec } from './unidadesInsumo.js';
 import { esTelaPorRollo, metrajesDesdeMetros, ROLLOS_POR_LINEA_MAX, METRAJE_ROLLO_MAX_M } from './rollosTela.js';
 import { presentarMaterial, UNIDADES_COMPRA } from './insumos.js';
+import { materialesConColor } from './inventarioInsumos.js';
 
 // Orden de compra de insumos (admin/insumos/compra). Una sola fuente para la validación
 // de cabecera y líneas, y para el cálculo de totales — el formulario del navegador valida
@@ -35,6 +36,31 @@ export const ESTADOS_ORDEN = [
     { valor: 'cancelada',   etiqueta: 'Cancelada',   dot: 'bg-rose-500',    borde: 'border-rose-400',    fondo: 'bg-rose-50',    texto: 'text-rose-700',    check: 'bg-rose-500' }
 ];
 
+// Los pasos de una orden de compra, en orden. Cancelada no es un paso: corta el camino.
+export const CAMINO_ORDEN = ['borrador', 'enviada', 'confirmada', 'en_transito', 'recibida'];
+
+// Cuándo llegó la orden a cada paso, para la cabecera del detalle. ORDENES_COMPRA_HISTORIAL
+// no guarda el estado en una columna: se reconoce por la acción y por el texto que arma el
+// propio sistema ("Cambió el estado de X a Y.", "Envió el enlace…"). Un paso sin rastro en la
+// bitácora (órdenes viejas) queda sin fecha; nunca se inventa una.
+export function fechasDelCamino(movimientos, creadaEn) {
+    const etiqueta = (v) => ESTADOS_ORDEN.find(e => e.valor === v).etiqueta;
+    const porAccion = {
+        enviada:    (m) => (m.accion === 'creacion' && m.resumen.startsWith('Creó'))
+                        || (m.accion === 'enlace_proveedor' && /^(Envió|Reenvió) el enlace/.test(m.resumen)),
+        confirmada: (m) => m.accion === 'despacho_proveedor',
+        recibida:   (m) => m.accion === 'recepcion'
+    };
+    const ascendente = [...movimientos].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+    const fechas = { borrador: creadaEn };
+    for (const paso of CAMINO_ORDEN.slice(1)) {
+        const m = ascendente.find(m => porAccion[paso]?.(m)
+            || (m.accion === 'edicion' && m.resumen.includes(` a ${etiqueta(paso)}.`)));
+        if (m) fechas[paso] = m.createdAt;
+    }
+    return fechas;
+}
+
 // Colores "simples": ATRIBUTOS de tipo COLOR sin un segundo código — un combinado
 // (ej. "Blanco + Negro") siempre tiene codigo2 relleno (ver helpers/insumos.js para el
 // mismo criterio de "qué es relleno vs. qué es real" en este módulo). Es el único filtro
@@ -55,16 +81,87 @@ export const coloresSimplesDisponibles = () =>
 // produccionController.js homeInsumos).
 // Con la foto del material (o el ícono de su tipo si no tiene) para el buscador del modal
 // "Agregar insumo": la URL la arma presentarMaterial, igual que en el catálogo.
-export const materialesDisponibles = async () =>
-    (await Material.findAll({
+export const materialesDisponibles = async () => {
+    const materiales = await Material.findAll({
         where: { activo: true },
         attributes: ['idMaterial', 'codigoMaterial', 'nombre', 'tipo', 'unidadCompra', 'unidadConsumo', 'imagen'],
         order: [['nombre', 'ASC']],
         raw: true
-    })).map(m => {
-        const { imagenUrl, icono } = presentarMaterial(m);
-        return { idMaterial: m.idMaterial, codigoMaterial: m.codigoMaterial, nombre: m.nombre, tipo: m.tipo, unidadCompra: m.unidadCompra, unidadConsumo: m.unidadConsumo, imagenUrl, icono };
     });
+    const pidenColor = await materialesQuePidenColor(materiales);
+    return materiales.map(m => {
+        const { imagenUrl, icono } = presentarMaterial(m);
+        return {
+            idMaterial: m.idMaterial, codigoMaterial: m.codigoMaterial, nombre: m.nombre, tipo: m.tipo,
+            unidadCompra: m.unidadCompra, unidadConsumo: m.unidadConsumo, imagenUrl, icono,
+            requiereColor: pidenColor.has(m.idMaterial)
+        };
+    });
+};
+
+/**
+ * Insumos que en una orden se piden por color: toda tela (esTelaPorRollo) y los que ya se
+ * compraron o están en inventario con color (materialesConColor). `materiales` trae
+ * idMaterial, tipo y unidadConsumo. Una sola consulta para todos.
+ */
+export async function materialesQuePidenColor(materiales, { transaction } = {}) {
+    const conColor = await materialesConColor(materiales.map(m => m.idMaterial), { transaction });
+    return new Set(materiales.filter(m => esTelaPorRollo(m) || conColor.has(m.idMaterial)).map(m => m.idMaterial));
+}
+
+/**
+ * Qué hace que dos líneas de una orden sean "lo mismo": insumo, color, presentación y
+ * características. Dos líneas con la misma clave se suman en una sola (el proveedor no debe
+ * ver "Polilicra negro" dos veces). La misma regla vive en src/js/modalLineaInsumo.js.
+ */
+export const claveLineaOrden = (l) => {
+    const carac = typeof l.caracteristicas === 'string' ? JSON.parse(l.caracteristicas || 'null') : l.caracteristicas;
+    return JSON.stringify([
+        l.idMaterial,
+        l.idAtributoColor || null,
+        l.unidadCompra || null,
+        Object.entries(carac || {}).sort(([a], [b]) => a.localeCompare(b))
+    ]);
+};
+
+export const MENSAJE_LINEA_REPETIDA = 'Este insumo con este color ya está en la orden: suma la cantidad en esa línea.';
+export const MENSAJE_FALTA_COLOR = 'Elige el color de este insumo.';
+
+/** El primer error de línea, para mostrarlo tal cual en vez de "Revisa los campos marcados". */
+export const mensajeErrorLineas = (errores) => {
+    for (const l of errores?.lineas || errores?.lineasNuevas || []) {
+        const mensaje = l.errores && Object.values(l.errores)[0];
+        if (mensaje) return mensaje;
+    }
+    return null;
+};
+
+/**
+ * Revisa las líneas ya validadas una por una (validarLineaOrden) como conjunto: que el insumo
+ * que se pide por color lo traiga y que ninguna repita a otra. `nuevas` = [{ indice, linea }]
+ * (indice = posición en el body, para devolver el error ahí); `existentes` = las líneas que
+ * la orden conserva. Solo se revisan las nuevas: una orden vieja con líneas repetidas se
+ * puede seguir editando. Devuelve [] o [{ indice, errores }].
+ */
+export async function revisarLineasOrden({ nuevas, existentes = [] }) {
+    if (!nuevas.length) return [];
+    const ids = [...new Set(nuevas.map(n => n.linea.idMaterial))];
+    const materiales = await Material.findAll({ where: { idMaterial: ids }, attributes: ['idMaterial', 'tipo', 'unidadConsumo'], raw: true });
+    const pidenColor = await materialesQuePidenColor(materiales);
+
+    const vistas = new Set(existentes.map(claveLineaOrden));
+    const errores = [];
+    for (const { indice, linea } of nuevas) {
+        const clave = claveLineaOrden(linea);
+        if (pidenColor.has(linea.idMaterial) && !linea.idAtributoColor) {
+            errores.push({ indice, errores: { idAtributoColor: MENSAJE_FALTA_COLOR } });
+        } else if (vistas.has(clave)) {
+            errores.push({ indice, errores: { idAtributoColor: MENSAJE_LINEA_REPETIDA } });
+        }
+        vistas.add(clave);
+    }
+    return errores;
+}
 
 // Cantidad y valor unitario llegan del navegador con el mismo formato de miles que un
 // precio ("1.500" → 1500; ver window.initMoneyInput en src/js/helpers.js, que es el que
@@ -224,8 +321,15 @@ export const validarCabeceraOrden = async (body = {}) => {
 // (estado='cancelada') y se hace otra, no se reescribe — regla del operador, igual
 // principio que "un pedido web es inmodificable desde el POS" (CLAUDE.md §5.11): lo que ya
 // se comprometió con un proveedor no se edita por detrás.
-export const permiteEditarLineasOrden = (orden) =>
-    orden.tipo === 'cotizacion' && !['recibida', 'cancelada'].includes(orden.estado);
+// Agregar, quitar o editar insumos (decidido con el dueño el 2026-11-26): una cotización que
+// no llegó a un estado final, y una orden de compra en borrador o enviada (todavía no avanzó:
+// el proveedor no envió su despacho ni llegó nada). Lo que ya entró al inventario no se toca.
+// Una orden enviada está en el portal del proveedor: el cambio le llega en vivo.
+export const permiteEditarLineasOrden = (orden) => {
+    if (orden.entroAlInventario) return false;
+    if (orden.tipo === 'cotizacion') return !['recibida', 'cancelada'].includes(orden.estado);
+    return ['borrador', 'enviada'].includes(orden.estado);
+};
 
 export const validarEdicionOrden = async (body = {}, ordenActual) => {
     const errores = {};
@@ -263,21 +367,26 @@ export const validarEdicionOrden = async (body = {}, ordenActual) => {
     const lineasNuevas = [];
     let idsLineasEliminar = [];
     if (permiteLineas) {
-        const nuevasBody = Array.isArray(body.lineasNuevas) ? body.lineasNuevas : [];
-        const erroresLineas = [];
-        for (let i = 0; i < nuevasBody.length; i++) {
-            const { errores: errLinea, datos } = await validarLineaOrden(nuevasBody[i]);
-            if (errLinea) erroresLineas.push({ indice: i, errores: errLinea });
-            else lineasNuevas.push(datos);
-        }
-        if (erroresLineas.length) errores.lineasNuevas = erroresLineas;
-
         // Whitelist contra las líneas reales de ESTA orden (CLAUDE.md §12) — un id que no
         // está entre las que ya tiene la orden se ignora en silencio, nunca borra la línea
         // de otra orden.
         idsLineasEliminar = (Array.isArray(body.idsLineasEliminar) ? body.idsLineasEliminar : [])
             .map(id => parseInt(id, 10))
             .filter(id => Number.isInteger(id) && ordenActual.idsLineasActuales.includes(id));
+
+        const nuevasBody = Array.isArray(body.lineasNuevas) ? body.lineasNuevas : [];
+        const erroresLineas = [];
+        const revisar = [];
+        for (let i = 0; i < nuevasBody.length; i++) {
+            const { errores: errLinea, datos } = await validarLineaOrden(nuevasBody[i]);
+            if (errLinea) erroresLineas.push({ indice: i, errores: errLinea });
+            else { lineasNuevas.push(datos); revisar.push({ indice: i, linea: datos }); }
+        }
+        if (!erroresLineas.length) {
+            const conservadas = (ordenActual.lineasActuales || []).filter(l => !idsLineasEliminar.includes(l.idDetalleOrdenCompra));
+            erroresLineas.push(...await revisarLineasOrden({ nuevas: revisar, existentes: conservadas }));
+        }
+        if (erroresLineas.length) errores.lineasNuevas = erroresLineas;
     }
 
     if (Object.keys(errores).length) return { errores };

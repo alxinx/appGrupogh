@@ -11,6 +11,8 @@ import storeRoutes from "./routes/storeRoutes.js"
 import webRouters from "./routes/webRoutes.js"
 import webAdminRoutes from "./routes/webAdminRoutes.js"
 import webApiRoutes from "./routes/webApiRoutes.js"
+import operadorRoutes from "./routes/operadorRoutes.js"
+import hostOperador from "./middlewares/hostOperador.js"
 import { rutaProtegida, verificarRol } from "./middlewares/authMiddleware.js"
 import permisosAdmin from "./middlewares/permisosAdmin.js"
 import cabecerasSeguridad from "./middlewares/cabecerasSeguridad.js"
@@ -18,6 +20,7 @@ import db from "./config/bd.js";
 import { verificarTrasladosExpirados } from "./controller/storeControllers.js";
 import { cargarContadoresAdmin } from './middlewares/adminMenuMiddleware.js';
 import { tituloLista } from './helpers/textoLista.js';
+import { AREAS_OPERATIVAS, ETIQUETA_AREA_OPERATIVA } from './helpers/empleados.js';
 
 
 dotenv.config();
@@ -56,6 +59,8 @@ app.locals.entidadesFinancieras = ENTIDADES_FINANCIERAS;
 app.locals.tiposCuentaBancaria = TIPOS_CUENTA_BANCARIA;
 app.locals.tiposLlaveBreb = TIPOS_LLAVE_BREB;
 app.locals.formatosNumeroCuenta = FORMATOS_NUMERO_CUENTA;
+// Sub-áreas de un operario, en el orden del ENUM de EMPLEADOS (formulario de Personal).
+app.locals.areasOperativas = AREAS_OPERATIVAS.map(codigo => ({ codigo, nombre: ETIQUETA_AREA_OPERATIVA[codigo] || codigo }));
 
 // Conexión a la Base de Datos
 try {
@@ -83,6 +88,8 @@ app.use('/api/web', express.urlencoded({ extended: true, limit: '256kb' }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use(express.static('public'));
+// operador.grupogh.co → rutas `/operador` (después de los estáticos, antes de todo lo demás).
+app.use(hostOperador);
 app.use(cookieParser());
 
 // CORS para la API pública de la tienda web (sin cookies/sesión, consumida por grupoghweb desde el navegador)
@@ -114,6 +121,7 @@ app.use((req, res, next) => req.path.startsWith('/api/web') ? next() : verificar
 
 // 4. Rutas
 app.use("/pagina", webRouters)
+app.use("/operador", operadorRoutes); // PORTAL DEL OPERADOR (corte)
 app.use("/", loginRoutes); // LOGIN
 // `permisosAdmin` va DESPUÉS de verificarRol y ANTES de las rutas: primero se confirma
 // que es un administrador, después a qué módulos de ese panel puede entrar. Hasta acá el
