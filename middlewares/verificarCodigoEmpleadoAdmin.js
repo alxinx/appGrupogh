@@ -1,5 +1,6 @@
 import { Empleados } from '../models/index.js';
 import { OPCIONES_COOKIE_SESION } from '../helpers/genToken.js';
+import { ESTADOS_SIN_AUTORIZACION } from '../helpers/empleados.js';
 
 // Segundo factor operativo para acciones sensibles del panel admin (marcar un pedido web
 // como pagado, cancelarlo). Mismo patrón que verificarCodigoEmpleado.js del POS —contador
@@ -18,7 +19,6 @@ const _logout = (res, mensaje) => {
     return res.status(401).json({ success: false, mensaje, logout: true });
 };
 
-const ESTADOS_BLOQUEADOS = ['suspendido', 'despedido'];
 export const MENSAJE_SIN_EMPLEADO = 'Tu usuario no está vinculado a un empleado. Pide que te vinculen en Personal para autorizar esta acción.';
 
 /**
@@ -37,7 +37,7 @@ export async function empleadoDeLaSesion(codigo, idUsuario) {
         where: { codigoEmpleado: limpio, idUsuario },
         attributes: ['idEmpleado', 'idUsuario', 'PrimerNombre', 'PrimerApellido', 'codigoEmpleado', 'estado']
     });
-    return empleado && !ESTADOS_BLOQUEADOS.includes(empleado.estado) ? empleado : null;
+    return empleado && !ESTADOS_SIN_AUTORIZACION.includes(empleado.estado) ? empleado : null;
 }
 
 // Un usuario sin ficha de empleado no tiene código propio: se le dice por qué, en vez de

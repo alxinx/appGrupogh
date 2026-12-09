@@ -1502,3 +1502,62 @@ details[open] summary .fi-rr-caret-right {
 @media (prefers-reduced-motion: reduce) {
   .gh-estado-shine::before { animation: none; content: none; }
 }
+/* ── Código de empleado en cajitas ─────────────────────────────────────────────────────────
+   Una sola copia para el panel (src/js/codigoCajitas.js, que antes inyectaba estos estilos) y
+   las apps de React (CampoCodigoEmpleado, frontend/src/compartido/formulario.tsx). */
+.gh-codigo { position: relative; display: flex; gap: 0.5rem; width: 100%; max-width: 17.5rem; }
+.gh-codigo > input {
+    /* !important: el input trae sus propias clases (swal2-input, input de DaisyUI, utilidades
+       de Tailwind) y cualquiera que gane acá lo corre de encima de las cajitas. */
+    position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important;
+    margin: 0 !important; padding: 0 !important; opacity: 0 !important; border: 0 !important;
+    box-shadow: none !important; cursor: text; z-index: 1;
+    /* 16px: con menos, Safari de iPhone hace zoom a la página al enfocar. */
+    font-size: 16px; color: transparent; caret-color: transparent;
+}
+.gh-codigo-caja {
+    flex: 1 1 0; min-width: 2rem; max-width: 3.25rem; aspect-ratio: 5 / 6;
+    display: flex; align-items: center; justify-content: center;
+    background: #fff; border: 1px solid var(--color-gh-grayBorder, #E5E7EB);
+    border-radius: var(--radius-gh, 12px);
+    box-shadow: 0 2px 6px rgb(15 23 42 / 0.06);
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+.gh-codigo-caja.gh-codigo-activa {
+    border-color: var(--color-gh-primary, #F794C9);
+    box-shadow: 0 0 0 3px rgb(247 148 201 / 0.25);
+}
+/* El dígito escrito, como un punto: el carácter "•" sale chico y cambia con la fuente. */
+.gh-codigo-caja.gh-codigo-llena::after {
+    content: ''; width: 0.625rem; height: 0.625rem; border-radius: 50%; background: #1E293B;
+}
+/* El cursor dibujado en la cajita que recibe el próximo dígito. */
+.gh-codigo-caja.gh-codigo-activa:not(.gh-codigo-llena)::after {
+    content: ''; width: 2px; height: 45%; background: #475569;
+    animation: gh-codigo-parpadeo 1s steps(1) infinite;
+}
+@keyframes gh-codigo-parpadeo { 50% { opacity: 0; } }
+/* Resultado de la verificación del código: verde si es válido, rojo si no. Pisa también
+   a la cajita activa, para que el resultado se vea aunque el campo siga enfocado. */
+.gh-codigo.gh-codigo-ok .gh-codigo-caja {
+    border-color: #10B981; background: #ECFDF5; box-shadow: 0 0 0 3px rgb(16 185 129 / 0.12);
+}
+.gh-codigo.gh-codigo-ok .gh-codigo-caja.gh-codigo-llena::after { background: #047857; }
+.gh-codigo.gh-codigo-error .gh-codigo-caja {
+    border-color: #F43F5E; background: #FFF1F2; box-shadow: 0 0 0 3px rgb(244 63 94 / 0.12);
+}
+.gh-codigo.gh-codigo-error .gh-codigo-caja.gh-codigo-llena::after { background: #BE123C; }
+.gh-codigo.gh-codigo-error { animation: gh-codigo-sacudir .3s ease; }
+@keyframes gh-codigo-sacudir { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+@media (prefers-reduced-motion: reduce) { .gh-codigo.gh-codigo-error { animation: none; } }
+.gh-codigo.gh-codigo-deshabilitado { opacity: 0.5; }
+/* En una ventana emergente el código va centrado, con su etiqueta y su mensaje de estado:
+   es lo único que se escribe ahí, y centrado se lee como el paso final de la confirmación.
+   En un formulario de página queda a la izquierda, alineado con los demás campos. Los
+   !important pisan el text-align:left que varias ventanas traen escrito en línea. */
+.swal2-popup .gh-codigo { margin-left: auto; margin-right: auto; }
+/* display:block porque un <label> es en línea, y text-align no mueve a un elemento en línea. */
+.swal2-popup :is(label, p):has(+ .gh-codigo, + * > .gh-codigo) { display: block; text-align: center !important; }
+.swal2-popup :is(.gh-codigo, :has(> .gh-codigo)) + p { text-align: center !important; }
+.gh-codigo-aviso { color: #BE123C; }
+.gh-codigo.gh-codigo-deshabilitado > input { cursor: not-allowed; }

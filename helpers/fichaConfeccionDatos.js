@@ -8,7 +8,7 @@ import { errorPublico } from './helpers.js';
 // lanzan: devuelven `{ error }`.
 
 export const VIDEOS_POR_FICHA_MAX = 3;
-export const TEXTO_FICHA_MAX = 2000;
+const TEXTO_FICHA_MAX = 2000;
 
 const id = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 36) : null);
 

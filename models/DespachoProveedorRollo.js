@@ -36,7 +36,16 @@ const DespachoProveedorRollo = db.define('DESPACHOS_PROVEEDOR_ROLLOS', {
     codigoProveedor: { type: DataTypes.STRING(40), allowNull: true },
     // Lo que el proveedor dice que cobra por kilo de ESTE rollo (opcional, 2026-11-26). Es un
     // dato declarado para comparar al recibir: no cambia el precio ni el total de la orden.
-    valorKg: { type: DataTypes.DECIMAL(15, 2), allowNull: true }
+    valorKg: { type: DataTypes.DECIMAL(15, 2), allowNull: true },
+    // Devuelto al recibir la orden (2026-12-02): no entra a bodega, el proveedor ve el motivo y
+    // le vuelve el cupo para reemplazarlo por uno del mismo color. NULL = no se devolvió.
+    devueltoEn: { type: DataTypes.DATE, allowNull: true },
+    motivoDevolucion: { type: DataTypes.STRING(300), allowNull: true },
+    devueltoPor: { type: DataTypes.STRING(150), allowNull: true },
+    // Lo que eligió el proveedor en su portal con un rollo devuelto: reponerlo con otro del mismo
+    // color o descontarlo de la factura (la línea baja su cantidad). NULL = todavía no elige.
+    decisionProveedor: { type: DataTypes.ENUM('reponer', 'descontar'), allowNull: true },
+    decididoEn: { type: DataTypes.DATE, allowNull: true }
 }, {
     tableName: 'DESPACHOS_PROVEEDOR_ROLLOS',
     timestamps: true

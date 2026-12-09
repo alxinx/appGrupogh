@@ -18,7 +18,6 @@ import { fechaHoyBogota } from './fechas.js';
 //     se cuenta junto.
 //   - La tela no se revisa acá: la da el trazo, en la orden de corte.
 
-export const ESTADOS_ORDEN = ['borrador', 'en_curso', 'cerrada', 'cancelada'];
 export const ETIQUETA_ESTADO_ORDEN = {
     borrador: 'Borrador',
     en_curso: 'En curso',
@@ -37,7 +36,7 @@ export const LIMITES_ORDEN = { cantidadMaxCelda: 100000, insumosMax: 60, notasMa
 const ORDEN_TALLA = new Map(TALLAS_CORTE.map((t, i) => [t.codigo, i]));
 const ETIQUETA_TALLA = new Map(TALLAS_CORTE.map(t => [t.codigo, t.etiqueta]));
 
-export const codigoTalla = (texto) => {
+const codigoTalla = (texto) => {
     const limpio = String(texto ?? '').replace(/^\s*talla\s*/i, '').trim().toUpperCase()
         .normalize('NFD').replace(/[̀-ͯ]/g, '');
     return limpio === 'UNICA' || limpio === '' ? 'UNICA' : limpio;

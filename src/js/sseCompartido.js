@@ -31,7 +31,7 @@
 
 const REINTENTO_MS = 5000;
 
-export const crearSseCompartido = (url, nombre, { eventosDeEstado = [] } = {}) => {
+const crearSseCompartido = (url, nombre, { eventosDeEstado = [] } = {}) => {
     const handlers = new Map();          // evento → [handler]
     let iniciado = false;
 

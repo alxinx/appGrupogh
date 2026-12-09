@@ -27,8 +27,6 @@ export const WEB_STORE_URL = sinBarraFinal(process.env.WEB_STORE_URL || 'https:/
 export const PORTAL_PROVEEDORES_URL = sinBarraFinal(process.env.PORTAL_PROVEEDORES_URL || WEB_STORE_URL);
 
 export const LOGO_URL = `${WEB_STORE_URL}/logo.png`;
-export const LOGO_WEBP_URL = `${WEB_STORE_URL}/logo.webp`;
-export const BOX_URL = `${WEB_STORE_URL}/box.webp`;
 
 /**
  * Panel/API de este backend, como URL absoluta y alcanzable desde afuera.
@@ -85,7 +83,6 @@ export const NOMBRE_EMPRESA = process.env.APP_NAME || 'Grupo GH';
 // Billware, el software con que funciona todo esto (CodeDream). Los correos a proveedores y
 // confeccionistas lo ofrecen (invitacionBillware en plantillaMarca): también lo pueden tener.
 export const BILLWARE_URL = process.env.BILLWARE_URL || 'https://www.codedream.co';
-export const DIRECCION_EMPRESA = process.env.APP_COMPANY_ADDRESS || 'Medellín, Colombia';
 export const SOPORTE_EMAIL = process.env.SOPORTE_EMAIL || 'info@grupogh.co';
 export const SOPORTE_WHATSAPP = process.env.SOPORTE_WHATSAPP || '';
 export const WHATSAPP_URL = SOPORTE_WHATSAPP

@@ -16,6 +16,7 @@
     "db:limpiar-productos": "node ./seed/limpiarProductos.js --borrar",
     "db:ver-traslados": "node ./seed/limpiarTraslados.js",
     "db:limpiar-traslados": "node ./seed/limpiarTraslados.js --borrar",
+    "db:ver-compras-cortes": "node ./seed/formatearComprasYCortes.js",
     "db:migrar-qr": "node ./seed/migracionQrEntidades.js",
     "db:migrar-pago-qr": "node ./seed/migracionPagoQrPedidos.js",
     "db:migrar-familia": "node ./seed/migracionFamiliaProductos.js",
@@ -95,6 +96,7 @@
     "db:migrar-precio-por-definir": "node ./seed/migracionPrecioPorDefinir.js",
     "db:migrar-rollo-sin-medir": "node ./seed/migracionRolloSinMedir.js",
     "db:migrar-mesas-corte": "node ./seed/migracionMesasCorte.js",
+    "db:migrar-devolucion-rollos": "node ./seed/migracionDevolucionRollos.js",
     "test": "DB_NAME=grupogh_test DB_HOST=127.0.0.1 REDIS_HOST= node --test --test-concurrency=1 --test-force-exit \"tests/**/*.test.js\""
   },
   "keywords": [

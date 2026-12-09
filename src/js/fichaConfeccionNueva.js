@@ -636,7 +636,6 @@ document.querySelectorAll('[data-slot-archivo]').forEach((slot) => {
     const slotVideo = document.querySelector('[data-slot-video]');
     if (!slotVideo) return;
 
-    const URL_VIDEO = '/admin/procesos/fichas-confeccion/video';
     const input = slotVideo.querySelector('[data-input-video]');
     const zonaVacia = slotVideo.querySelector('[data-zona-vacia-video]');
     const listaVideos = slotVideo.querySelector('[data-lista-videos]');

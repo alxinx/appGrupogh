@@ -15,7 +15,7 @@ import { destinoDe, keyDocumento, borrarObjetos } from './almacenamientoDocument
 // El mismo tope que aplica multer en middlewares/uploadComprobantes.js. Se repite porque
 // la validación del contenido tiene que conocerlo: multer corta por tamaño de petición,
 // esto corta por tamaño del archivo ya en memoria.
-export const MAX_BYTES_COMPROBANTE = (parseInt(process.env.MAX_MB_COMPROBANTE) || 5) * 1024 * 1024;
+const MAX_BYTES_COMPROBANTE = (parseInt(process.env.MAX_MB_COMPROBANTE) || 5) * 1024 * 1024;
 
 // Un PDF puede llevar código: JavaScript, acciones que lanzan programas, archivos adjuntos
 // o formularios XFA. Ningún comprobante, RUT ni documento legítimo que recibimos necesita
@@ -50,7 +50,7 @@ const FIRMA_OLE = Buffer.from([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
 const MARCAS_MACRO = [Buffer.from('vbaProject.bin'), Buffer.from('_VBA_PROJECT', 'utf16le'), Buffer.from('Macros', 'utf16le')];
 
 /** `{ contentType, extension }` si el buffer es un documento de Office sin macros; si no, null. */
-export function documentoOffice(buffer, nombreOriginal) {
+function documentoOffice(buffer, nombreOriginal) {
     const extension = String(nombreOriginal ?? '').split('.').pop().toLowerCase();
     if (MARCAS_MACRO.some(m => buffer.includes(m))) return null;
     if (buffer.slice(0, 4).equals(FIRMA_ZIP) && OFFICE_MODERNO[extension] && buffer.includes(Buffer.from('[Content_Types].xml'))) {

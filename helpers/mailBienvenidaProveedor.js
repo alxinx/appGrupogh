@@ -29,11 +29,9 @@ const IMG_MANOS = `${PORTAL_URL}/img/avatars/hands.png`;
 
 // Íconos como PNG, no SVG inline: Outlook de escritorio (y otros clientes de correo) quitan
 // las etiquetas <svg> del HTML antes de renderizar, dejando el círculo de fondo vacío. Cada
-// PNG se generó una sola vez a partir de la misma definición de formas que usa
-// helpers/plantillaCorreo.js (icono()), así que el dibujo es idéntico al SVG original — no
-// es una familia de íconos nueva, es el mismo arte exportado a un formato que todo cliente
-// de correo sabe pintar. Viven en public/img/avatars/, igual que hands.png, servidos por
-// este backend (PORTAL_URL).
+// PNG se exportó una sola vez de los íconos SVG de línea que usaban los correos (esa
+// definición ya no existe en el código: los PNG son ahora la única fuente). Viven en
+// public/img/avatars/, igual que hands.png, servidos por este backend (PORTAL_URL).
 const ICONO_PNG_BASE = `${PORTAL_URL}/img/avatars`;
 function icono(nombre, { size = 20 } = {}) {
     // El único ícono con un color distinto al rosa de marca en este correo es la alerta de
@@ -238,7 +236,7 @@ const ESTILOS_RESPONSIVE = `
  * `imgLogo`/`imgManos` permiten pasar otra URL (ej. para previsualizar antes de publicar)
  * en vez de las públicas por defecto.
  */
-export function construirHtmlBienvenidaProveedor(datos, opts = {}) {
+function construirHtmlBienvenidaProveedor(datos, opts = {}) {
     const {
         razonSocial, emailProveedor, tipoDocumento, taxIdSupplier, fechaRegistro,
         categorias = [], cuentas = [], documentos = []

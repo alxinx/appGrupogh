@@ -213,7 +213,7 @@ export async function existenciasDeMateriales(idsMaterial, { transaction } = {})
 }
 
 /** Las capas con algo todavía (no agotadas) de un material, en orden FIFO, con su origen. */
-export const capasVivas = (idMaterial) => db.query(`
+const capasVivas = (idMaterial) => db.query(`
     SELECT c.idCapa, c.origen, c.fechaEntrada, c.idAtributoColor, a.valor colorNombre,
            c.cantidadInicial, c.cantidadDisponible, c.cantidadReservada, c.cantidadEnProceso,
            c.costoUnitario, c.ivaUnitario, o.numeroOrden, o.idOrdenCompra
@@ -227,7 +227,7 @@ export const capasVivas = (idMaterial) => db.query(`
     { replacements: { idMaterial }, type: QueryTypes.SELECT });
 
 /** Disponible por color de un material (para elegir de cuál sale un ajuste). */
-export const disponiblePorColor = (idMaterial) => db.query(`
+const disponiblePorColor = (idMaterial) => db.query(`
     SELECT c.idAtributoColor, a.valor colorNombre, SUM(c.cantidadDisponible) disponible
     FROM INSUMOS_CAPAS c
     LEFT JOIN ATRIBUTOS a ON a.idAtributo = c.idAtributoColor
@@ -278,7 +278,7 @@ export async function materialesConColor(idsMaterial, { transaction } = {}) {
 }
 
 /** Libro de un material, más reciente primero, de a `limite` con cursor por idMovimiento. */
-export const movimientosDeMaterial = (idMaterial, { limite = 20, antesDe = null } = {}) => db.query(`
+const movimientosDeMaterial = (idMaterial, { limite = 20, antesDe = null } = {}) => db.query(`
     SELECT m.idMovimiento, m.tipo, m.cantidad, m.costoUnitario, m.motivo, m.origen, m.createdAt,
            m.nombreUsuario, m.nombreEmpleado, o.numeroOrden, o.idOrdenCompra
     FROM INSUMOS_MOVIMIENTOS m

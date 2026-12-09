@@ -7,12 +7,17 @@ export function Ventana({ titulo, subtitulo, icono, onCerrar, bloqueada = false,
     titulo: string; subtitulo?: ReactNode; icono: string; onCerrar: () => void; bloqueada?: boolean; pie: ReactNode; children: ReactNode;
 }) {
     const caja = useRef<HTMLDivElement>(null);
+    // El foco entra UNA vez, al abrir. Si dependiera de onCerrar (una función nueva en cada
+    // render del padre), cada render —el tablero se repinta cada segundo— le quitaría el foco
+    // al campo en que se está escribiendo.
+    useEffect(() => { caja.current?.focus(); }, []);
+    const cerrar = useRef(onCerrar);
+    cerrar.current = onCerrar;
     useEffect(() => {
-        caja.current?.focus();
-        const tecla = (e: KeyboardEvent) => { if (e.key === 'Escape' && !bloqueada) onCerrar(); };
+        const tecla = (e: KeyboardEvent) => { if (e.key === 'Escape' && !bloqueada) cerrar.current(); };
         document.addEventListener('keydown', tecla);
         return () => document.removeEventListener('keydown', tecla);
-    }, [onCerrar, bloqueada]);
+    }, [bloqueada]);
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md"

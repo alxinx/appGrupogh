@@ -3355,25 +3355,6 @@ const filterEmployeeListJson = async (req, res) => {
     }
 }
 
-const buscarEmpleadoPorCodigo = async (req, res) => {
-    const { codigo } = req.params;
-    try {
-        const empleado = await Empleados.findOne({
-            where: { codigoEmpleado: codigo.trim().toUpperCase() },
-            attributes: ['idEmpleado', 'PrimerNombre', 'PrimerApellido', 'codigoEmpleado']
-        });
-        if (!empleado) return res.json({ success: false });
-        return res.json({
-            success: true,
-            idEmpleado: empleado.idEmpleado,
-            nombre: `${empleado.PrimerNombre} ${empleado.PrimerApellido}`
-        });
-    } catch (error) {
-        console.error('Error en buscarEmpleadoPorCodigo:', error);
-        return res.status(500).json({ success: false });
-    }
-};
-
 const saveEmployee = async (req, res) => {
     // Se llena si el alta crea permisos; el aviso sale recién después del commit.
     let avisarAlTerminar = null;
@@ -9188,7 +9169,7 @@ const autorizarFacturaExtemporanea = async (req, res) => {
 export {
     dashboard,
     dashboardStores,
-    newStore, // [DELETE?]
+    newStore,
     saveStoreBasic,
     verTienda,
     destrabarCuadreTienda,
@@ -9206,7 +9187,7 @@ export {
     saveSupplier, checkNitSupplier, verificarCuentaProveedor, verDocumentoProveedor, exportarProductos, familiasPreciosMasivos, productosPreciosMasivos, editarPreciosMasivos, historialPreciosProducto,
     dashboardCustomers, newCliente, saveCliente, editarClienteForm, updateCliente, checkDocumentoCliente, getClientesStats, filterClientesListJson, getClientePerfil, getClienteHistorial, getClienteArchivos, eliminarDocumentoCliente, otorgarCreditoCliente, suspenderCreditoCliente, asignarCreditoDisponibleCliente, verificarCodigoEmpleadoCredito,
     dashboardClienteCredito, generarInformeCreditoPDF, modificarCreditoCliente, abonarFactura, abonoGlobalCliente, getTirillaAbonoCliente, getTirillaMovimientoCuenta,
-    dashboardEmployees, newEmployer, saveEmployee, checkDocumentoPersonal, checkEmailPersonal, filterEmployeeListJson, buscarEmpleadoPorCodigo,
+    dashboardEmployees, newEmployer, saveEmployee, checkDocumentoPersonal, checkEmailPersonal, filterEmployeeListJson,
     dashboardSettings,
     municipiosJson,
     categoriasJson,

@@ -148,7 +148,7 @@ export const familiaDesdeNombre = (nombreProducto) => normalizarFamilia(nombrePr
 // Cuántas palabras del nombre identifican al artículo. Los nombres del catálogo comparten
 // prefijo y se diferencian al final por el color o la talla ("Blusa Greicy - Rojo",
 // "Blusa Greicy - Negro"), así que las primeras palabras son lo que agrupa.
-export const PALABRAS_FAMILIA = 2;
+const PALABRAS_FAMILIA = 2;
 
 // Familia deducida de un nombre de producto que YA incluye la variante.
 // "Blusa Greicy - Rojo" → "BLUSA GREICY". Usar el nombre completo daría una familia por
@@ -161,7 +161,7 @@ export const prefijoFamilia = (nombreProducto, palabras = PALABRAS_FAMILIA) => {
     return limpio.split(' ').slice(0, palabras).join(' ');
 };
 
-export const limpiarPrecio = (precio) => {
+const limpiarPrecio = (precio) => {
     if (!precio) return 0;
     // Eliminamos todo lo que no sea número
     const numeroLimpio = precio.toString().replace(/[^0-9]/g, '');

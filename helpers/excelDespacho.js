@@ -17,13 +17,13 @@ import { numeroONull } from './formatMoney.js';
 // que solo ponga los kilos y, si quiere, el valor por kilo. Al subirla, los rollos de cada tela
 // que trae el archivo REEMPLAZAN los que tenía registrados de esa tela (no se suman encima).
 
-export const MAX_BYTES_EXCEL = 2 * 1024 * 1024;
+const MAX_BYTES_EXCEL = 2 * 1024 * 1024;
 const FILAS_LIBRES = 30;   // filas en blanco al final, para telas pedidas por kilo o metro (sin tope)
 
 const normal = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9#]+/g, ' ').trim();
 
 /** Nombre de cada tela en la plantilla. Si dos líneas se llaman igual, se distinguen por su número. */
-export function etiquetasDeLineas(declarables) {
+function etiquetasDeLineas(declarables) {
     const base = declarables.map(d => `${d.nombreMaterial} · ${d.color?.valor || 'Sin color'}`);
     return declarables.map((d, i) => ({
         idLinea: d.idDetalleOrdenCompra,

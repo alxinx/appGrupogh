@@ -77,7 +77,7 @@ const activar = (el) => {
 };
 
 /** Activa los campos de fecha dentro de `raiz` (por defecto, toda la página). */
-export const activarFechas = (raiz = document) => {
+const activarFechas = (raiz = document) => {
     if (raiz.matches?.(SELECTOR)) activar(raiz);
     raiz.querySelectorAll?.(SELECTOR).forEach(activar);
 };

@@ -111,7 +111,7 @@ export async function validarCategoriasProveedor(entrada, { transaction } = {}) 
 // ── Verificación de cuentas ──────────────────────────────────────────────────
 // Lo que identifica el destino de un pago: banco, tipo, número o llave, y el titular. El
 // orden y cuál es la principal no cambian a dónde va la plata.
-export const huellaCuenta = (c) => [
+const huellaCuenta = (c) => [
     c.codigoEntidadFinanciera, c.tipoCuenta, c.tipoLlaveBreb || '',
     String(c.numeroCuenta || '').toLowerCase(), String(c.documentoTitular || '')
 ].join('|');

@@ -83,3 +83,6 @@ public/apps/
 # Métricas de ub-mode (crapper, dryer, mutator): se regeneran, no se versionan.
 .metrics/
 target/
+
+# Respaldos que sacan los scripts de formateo (seed/formatear*.js)
+respaldos/

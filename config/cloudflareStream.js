@@ -16,7 +16,7 @@ dotenv.config();
 // vuelve a pedir: CLOUDFLARE_ACCOUNT_ID queda como variable opcional solo por si alguna vez
 // hay que separarlas (otra cuenta de Cloudflare para streaming), y R2_ACCOUNT_ID es el valor
 // real hoy (DRY, CLAUDE.md).
-export const CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID || process.env.R2_ACCOUNT_ID || null;
+const CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID || process.env.R2_ACCOUNT_ID || null;
 export const CLOUDFLARE_STREAM_API_TOKEN = process.env.CLOUDFLARE_STREAM_API_TOKEN || null;
 export const CLOUDFLARE_STREAM_CONFIGURADO = !!(CLOUDFLARE_ACCOUNT_ID && CLOUDFLARE_STREAM_API_TOKEN);
 export const VIDEO_SIMULADO = !CLOUDFLARE_STREAM_CONFIGURADO && process.env.VIDEO_SIMULADO === 'true';

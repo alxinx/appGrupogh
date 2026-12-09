@@ -10,10 +10,14 @@ import {
 } from '../models/index.js';
 import {
     validarRollosDeclarados, guardarBorradorDespacho, enviarDespacho, despachosDeOrden, lineasDeclarables, LIMITES_DESPACHO, seDeclaraEnPortal,
-    datosEtiquetasDespacho
+    datosEtiquetasDespacho, lineasEtiquetaDeclarado, rollosEnviadosPorLinea, devolverRollosDeclarados, devolucionesSinReemplazo, devolverRollosDeBodega, decidirDevolucion
 } from '../helpers/despachosProveedor.js';
+import { validarRecepcionOrden } from '../helpers/ordenesCompra.js';
+import { construirHtmlDevolucion } from '../helpers/mailPedidoProveedor.js';
+import { migrarDevolucionRollos } from '../seed/migracionDevolucionRollos.js';
 import { plantillaDespacho, leerExcelDespacho } from '../helpers/excelDespacho.js';
-import { crearRollosSinMedir } from '../helpers/rollosTela.js';
+import { crearRollosSinMedir, medirRollo, tenderRollos } from '../helpers/rollosTela.js';
+import { tableroCorte } from '../helpers/tableroCorte.js';
 import { migrarTablaAppendOnly } from '../seed/tablaAppendOnly.js';
 
 // Portal de proveedores, entrega 2 (2026-11-25): el proveedor declara rollo por rollo lo que
@@ -59,6 +63,14 @@ async function nuevaOrden() {
 const guardar = (orden, rollos, origen) => db.transaction((transaction) => guardarBorradorDespacho({ idOrdenCompra: orden.idOrdenCompra, rollos, origen, ip: '10.0.0.1', navegador: 'prueba', transaction }));
 const enviar = (orden, datos) => db.transaction((transaction) => enviarDespacho({ idOrdenCompra: orden.idOrdenCompra, razonSocial: proveedor.razonSocial, ip: '10.0.0.1', navegador: 'prueba', transaction, ...datos }));
 const declarablesDe = async (orden) => lineasDeclarables(await DetallesOrdenCompra.findAll({ where: { idOrdenCompra: orden.idOrdenCompra }, include: ['material', 'color'] }));
+
+test('la etiqueta del despacho muestra el código de bodega y el color sin el prefijo de orden', () => {
+    const [codigo] = lineasEtiquetaDeclarado({
+        codigoRollo: 'R-45', numeroOrden: 'OC-12', color: 'Camel', material: 'Poli lycra',
+        pesoKg: 25.1, lote: 'L-1', numeroDespacho: 1, consecutivo: 1
+    });
+    assert.equal(codigo.texto, 'R-45 - Camel');
+});
 
 test('valida cada rollo en el servidor y señala la fila y el campo', async () => {
     const { orden, lineaCamel, lineaArgolla } = await nuevaOrden();
@@ -283,6 +295,14 @@ test('al enviar, cada rollo toma su código de bodega: el panel lo ve e imprime,
     const portal = await despachosDeOrden(orden.idOrdenCompra);
     assert.ok(portal.enviados[0].rollos.every(r => !('codigoRollo' in r) && !('idRolloDeclarado' in r)), 'el portal no recibe código ni id');
 
+    // "Por llegar" del panel de corte (2026-12-02): los dos lotes, con sus rollos y kilos
+    // declarados, sin ids ni costos.
+    const enCamino = (await tableroCorte()).porLlegar.filter(l => l.orden === orden.numeroOrden);
+    assert.deepEqual(enCamino.map(l => [l.lote, l.color, l.rollos.length, l.kg]), [[lotes[0], 'Camel', 2, 41], [lotes[2], 'Negro', 1, 22]]);
+    assert.equal(enCamino[0].proveedor, 'Telas del Valle');
+    assert.equal(enCamino[0].despacho, 1);
+    assert.doesNotMatch(JSON.stringify(enCamino), /idOrdenCompra|idDespacho|idRolloDeclarado|valorKg|costo/);
+
     // La etiqueta sale solo de lo que ya llegó (2026-12-01): antes de recibir, ninguna.
     assert.equal((await datosEtiquetasDespacho(orden.idOrdenCompra)).length, 0, 'sin recibir no se imprime');
     const actor = { origen: 'panel', idUsuario: null, nombreUsuario: 'test', empleado: null };
@@ -295,6 +315,8 @@ test('al enviar, cada rollo toma su código de bodega: el panel lo ve e imprime,
     });
     const todas = await datosEtiquetasDespacho(orden.idOrdenCompra);
     assert.equal(todas.length, 3);
+    // Recibidos, ya no están por llegar.
+    assert.equal((await tableroCorte()).porLlegar.filter(l => l.orden === orden.numeroOrden).length, 0, 'recibido sale de por llegar');
     assert.equal(todas[0].lote, lotes[0], 'la etiqueta lleva el lote');
     const { InsumoRollo } = await import('../models/index.js');
     assert.equal((await InsumoRollo.findOne({ where: { codigoRollo: codigos[0] } })).lote, lotes[0], 'el rollo nace en bodega con el lote reservado');
@@ -302,4 +324,162 @@ test('al enviar, cada rollo toma su código de bodega: el panel lo ve e imprime,
     assert.deepEqual(una.map(f => f.codigoRollo), [codigos[2]], 'solo la pedida');
     const ajena = await datosEtiquetasDespacho(randomUUID(), [String(panel.enviados[0].rollos[0].idRolloDeclarado)]);
     assert.equal(ajena.length, 0, 'un rollo de otra orden no se imprime');
+});
+
+test('devolver un rollo al recibir: no entra, el proveedor ve el motivo y le vuelve el cupo', async () => {
+    await migrarDevolucionRollos();
+    const proveedorRollos = proveedor;
+    const orden = await OrdenesCompra.create({
+        numeroOrden: `OC-DV${++codigo}`, tipo: 'orden_compra', estado: 'enviada', idProveedor: proveedorRollos.idProveedor, origen: 'operador',
+        fechaOrden: '2026-12-02', subtotal: 0, porcentajeIva: 19, valorIva: 0, total: 0, idUsuarioCrea: global.__idUsuario
+    });
+    const telaRollo = await Material.create({ codigoMaterial: String(760000 + (Date.now() % 9999)), nombre: 'Polilicra', tipo: 'materia_prima', unidadCompra: 'rollo', unidadConsumo: 'cm' });
+    const linea = await DetallesOrdenCompra.create({
+        idOrdenCompra: orden.idOrdenCompra, idMaterial: telaRollo.idMaterial, nombreMaterial: telaRollo.nombre, codigoMaterialDxf: telaRollo.codigoMaterial,
+        idAtributoColor: camel.idAtributo, cantidad: 2, unidadCompra: 'rollo', valorUnitario: 450000, valorTotal: 900000
+    });
+    await guardar(orden, [{ idLinea: linea.idDetalleOrdenCompra, pesoKg: '23.4' }, { idLinea: linea.idDetalleOrdenCompra, pesoKg: '22.5' }], 'portal');
+    await enviar(orden, { firmadoPor: 'Diego Perez', confirmo: true });
+    const [r1, r2] = (await despachosDeOrden(orden.idOrdenCompra, { paraPanel: true })).enviados[0].rollos.map(r => r.codigoRollo);
+    const declarados = new Map([[linea.idDetalleOrdenCompra, [{ codigo: r1, pesoKg: 23.4 }, { codigo: r2, pesoKg: 22.5 }]]]);
+    const detalle = await DetallesOrdenCompra.findByPk(linea.idDetalleOrdenCompra, { include: ['material'] });
+    const recibir = (l) => validarRecepcionOrden({ lineas: [{ idDetalleOrdenCompra: linea.idDetalleOrdenCompra, ...l }] }, [detalle], declarados);
+
+    // Validación: motivo obligatorio, solo declarados, no llegar y devolverse a la vez.
+    assert.match(recibir({ cantidadLlega: '0', devueltos: [{ codigo: r1, motivo: 'no' }] }).errores[0].mensaje, /por qué se devuelve/);
+    assert.match(recibir({ cantidadLlega: '0', devueltos: [{ codigo: 'R-999999', motivo: 'Manchado' }] }).errores[0].mensaje, /no está en lo que declaró/);
+    assert.match(recibir({ cantidadLlega: '1', rollos: [{ codigo: r1 }], devueltos: [{ codigo: r1, motivo: 'Manchado' }] }).errores[0].mensaje, /llegar y devolverse/);
+    // Solo devoluciones también es una recepción válida.
+    const { datos } = recibir({ cantidadLlega: '1', rollos: [{ codigo: r2 }], devueltos: [{ codigo: r1, motivo: '  Manchado en el borde ' }] });
+    assert.deepEqual(datos.devueltos, [{ codigo: r1, motivo: 'Manchado en el borde', idDetalleOrdenCompra: linea.idDetalleOrdenCompra }]);
+
+    assert.equal((await rollosEnviadosPorLinea(orden.idOrdenCompra)).get(linea.idDetalleOrdenCompra), 2);
+    await db.transaction(t => devolverRollosDeclarados({ idOrdenCompra: orden.idOrdenCompra, devueltos: datos.devueltos, empleado: { nombre: 'Ana Ruiz' }, transaction: t }));
+    // Dos veces no: ya está devuelto.
+    await assert.rejects(() => db.transaction(t => devolverRollosDeclarados({ idOrdenCompra: orden.idOrdenCompra, devueltos: datos.devueltos, empleado: null, transaction: t })), /cambió mientras tanto/);
+
+    // Le vuelve el cupo al proveedor y queda esperando el reemplazo.
+    assert.equal((await rollosEnviadosPorLinea(orden.idOrdenCompra)).get(linea.idDetalleOrdenCompra), 1);
+    assert.equal((await devolucionesSinReemplazo([detalle])).get(linea.idDetalleOrdenCompra), 1);
+    // El portal ve cuándo y por qué, no quién; el panel también ve quién.
+    const portal = (await despachosDeOrden(orden.idOrdenCompra)).enviados[0].rollos;
+    assert.equal(portal[0].devuelto.motivo, 'Manchado en el borde');
+    assert.equal(portal[0].devuelto.por, undefined);
+    assert.equal(portal[1].devuelto, null);
+    assert.equal((await despachosDeOrden(orden.idOrdenCompra, { paraPanel: true })).enviados[0].rollos[0].devuelto.por, 'Ana Ruiz');
+    // No está "por llegar" en el panel de corte.
+    const enCamino = (await tableroCorte()).porLlegar.filter(l => l.orden === orden.numeroOrden).flatMap(l => l.rollos.map(r => r.codigo));
+    assert.deepEqual(enCamino, [r2]);
+    // El correo al proveedor lleva el motivo (escapado).
+    const html = construirHtmlDevolucion({
+        pedido: { numeroOrden: orden.numeroOrden, proveedor: { contacto: 'Carlos' }, lineas: [{ idLinea: linea.idDetalleOrdenCompra, material: 'Polilicra', color: { nombre: 'Camel' } }] },
+        devueltos: [{ idDetalleOrdenCompra: linea.idDetalleOrdenCompra, codigo: r1, motivo: 'Manchado <b>', pesoKg: 23.4 }]
+    });
+    assert.match(html, /Te devolvimos un rollo/);
+    assert.match(html, /Manchado &lt;b&gt;/);
+    assert.match(html, /reponerlo con otro rollo/);
+    assert.match(html, /descontarlo de la factura/);
+
+    // El proveedor manda el reemplazo: entra en el cupo y ya no queda nada esperando.
+    await guardar(orden, [{ idLinea: linea.idDetalleOrdenCompra, pesoKg: '24' }], 'portal');
+    await enviar(orden, { firmadoPor: 'Diego Perez', confirmo: true });
+    assert.equal((await devolucionesSinReemplazo([detalle])).size, 0);
+});
+
+test('el cortador devuelve rollos de bodega: salen del inventario, el proveedor recupera el cupo y la orden se reabre', async () => {
+    const { InsumoRollo, InsumoRolloEstado, InsumoCapa } = await import('../models/index.js');
+    const orden = await OrdenesCompra.create({
+        numeroOrden: `OC-DB${++codigo}`, tipo: 'orden_compra', estado: 'enviada', idProveedor: proveedor.idProveedor, origen: 'operador',
+        fechaOrden: '2026-12-02', subtotal: 0, porcentajeIva: 19, valorIva: 0, total: 0, idUsuarioCrea: global.__idUsuario
+    });
+    const telaRollo = await Material.create({ codigoMaterial: String(770000 + (Date.now() % 9999)), nombre: 'Polilicra B', tipo: 'materia_prima', unidadCompra: 'rollo', unidadConsumo: 'cm', reposoHoras: 24 });
+    const linea = await DetallesOrdenCompra.create({
+        idOrdenCompra: orden.idOrdenCompra, idMaterial: telaRollo.idMaterial, nombreMaterial: telaRollo.nombre, codigoMaterialDxf: telaRollo.codigoMaterial,
+        idAtributoColor: negro.idAtributo, cantidad: 2, unidadCompra: 'rollo', valorUnitario: 450000, valorTotal: 900000, cantidadRecibida: 2
+    });
+    await guardar(orden, [{ idLinea: linea.idDetalleOrdenCompra, pesoKg: '23' }, { idLinea: linea.idDetalleOrdenCompra, pesoKg: '24' }], 'portal');
+    await enviar(orden, { firmadoPor: 'Diego Perez', confirmo: true });
+    const declarados = (await despachosDeOrden(orden.idOrdenCompra, { paraPanel: true })).enviados[0].rollos;
+    const actor = { origen: 'portal', idUsuario: null, nombreUsuario: 'Cortador', empleado: { idEmpleado: null, nombre: 'Ana Ruiz', codigoEmpleado: '00007' } };
+    // Llegan los dos; uno se mide (tiene capa) y los dos se tienden.
+    const [a, b] = await db.transaction(t => crearRollosSinMedir({ detalle: linea, rollos: declarados.map(r => ({ codigo: r.codigoRollo, pesoKg: String(r.pesoKg), lote: r.lote })), costoRollo: 450000, ivaRollo: 0, actor, transaction: t }));
+    await db.transaction(t => medirRollo({ idRollo: b.idRollo, idMaterial: telaRollo.idMaterial, metrajeCm: 6000, actor, transaction: t }));
+    await db.transaction(t => tenderRollos({ idMaterial: telaRollo.idMaterial, idsRollo: [a.idRollo, b.idRollo], actor, transaction: t }));
+    await orden.update({ estado: 'recibida' });
+
+    const usuario = { idUsuario: global.__idUsuario, nombreUsuario: 'Cortador', apellidoUsuario: '' };
+    const devolver = (codigos) => db.transaction(t => devolverRollosDeBodega({ lote: a.lote, codigos, motivo: 'Defecto en la tela', actor, usuario, empleado: actor.empleado, transaction: t }));
+    await assert.rejects(() => devolver(['R-999999']), /no es de este lote/);
+    const salida = await devolver([a.codigoRollo, b.codigoRollo]);
+
+    assert.equal(salida.length, 1);
+    assert.deepEqual(salida[0].devueltos.map(d => d.codigo), [a.codigoRollo, b.codigoRollo]);
+    for (const r of [a, b]) {
+        const ahora = await InsumoRollo.findByPk(r.idRollo);
+        assert.equal(ahora.estado, 'devuelto');
+        assert.equal(ahora.tendidoEn, null);
+        const c = await InsumoRolloEstado.findOne({ where: { idRollo: r.idRollo, accion: 'devuelto' } });
+        assert.equal(c.motivo, 'Defecto en la tela');
+        assert.equal(c.nombreEmpleado, 'Ana Ruiz');
+    }
+    // El medido: sus 60 m salen de su capa como baja, y la línea ya no los cuenta.
+    const capa = await InsumoCapa.findByPk((await InsumoRollo.findByPk(b.idRollo)).idCapa);
+    assert.equal(Number(capa.cantidadDisponible), 0);
+    assert.equal(Number(capa.cantidadBaja), 6000);
+    const det = await DetallesOrdenCompra.findByPk(linea.idDetalleOrdenCompra);
+    assert.equal(Number(det.cantidadRecibida), 0);
+    assert.equal(Number(det.cantidadConsumoRecibida), 0);
+    // El proveedor recupera los dos cupos y ve el motivo; la orden vuelve a confirmada para su portal.
+    assert.equal((await rollosEnviadosPorLinea(orden.idOrdenCompra)).get(linea.idDetalleOrdenCompra) ?? 0, 0);
+    assert.ok((await despachosDeOrden(orden.idOrdenCompra)).enviados[0].rollos.every(r => r.devuelto?.motivo === 'Defecto en la tela'));
+    assert.equal((await OrdenesCompra.findByPk(orden.idOrdenCompra)).estado, 'confirmada');
+    assert.equal(await OrdenesCompraHistorial.count({ where: { idOrdenCompra: orden.idOrdenCompra, accion: 'devolucion' } }), 1);
+    // Ya no están en el panel de corte.
+    const tablero = await tableroCorte();
+    assert.ok(![...tablero.extendidos, ...tablero.pendientes].some(l => l.lote === a.lote));
+    // Dos veces no.
+    await assert.rejects(() => devolver([a.codigoRollo]), /ya no está en bodega/);
+});
+
+test('el proveedor elige con un rollo devuelto: reponerlo o descontarlo de la factura', async () => {
+    const orden = await OrdenesCompra.create({
+        numeroOrden: `OC-DD${++codigo}`, tipo: 'orden_compra', estado: 'enviada', idProveedor: proveedor.idProveedor, origen: 'operador',
+        fechaOrden: '2026-12-02', subtotal: 900000, porcentajeIva: 19, valorIva: 171000, total: 1071000, idUsuarioCrea: global.__idUsuario
+    });
+    const telaRollo = await Material.create({ codigoMaterial: String(780000 + (Date.now() % 9999)), nombre: 'Polilicra C', tipo: 'materia_prima', unidadCompra: 'rollo', unidadConsumo: 'cm' });
+    const linea = await DetallesOrdenCompra.create({
+        idOrdenCompra: orden.idOrdenCompra, idMaterial: telaRollo.idMaterial, nombreMaterial: telaRollo.nombre, codigoMaterialDxf: telaRollo.codigoMaterial,
+        idAtributoColor: camel.idAtributo, cantidad: 2, unidadCompra: 'rollo', valorUnitario: 450000, valorTotal: 900000
+    });
+    await guardar(orden, [{ idLinea: linea.idDetalleOrdenCompra, pesoKg: '23' }, { idLinea: linea.idDetalleOrdenCompra, pesoKg: '24' }], 'portal');
+    await enviar(orden, { firmadoPor: 'Diego Perez', confirmo: true });
+    const [r1, r2] = (await despachosDeOrden(orden.idOrdenCompra, { paraPanel: true })).enviados[0].rollos;
+    await db.transaction(t => devolverRollosDeclarados({ idOrdenCompra: orden.idOrdenCompra, devueltos: [r1, r2].map(r => ({ codigo: r.codigoRollo, motivo: 'Manchado' })), empleado: null, transaction: t }));
+
+    const decidir = (r, decision) => db.transaction(async (t) => decidirDevolucion({
+        orden: await OrdenesCompra.findByPk(orden.idOrdenCompra, { transaction: t }), despacho: 1, idLinea: r.idLinea, consecutivo: r.consecutivo,
+        decision, razonSocial: 'Telas del Valle', transaction: t
+    }));
+    await assert.rejects(() => decidir(r1, 'regalar'), /Elige si repones/);
+    // R1: lo repone (sigue esperando); después cambia de idea y lo descuenta.
+    await decidir(r1, 'reponer');
+    assert.equal((await devolucionesSinReemplazo([linea])).get(linea.idDetalleOrdenCompra), 2);
+    const descuento = await decidir(r1, 'descontar');
+    assert.equal(descuento.descuento, 450000);
+    assert.equal(Number((await DetallesOrdenCompra.findByPk(linea.idDetalleOrdenCompra)).cantidad), 1);
+    assert.equal(Number((await OrdenesCompra.findByPk(orden.idOrdenCompra)).subtotal), 450000);
+    // Descontado es final.
+    await assert.rejects(() => decidir(r1, 'reponer'), /ya se descontó/);
+    // R2 sigue esperando el reemplazo: el cupo es de 1 rollo.
+    const detalle = await DetallesOrdenCompra.findByPk(linea.idDetalleOrdenCompra);
+    assert.equal((await devolucionesSinReemplazo([detalle])).get(linea.idDetalleOrdenCompra), 1);
+    // El portal ve cada elección.
+    const portal = (await despachosDeOrden(orden.idOrdenCompra)).enviados[0].rollos;
+    assert.equal(portal[0].devuelto.decision, 'descontar');
+    assert.equal(portal[1].devuelto.decision, null);
+    // Repone R2 y lo manda: ya no hay nada que descontar.
+    await guardar(orden, [{ idLinea: linea.idDetalleOrdenCompra, pesoKg: '22' }], 'portal');
+    await enviar(orden, { firmadoPor: 'Diego Perez', confirmo: true });
+    await assert.rejects(() => decidir(r2, 'descontar'), /Ya enviaste el reemplazo/);
+    assert.equal(await OrdenesCompraHistorial.count({ where: { idOrdenCompra: orden.idOrdenCompra, accion: 'devolucion' } }), 2);
 });

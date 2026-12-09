@@ -22,7 +22,7 @@ export const CODIGOS_TIPO_DOCUMENTO_PROVEEDOR = TIPOS_DOCUMENTO_PROVEEDOR.map(t 
 
 // Forma del número de cada tipo, ya normalizado (sin espacios, puntos ni guiones, en
 // mayúsculas). El NIT va SIN dígito de verificación.
-export const FORMATO_DOCUMENTO = {
+const FORMATO_DOCUMENTO = {
     CC:  /^\d{5,10}$/,
     TI:  /^\d{8,11}$/,
     NIT: /^\d{6,10}$/,

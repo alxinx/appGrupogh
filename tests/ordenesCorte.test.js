@@ -19,6 +19,7 @@ import {
     analizarTrazo, validarCorte, crearOrdenCorte, registrarCorte, cantidadesDeCorte, repartirPorPeso, promoverFichaSiCompleta
 } from '../helpers/ordenesCorte.js';
 import { pdfOrdenCorte } from '../helpers/ordenCortePdf.js';
+import { tableroCorte } from '../helpers/tableroCorte.js';
 import { PassThrough } from 'stream';
 import { migrarRollosTela } from '../seed/migracionRollosTela.js';
 import { migrarOrdenesProduccion } from '../seed/migracionOrdenesProduccion.js';
@@ -260,6 +261,16 @@ test('crear el corte: fichas base para lo que no tenía, nada movido todavía', 
     assert.deepEqual(porEstilo[AGATA].dxf.piezas.map(p => p.nombrePieza).sort(), ['ESPALDA SUPERIOR MAYA', 'FRENTE SUPERIOR MAYA', 'MANGA']);
 
     assert.equal(Number((await InsumoRollo.findByPk(rolloNegro.idRollo)).metrajeActualCm), 2000);   // intacto
+});
+
+test('el portal del operador ve el corte por cortar en "Órdenes de corte", sin ids', async () => {
+    const { numeroCorte } = await OrdenCorte.findByPk(idCorte);
+    const corte = (await tableroCorte()).cortes.find(c => c.numero === numeroCorte);
+    assert.equal(corte.estado, 'borrador');
+    assert.equal(corte.capas, 3);   // 2 capas del rollo negro + 1 del blanco
+    assert.ok(corte.referencias.some(r => r.estilo === AGATA && r.prendas === 3));
+    assert.ok(corte.rollos.every(r => /^R-/.test(r.codigo) && !('idRollo' in r)));
+    assert.ok(!JSON.stringify(corte).includes(idCorte));
 });
 
 test('registrar el corte: la tela sale de cada rollo y nacen las órdenes de confección', async () => {

@@ -95,19 +95,17 @@ export const bloquearFacturasCreditoCliente = async ({ idCliente, idPuntoDeVenta
     });
     if (!facturas.length) return [];
 
-    // Una vez tomado el lock, el saldo real: la fila más reciente por factura en el ledger
-    // append-only, leída dentro de la misma transacción (nunca la de antes del lock).
+    // Una vez tomado el lock, el saldo real (el menor valorPorPagar, ver
+    // SQL_SALDO_VIGENTE_FACTURA), leído dentro de la misma transacción (nunca el de antes del lock).
     const ids = facturas.map(f => f.idFacturaCliente);
-    const ultimos = await AbonoClienteCreditos.findAll({
+    const saldos = await AbonoClienteCreditos.findAll({
         where: { idFacturaCliente: ids },
-        attributes: ['idFacturaCliente', 'valorPorPagar', 'createdAt'],
-        order: [['createdAt', 'DESC']],
+        attributes: ['idFacturaCliente', [fn('MIN', col('valorPorPagar')), 'valorPorPagar']],
+        group: ['idFacturaCliente'],
+        raw: true,
         transaction
     });
-    const ultimoPorFactura = new Map();
-    for (const u of ultimos) {
-        if (!ultimoPorFactura.has(u.idFacturaCliente)) ultimoPorFactura.set(u.idFacturaCliente, parseFloat(u.valorPorPagar));
-    }
+    const ultimoPorFactura = new Map(saldos.map(u => [u.idFacturaCliente, parseFloat(u.valorPorPagar)]));
 
     // Mismo criterio que `facturasCreditoCliente`: sin abonos, la deuda de arranque es lo
     // financiado. Sin esto un abono exigía el total y el cliente terminaba pagando dos
@@ -359,6 +357,18 @@ export const financiadoPorFactura = async (ids, transaction = undefined) => {
     return mapa;
 };
 
+/**
+ * El saldo vigente de cada factura a crédito: el MENOR valorPorPagar de su libro de abonos.
+ * El saldo solo baja (aplicarAbonoFIFO es el único que escribe, siempre con un abono > 0),
+ * así que el menor es el último. Antes se tomaba el de MAX(createdAt), que guarda segundos:
+ * dos abonos en el mismo segundo empataban, una factura liquidada aparecía con deuda y
+ * aceptaba otro abono, y en SQL el JOIN la duplicaba (la cartera sumaba su deuda dos veces).
+ * Una sola copia para los listados (SQL) y para el bloqueo de abonos.
+ */
+export const SQL_SALDO_VIGENTE_FACTURA = `
+    SELECT idFacturaCliente, MIN(valorPorPagar) AS valorPorPagar
+    FROM ABONO_CLIENTE_CREDITOS GROUP BY idFacturaCliente`;
+
 export const facturasCreditoCliente = async (idCliente, transaction = undefined) => {
     const rows = await db.query(`
         SELECT fc.idFacturaCliente, fc.prefijo, fc.numeroFactura, fc.fechaEmision,
@@ -366,14 +376,7 @@ export const facturasCreditoCliente = async (idCliente, transaction = undefined)
                DATEDIFF(CURDATE(), fc.fechaEmision) AS diasTranscurridos,
                ult.valorPorPagar AS deudaUltima
         FROM FACTURA_CLIENTES fc
-        LEFT JOIN (
-            SELECT a1.idFacturaCliente, a1.valorPorPagar
-            FROM ABONO_CLIENTE_CREDITOS a1
-            INNER JOIN (
-                SELECT idFacturaCliente, MAX(createdAt) AS maxFecha
-                FROM ABONO_CLIENTE_CREDITOS GROUP BY idFacturaCliente
-            ) a2 ON a2.idFacturaCliente = a1.idFacturaCliente AND a2.maxFecha = a1.createdAt
-        ) ult ON ult.idFacturaCliente = fc.idFacturaCliente
+        LEFT JOIN (${SQL_SALDO_VIGENTE_FACTURA}) ult ON ult.idFacturaCliente = fc.idFacturaCliente
         WHERE fc.idCliente = :idCliente AND fc.credito = 1
         ORDER BY fc.fechaEmision ASC
     `, { replacements: { idCliente }, type: db.QueryTypes.SELECT, transaction });

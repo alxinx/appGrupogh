@@ -8,7 +8,7 @@ dotenv.config();
 // el cliente real: `OPENAI_CONFIGURADO` lo marca para que helpers/moldeIa.js caiga al modo
 // simulado en vez de reventar al primer uso, mismo criterio que REDIS_CONFIGURADO en
 // helpers/colaEmailProducto.js.
-export const OPENAI_CONFIGURADO = !!process.env.OPENAI_API_KEY;
+const OPENAI_CONFIGURADO = !!process.env.OPENAI_API_KEY;
 
 // El modo simulado (devolver el propio molde como "resultado") existe para probar el flujo en
 // local sin gastar, y SOLO se activa a propósito con IA_SIMULADA=true. Sin clave y sin esa

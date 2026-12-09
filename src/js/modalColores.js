@@ -14,7 +14,7 @@ import { escaparHtml as esc } from './escaparHtml.js';
 // `alCerrar()` corre cuando se cierra sin guardar (X, fondo o Escape).
 
 /** Fondo del círculo de un color: un tono, o los dos de un combinado. */
-export const fondoColor = (c) => (c?.codigo2 ? `linear-gradient(135deg, ${c.codigo1} 50%, ${c.codigo2} 50%)` : (c?.codigo1 || '#ccc'));
+const fondoColor = (c) => (c?.codigo2 ? `linear-gradient(135deg, ${c.codigo1} 50%, ${c.codigo2} 50%)` : (c?.codigo1 || '#ccc'));
 
 // La misma casilla que pinta el mixin, para un color dado de alta en vivo.
 const etiquetaColor = (c) => {

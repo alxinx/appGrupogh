@@ -14,7 +14,9 @@ import { tenderLote, type LotePendiente } from './api';
 // cortador las cambia si lo considera necesario: valen solo para este tendido.
 //
 // Arriba van el ancho de referencia y su tolerancia: marcan en ámbar los rollos que se salen
-// del margen (un AVISO, no un bloqueo). Con "Aplicar a todos" prendido (apagado por defecto),
+// del margen (un AVISO, no un bloqueo). La tolerancia es SOLO hacia abajo (decidido con el
+// dueño el 2026-12-02): una tela encoge, no ensancha. Un rollo más ancho que la referencia no
+// se avisa: al trazo le sobra tela. Con "Aplicar a todos" prendido (apagado por defecto),
 // el ancho de referencia se copia a todos los rollos y los sigue mientras cambie. Los rollos
 // arrancan sin marcar: el cortador marca los que tiende (2026-12-02).
 //
@@ -55,12 +57,12 @@ export function MedirYTender({ lote, onCerrar, onListo }: {
     const refM = Number(leerDecimal(referencia) || 0);
     const tolCm = Number(leerDecimal(tolerancia) || 0);
     const hayMargen = refM > 0 && !errorAncho(referencia);
-    /** cm que se sale del margen (positivo), o 0 si está dentro o no hay referencia. */
+    /** cm que le faltan para el mínimo (referencia − tolerancia), o 0 si llega o no hay referencia. */
     const fueraDeMargen = (texto: string) => {
         const a = Number(leerDecimal(texto) || 0);
         if (!hayMargen || !a) return 0;
-        const dif = Math.abs(a - refM) * 100;
-        return dif > tolCm + 1e-9 ? Math.round(dif * 10) / 10 : 0;
+        const falta = (refM - a) * 100 - tolCm;
+        return falta > 1e-9 ? Math.round(falta * 10) / 10 : 0;
     };
 
     // La referencia llena el ancho de los rollos que nadie ha escrito a mano.
@@ -100,18 +102,18 @@ export function MedirYTender({ lote, onCerrar, onListo }: {
             const r = await tenderLote(lote.lote, { reposoHoras: Number(reposo), rollos: activos.map(x => ({ codigo: x.codigo, anchoM: leerDecimal(anchos[x.codigo] || '')! })) });
             onListo(r.mensaje);
         } catch (e) {
-            setError(e instanceof ErrorApi ? e.message : 'No se pudo tender el lote. Intenta de nuevo.');
+            setError(e instanceof ErrorApi ? e.message : 'No se pudo poner el lote a reposar. Intenta de nuevo.');
             setGuardando(false);
         }
     };
 
     return (
-        <Ventana titulo={`Medir y tender · ${lote.lote}`} icono="fi-rr-ruler-combined" onCerrar={onCerrar} bloqueada={guardando}
+        <Ventana titulo={`Medir y Reposar · ${lote.lote}`} icono="fi-rr-ruler-combined" onCerrar={onCerrar} bloqueada={guardando}
             subtitulo={<>{lote.color ? `${lote.tela} · ${lote.color}` : lote.tela}{lote.orden ? ` · ${lote.orden}` : ''}</>}
             pie={<>
                 <Boton variante="secondary" onClick={onCerrar} disabled={guardando}>Volver</Boton>
                 <Boton variante="danger" icono="fi-rr-check" cargando={guardando} textoCargando="Tendiendo…" onClick={enviar} disabled={!activos.length}>
-                    {activos.length ? `Tender ${activos.length} rollo${activos.length === 1 ? '' : 's'}` : 'Marca los rollos a tender'}
+                    {activos.length ? `Reposar ${activos.length} rollo${activos.length === 1 ? '' : 's'}` : 'Marca los rollos a reposar'}
                 </Boton>
             </>}>
             <div className="flex flex-col gap-6">
@@ -123,7 +125,7 @@ export function MedirYTender({ lote, onCerrar, onListo }: {
                         <CampoNumero etiqueta="Ancho de referencia" valor={referencia} unidad="m" placeholder="1,50" ancho="w-60"
                             error={!!referencia && !!errorAncho(referencia)} onCambio={cambiarReferencia}
                             dentro={<Interruptor compacto etiqueta="Todos" ayuda="Aplicar el ancho a todos los rollos" activo={aplicarATodos} onCambio={cambiarAplicar} />} />
-                        <CampoNumero etiqueta="Tolerancia" valor={tolerancia} unidad="cm" prefijo="±" ancho="w-32" error={!!fallaTolerancia}
+                        <CampoNumero etiqueta="Tolerancia" valor={tolerancia} unidad="cm" prefijo="−" ancho="w-32" error={!!fallaTolerancia}
                             onCambio={setTolerancia} />
                     </div>
                     <p className={`text-xs ${fallaReposo ? 'text-rose-600 font-semibold' : reposoCambiado ? 'text-amber-700 font-semibold' : 'text-slate-600'}`}>
@@ -136,7 +138,7 @@ export function MedirYTender({ lote, onCerrar, onListo }: {
                     </p>
                     <p className={`text-xs ${fallaTolerancia ? 'text-rose-600 font-semibold' : 'text-slate-500'}`}>
                         {fallaTolerancia || (hayMargen
-                            ? `Ancho esperado: de ${anchoTexto(refM - tolCm / 100)} a ${anchoTexto(refM + tolCm / 100)} m.${aplicarATodos ? ' Se copia a todos los rollos; cada uno se puede corregir.' : ''}`
+                            ? `Ancho mínimo: ${anchoTexto(refM - tolCm / 100)} m (la tela encoge, no ensancha).${aplicarATodos ? ' Se copia a todos los rollos; cada uno se puede corregir.' : ''}`
                             : 'Ancho de referencia opcional: escribe el que debería tener la tela y te avisamos qué rollo se sale del margen.')}
                     </p>
                 </div>
@@ -146,7 +148,7 @@ export function MedirYTender({ lote, onCerrar, onListo }: {
                         <legend className="text-sm font-bold text-slate-800">Rollos del lote</legend>
                         <span className="text-sm text-slate-500 tabular-nums">
                             {activos.length} de {lote.rollos.length}
-                            {fuera > 0 && <span className="ml-2 font-bold text-amber-600">{fuera} fuera del margen</span>}
+                            {fuera > 0 && <span className="ml-2 font-bold text-amber-600">{fuera} bajo el mínimo</span>}
                         </span>
                     </div>
                     <ul className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -157,7 +159,7 @@ export function MedirYTender({ lote, onCerrar, onListo }: {
                             return (
                                 <li key={r.codigo} className={`rounded-xl border px-4 py-3 ${!activo ? 'border-slate-200 bg-white' : sale ? 'border-amber-300 bg-amber-50/60' : 'border-gh-primary/50 bg-gh-primarySoft/40'}`}>
                                     <div className="flex items-center gap-3">
-                                        <input type="checkbox" checked={activo} onChange={() => alternar(r.codigo)} className="w-5 h-5 accent-[#E24C95] flex-shrink-0" aria-label={`Tender ${r.codigo}`} />
+                                        <input type="checkbox" checked={activo} onChange={() => alternar(r.codigo)} className="w-5 h-5 accent-[#E24C95] flex-shrink-0" aria-label={`Reposar ${r.codigo}`} />
                                         {/* El color del rollo, grande: se reconoce de un vistazo en la bodega. */}
                                         <span className="w-10 h-10 rounded-full border-2 border-white ring-1 ring-slate-300 shadow-sm flex-shrink-0"
                                             style={{ background: lote.colorHex || '#e2e8f0' }} aria-hidden="true" />
@@ -171,7 +173,7 @@ export function MedirYTender({ lote, onCerrar, onListo }: {
                                     </div>
                                     {(falla || sale > 0) && (
                                         <p className={`text-[11px] font-semibold mt-1.5 text-right ${falla ? 'text-rose-600' : 'text-amber-600'}`}>
-                                            {falla || `Se sale ${mostrar(sale, 1)} cm del ancho de referencia`}
+                                            {falla || `${mostrar(sale, 1)} cm más angosto que el mínimo`}
                                         </p>
                                     )}
                                 </li>

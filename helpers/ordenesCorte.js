@@ -40,6 +40,9 @@ import { validarDatosFicha, columnasDatosFicha, guardarDatosFicha } from './fich
 //
 // Una ficha no pasa a confección sin molde y sin familia (faltantesFicha).
 
+/** Prendas por capa de una referencia ({ talla: n }) sumadas: lo mismo para el panel y el portal del operador. */
+export const sumaPrendas = (porTalla) => Object.values(porTalla || {}).reduce((s, n) => s + (Number(n) || 0), 0);
+
 export const ETIQUETA_ESTADO_CORTE = { borrador: 'Borrador', cortada: 'Cortada', cancelada: 'Cancelada' };
 // precioConfeccionMax: más que eso es un error de captura, y FICHAS_CONFECCION.precioConfeccion
 // es DECIMAL(15,2): un número de 14 dígitos reventaría el insert con un 500.
@@ -203,7 +206,7 @@ export const analisisParaNavegador = (a) => ({
 });
 
 /** ¿El rollo es más angosto que el trazo? Sin ancho medido no se sabe: no lo bloquea. */
-export const anchoMasAngosto = (anchoRolloCm, anchoTrazoCm) =>
+const anchoMasAngosto = (anchoRolloCm, anchoTrazoCm) =>
     anchoRolloCm !== null && anchoRolloCm !== undefined && Number(anchoRolloCm) < Number(anchoTrazoCm);
 
 // ── Validación ───────────────────────────────────────────────────────────────────────────

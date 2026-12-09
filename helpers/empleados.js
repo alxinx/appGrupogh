@@ -11,17 +11,25 @@ import { validarDocumento } from './tiposDocumento.js';
 import { errorPublico } from './helpers.js';
 
 export const CODIGOS_TIPO_DOCUMENTO_EMPLEADO = Empleados.getAttributes().TipoDocumento.values;
-export const CARGOS_EMPLEADO     = Empleados.getAttributes().cargo.values;
-export const CONTRATOS_EMPLEADO  = Empleados.getAttributes().tipoContrato.values;
+const CARGOS_EMPLEADO     = Empleados.getAttributes().cargo.values;
+const CONTRATOS_EMPLEADO  = Empleados.getAttributes().tipoContrato.values;
 /** Sub-áreas de un cargo 'operario' (corte, confección, despacho). */
 export const AREAS_OPERATIVAS    = Empleados.getAttributes().areaOperativa.values;
 /** Nombre de cada área operativa en pantalla (formulario de Personal). */
+/**
+ * Un empleado suspendido o despedido no autoriza nada con su código ni figura como vendedor
+ * (el que está de licencia sí: sigue siendo de confianza). Una sola regla para el panel
+ * (verificarCodigoEmpleadoAdmin), la tienda (verificarCodigoEmpleado) y el POS.
+ */
+export const ESTADOS_SIN_AUTORIZACION = ['suspendido', 'despedido'];
+export const EMPLEADO_AUTORIZA = { estado: { [Op.notIn]: ESTADOS_SIN_AUTORIZACION } };
+
 export const ETIQUETA_AREA_OPERATIVA = { corte: 'Corte y Preparación', confeccion: 'Confección', despacho: 'Despacho' };
 
 /** Sede de quien no trabaja en un punto de venta (administrativo, operario, otro). */
-export const ID_SEDE_ADMINISTRATIVA = '00000000-0000-0000-0000-000000000000';
+const ID_SEDE_ADMINISTRATIVA = '00000000-0000-0000-0000-000000000000';
 /** Cargos que trabajan en un punto de venta o bodega concreto. */
-export const CARGOS_CON_SEDE = ['vendedor', 'bodega'];
+const CARGOS_CON_SEDE = ['vendedor', 'bodega'];
 
 // Cargo → rol de USUARIOS. Un cargo que no está acá no tiene acceso al sistema.
 const ROL_POR_CARGO = { vendedor: 'STORE', bodega: 'EMPLOYER', administrativo: 'ADMIN' };
@@ -171,7 +179,7 @@ export const buscarConflictosEmpleado = async ({ NumeroDocumento, emailEmpleado,
 const ADMINS_PRINCIPALES = new Set(
     String(process.env.ADMINS_PRINCIPALES || '').split(',').map(c => c.trim().toLowerCase()).filter(Boolean)
 );
-export const esAdminPrincipal = (usuario) =>
+const esAdminPrincipal = (usuario) =>
     usuario?.permisos === 'ADMIN' && ADMINS_PRINCIPALES.has(String(usuario.emailUsuario || '').trim().toLowerCase());
 
 /** Respuesta 422 con los errores por campo y un mensaje que los nombra (el formulario muestra `mensaje`). */

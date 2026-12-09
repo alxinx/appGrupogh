@@ -60,7 +60,7 @@ export const segundosMaximosEnTransito = () => parseInt(process.env.MAX_TRANSFER
 // TRASLADADO —aceptar nunca le cambia el estado—, así que ahí lo que prueba que el pack está
 // en esa tienda es su fila de STOCKS CERRADO, no el estado.
 export const ESTADOS_PACK_TRASLADABLE_DOSIFICACION = ['EMPACADO'];
-export const ESTADOS_PACK_TRASLADABLE_TIENDA = ['EMPACADO', 'TRASLADADO'];
+const ESTADOS_PACK_TRASLADABLE_TIENDA = ['EMPACADO', 'TRASLADADO'];
 
 export class TrasladoRechazadoError extends Error {
     // auditoria: filas { idTraslado, idDetalleTraslado, cantidadOriginal } donde queda el rechazo.
@@ -74,7 +74,7 @@ export class TrasladoRechazadoError extends Error {
     }
 }
 
-export class TrasladoEstadoInvalidoError extends TrasladoRechazadoError {
+class TrasladoEstadoInvalidoError extends TrasladoRechazadoError {
     constructor(mensaje, opciones = {}) {
         super(mensaje, { ...opciones, status: 409 });
         this.name = 'TrasladoEstadoInvalidoError';

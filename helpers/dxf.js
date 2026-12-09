@@ -105,7 +105,7 @@ const limpiarMtext = (tipo, raw) =>
     tipo === 'MTEXT' ? raw.replace(/\\[A-Za-z][^;]*;/g, '').trim() : raw;
 
 /** Barre las entidades de texto del DXF ya parseado. Ver el aviso del heurístico arriba. */
-export function extraerCamposDxf(dxf) {
+function extraerCamposDxf(dxf) {
     const resultado = { estiloNombre: null, talla: null, materiales: [] };
     const entidadesTexto = (dxf?.entities || []).filter(e => e.type === 'TEXT' || e.type === 'MTEXT');
     const materialesVistos = new Set();

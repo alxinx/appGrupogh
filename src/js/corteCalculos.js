@@ -16,7 +16,7 @@ export const unidadesReferencia = (ref) =>
     new Set(ref?.tallas || []).size * entero(ref?.veces);
 
 /** Piezas que lleva UNA prenda de ese material (cada pieza con su cantidad por prenda). */
-export const piezasPorPrendaMaterial = (material) =>
+const piezasPorPrendaMaterial = (material) =>
     (material?.piezas || []).reduce((suma, p) => suma + entero(p.cantidad, 1), 0);
 
 /**

@@ -12,12 +12,12 @@ import { enviarRecuperacionContrasena } from './mailRecuperarContrasena.js';
 // El hash lo pone siempre el hook beforeUpdate de Usuarios (CLAUDE.md §5.2), que además
 // fecha passwordCambiadoEn: eso cierra las sesiones abiertas con la contraseña anterior.
 
-export const MINUTOS_ENLACE = 30;
+const MINUTOS_ENLACE = 30;
 export const LARGO_MINIMO = 8;
 const MAX_BYTES_BCRYPT = 72;   // bcrypt ignora lo que pase de 72 bytes: se rechaza en vez de truncar en silencio
 
 /** Una cuenta con password '0' o vacío está bloqueada (empleado no activo): no se recupera. */
-export const cuentaBloqueada = (usuario) => !usuario?.password || usuario.password === '0';
+const cuentaBloqueada = (usuario) => !usuario?.password || usuario.password === '0';
 
 /** SHA-256 del token: es lo único que se guarda. */
 export const hashToken = (token) => createHash('sha256').update(String(token)).digest('hex');

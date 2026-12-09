@@ -96,3 +96,41 @@ export function Interruptor({ etiqueta, activo, onCambio, deshabilitado = false,
         </label>
     );
 }
+
+/** Largo del código de empleado (EMPLEADOS.codigoEmpleado, STRING(5), siempre dígitos). */
+export const LARGO_CODIGO_EMPLEADO = 5;
+
+/**
+ * Código de empleado en cajitas, una por dígito: las MISMAS del panel (src/js/codigoCajitas.js),
+ * con sus mismas clases `.gh-codigo*` de public/css/input.css. Un solo <input> real,
+ * transparente, encima de las cajitas: recibe el foco, el teclado y el pegado; las cajitas solo
+ * dibujan. Los dígitos salen como puntos: es una credencial y se escribe con gente alrededor.
+ */
+export function CampoCodigoEmpleado({ valor, onCambio, estado = null, mensaje, etiqueta = 'Tu código de empleado', deshabilitado = false, centrado = false }: {
+    valor: string; onCambio: (v: string) => void; etiqueta?: string; deshabilitado?: boolean;
+    /** Resultado de la verificación: cajitas en verde ('ok') o rojo ('error'), como pintarCodigo del panel. */
+    estado?: 'ok' | 'error' | null;
+    /** Debajo de las cajitas: quién quedó verificado o por qué no. */
+    mensaje?: ReactNode;
+    /** Centrado, con su etiqueta y su mensaje: el paso final de una ventana (como en el panel). */
+    centrado?: boolean;
+}) {
+    const id = useId();
+    const [enfocado, setEnfocado] = useState(false);
+    return (
+        <div className={centrado ? 'text-center' : ''}>
+            <label htmlFor={id} className="label">{etiqueta}</label>
+            <div className={`gh-codigo ${estado ? `gh-codigo-${estado}` : ''} ${deshabilitado ? 'gh-codigo-deshabilitado' : ''}`}
+                style={centrado ? { marginInline: 'auto' } : undefined}>
+                {Array.from({ length: LARGO_CODIGO_EMPLEADO }, (_, i) => (
+                    <span key={i} aria-hidden="true"
+                        className={`gh-codigo-caja ${i < valor.length ? 'gh-codigo-llena' : ''} ${enfocado && i === Math.min(valor.length, LARGO_CODIGO_EMPLEADO - 1) ? 'gh-codigo-activa' : ''}`} />
+                ))}
+                <input id={id} type="password" inputMode="numeric" autoComplete="one-time-code" maxLength={LARGO_CODIGO_EMPLEADO} value={valor} disabled={deshabilitado}
+                    onChange={(e) => onCambio(e.target.value.replace(/\D/g, '').slice(0, LARGO_CODIGO_EMPLEADO))}
+                    onFocus={() => setEnfocado(true)} onBlur={() => setEnfocado(false)} aria-invalid={estado === 'error'} />
+            </div>
+            {mensaje && <p className={`text-sm mt-2 ${estado === 'ok' ? 'text-emerald-700 font-semibold' : estado === 'error' ? 'gh-codigo-aviso' : 'text-slate-500'}`} role="status">{mensaje}</p>}
+        </div>
+    );
+}

@@ -16,7 +16,7 @@ import { broadcast } from './sseManager.js';
 // alcanza esté donde esté, con cuantas pestañas tenga abiertas.
 
 /** Los permisos de un usuario, como los necesita el cliente. */
-export async function permisosDeUsuario(idUsuario) {
+async function permisosDeUsuario(idUsuario) {
     const filas = await UserPermisos.findAll({
         where: { idUsuario },
         include: [

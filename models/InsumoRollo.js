@@ -93,7 +93,7 @@ const InsumoRollo = db.define('INSUMOS_ROLLOS', {
         allowNull: true
     },
     estado: {
-        type: DataTypes.ENUM('sin_tender', 'tendido', 'en_corte', 'agotado'),
+        type: DataTypes.ENUM('sin_tender', 'tendido', 'en_corte', 'agotado', 'devuelto'),
         allowNull: false,
         defaultValue: 'sin_tender'
     },
@@ -110,6 +110,12 @@ const InsumoRollo = db.define('INSUMOS_ROLLOS', {
     // Desde cuándo se puede cortar: tendidoEn + reposoHoras del material, o antes si un
     // operador lo adelantó con motivo.
     listoDesde: {
+        type: DataTypes.DATE,
+        allowNull: true
+    },
+    // Cuándo quedaba listo según el reposo del tendido (2026-12-02). Finalizar el extendido
+    // antes mueve listoDesde, no esto: la diferencia es cuánto se adelantó.
+    listoProgramado: {
         type: DataTypes.DATE,
         allowNull: true
     }

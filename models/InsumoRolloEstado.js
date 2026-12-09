@@ -19,15 +19,15 @@ const InsumoRolloEstado = db.define('INSUMOS_ROLLOS_ESTADOS', {
         onDelete: 'RESTRICT'
     },
     accion: {
-        type: DataTypes.ENUM('recibido', 'tendido', 'listo_adelantado', 'tendido_deshecho', 'ajuste_salida', 'corte', 'medido'),
+        type: DataTypes.ENUM('recibido', 'tendido', 'listo_adelantado', 'tendido_deshecho', 'ajuste_salida', 'corte', 'medido', 'devuelto'),
         allowNull: false
     },
     estadoAnterior: {
-        type: DataTypes.ENUM('sin_tender', 'tendido', 'en_corte', 'agotado'),
+        type: DataTypes.ENUM('sin_tender', 'tendido', 'en_corte', 'agotado', 'devuelto'),
         allowNull: true
     },
     estadoNuevo: {
-        type: DataTypes.ENUM('sin_tender', 'tendido', 'en_corte', 'agotado'),
+        type: DataTypes.ENUM('sin_tender', 'tendido', 'en_corte', 'agotado', 'devuelto'),
         allowNull: false
     },
     cantidadCm: {

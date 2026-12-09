@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { prepararBaseDePrueba, cerrarBase } from './bdPrueba.js';
 import db from '../config/bd.js';
 import { Material, MesaCorte, InsumoRollo, InsumoCapa, InsumoRolloEstado } from '../models/index.js';
-import { crearRollosSinMedir, validarMedirYTender, medirYTenderLote } from '../helpers/rollosTela.js';
+import { crearRollosSinMedir, validarMedirYTender, medirYTenderLote, validarFinalizarExtendido, finalizarExtendidoLote, estadoVisible } from '../helpers/rollosTela.js';
 import { migrarRollosTela } from '../seed/migracionRollosTela.js';
 import { dec } from '../helpers/unidadesInsumo.js';
-import { tableroCorte } from '../helpers/tableroCorte.js';
+import { tableroCorte, agruparPendientes, agruparExtendidos, diaIso, inicioCortadas } from '../helpers/tableroCorte.js';
 import { soloDesdeLaApp } from '../middlewares/soloDesdeLaApp.js';
 
 // Panel de corte y tendido (decidido con el dueño el 2026-12-01): lotes por medir y tender,
@@ -94,7 +94,8 @@ test('el tablero no manda ids internos, rutas, costos ni nada parecido a un toke
         if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { claves.add(k); recorrer(x); }
     };
     recorrer(await tableroCorte());
-    const prohibidas = [...claves].filter(k => /^id|key|token|costo|hash|usuario|objeto|capa/i.test(k));
+    // "capas" (las del trazo en una orden de corte) sí va; una capa de inventario (idCapa…) no.
+    const prohibidas = [...claves].filter(k => /^id|key|token|costo|hash|usuario|objeto|capa(?!s$)/i.test(k));
     assert.deepEqual(prohibidas, []);
 });
 
@@ -165,4 +166,140 @@ test('reposo: el pendiente trae las horas recomendadas de la tela y el cortador 
     assert.equal((await Material.findByPk(tela.idMaterial)).reposoHoras, 12, 'la tela no cambia');
     const constancia = await InsumoRolloEstado.findOne({ where: { idRollo: r.idRollo, accion: 'tendido' } });
     assert.match(constancia.motivo, /30 h.*recomendadas 12 h/);
+});
+
+test('finalizar extendido: valida y deja listos para cortar solo los rollos elegidos, con su motivo', async () => {
+    assert.match(validarFinalizarExtendido({ rollos: [], motivo: 'Corte urgente' }).error, /al menos un rollo/);
+    assert.match(validarFinalizarExtendido({ rollos: ['R-1', 'R-1'], motivo: 'Corte urgente' }).error, /no es válido/);
+    assert.match(validarFinalizarExtendido({ rollos: ['R-1'], motivo: 'ya' }).error, /por qué/);
+    assert.deepEqual(validarFinalizarExtendido({ rollos: ['R-1'], motivo: '  Corte urgente ' }).datos, { codigos: ['R-1'], motivo: 'Corte urgente' });
+
+    const [r1, r2] = await db.transaction(t => crearRollosSinMedir({
+        detalle: { idMaterial: tela.idMaterial, idAtributoColor: null, idDetalleOrdenCompra: null },
+        rollos: [{ codigo: null, pesoKg: '20' }, { codigo: null, pesoKg: '21' }], costoRollo: dec(1000), ivaRollo: dec(0), actor: ACTOR, transaction: t
+    }));
+    const datos = validarMedirYTender({ rollos: [r1, r2].map(r => ({ codigo: r.codigoRollo, anchoM: '1,50' })) }).datos;
+    await db.transaction(t => medirYTenderLote({ lote: r1.lote, ...datos, actor: ACTOR, transaction: t }));
+
+    const finalizar = (codigos, lote = r1.lote) => db.transaction(t => finalizarExtendidoLote({ lote, codigos, motivo: 'Corte urgente', actor: ACTOR, transaction: t }));
+    await assert.rejects(() => finalizar([r1.codigoRollo], 'LOT-2099-999'), /no es de este lote/);
+    assert.equal(await finalizar([r1.codigoRollo]), 1);
+    assert.equal(estadoVisible(await InsumoRollo.findByPk(r1.idRollo)), 'listo');
+    assert.equal(estadoVisible(await InsumoRollo.findByPk(r2.idRollo)), 'en_reposo');
+    const c = await InsumoRolloEstado.findOne({ where: { idRollo: r1.idRollo, accion: 'listo_adelantado' } });
+    assert.match(c.motivo, /^Finalizado manualmente 12 h antes de lo recomendado · Corte urgente$/);
+    // Ya listo, no se finaliza otra vez (otra tablet lo hizo primero).
+    await assert.rejects(() => finalizar([r1.codigoRollo]), /no está en reposo/);
+});
+
+test('finalizar extendido exige el código del empleado de la sesión (antes de tocar nada)', async () => {
+    const { default: rutas } = await import('../routes/operadorRoutes.js');
+    const { default: verificarCodigo } = await import('../middlewares/verificarCodigoEmpleadoAdmin.js');
+    // La acción y la verificación en vivo de las cajitas: las dos con el mismo verificador.
+    for (const ruta of ['/api/lotes/:lote/finalizar', '/api/lotes/:lote/devolver', '/api/codigo/verificar']) {
+        const capa = rutas.stack.find(c => c.route?.path === ruta && c.route.methods.post);
+        const cadena = capa.route.stack.map(c => c.handle);
+        assert.ok(cadena.includes(verificarCodigo), `${ruta} pasa por verificarCodigoEmpleadoAdmin`);
+        assert.ok(cadena.indexOf(verificarCodigo) < cadena.length - 1, 'y va antes del controlador');
+    }
+});
+
+test('finalizar más de 90 min antes queda marcado como manual, con el empleado y cuánto antes', async () => {
+    const [r1, r2] = await db.transaction(t => crearRollosSinMedir({
+        detalle: { idMaterial: tela.idMaterial, idAtributoColor: null, idDetalleOrdenCompra: null },
+        rollos: [{ codigo: null, pesoKg: '20' }, { codigo: null, pesoKg: '21' }], costoRollo: dec(1000), ivaRollo: dec(0), actor: ACTOR, transaction: t
+    }));
+    const t0 = new Date(Date.now() - 2 * 3600 * 1000);   // tendido hace 2 h, reposo de 12 h
+    const { datos } = validarMedirYTender({ rollos: [r1, r2].map(r => ({ codigo: r.codigoRollo, anchoM: '1,50' })) });
+    await db.transaction(t => medirYTenderLote({ lote: r1.lote, ...datos, actor: ACTOR, transaction: t, ahora: t0 }));
+    const empleado = { ...ACTOR, empleado: { idEmpleado: null, nombre: 'Diego Pérez', codigoEmpleado: '00012' } };
+    // R1: 10 h antes de lo programado → marcado. R2: 60 min antes → dentro del margen.
+    await db.transaction(t => finalizarExtendidoLote({ lote: r1.lote, codigos: [r1.codigoRollo], motivo: 'Corte urgente', actor: empleado, transaction: t }));
+    await db.transaction(t => finalizarExtendidoLote({ lote: r1.lote, codigos: [r2.codigoRollo], motivo: 'Corte urgente', actor: empleado, transaction: t, ahora: new Date(t0.getTime() + 11 * 3600 * 1000) }));
+
+    const c = await InsumoRolloEstado.findOne({ where: { idRollo: r1.idRollo, accion: 'listo_adelantado' } });
+    assert.match(c.motivo, /^Finalizado manualmente 10 h antes de lo recomendado · Corte urgente$/);
+    assert.equal(c.nombreEmpleado, 'Diego Pérez');
+    const c2 = await InsumoRolloEstado.findOne({ where: { idRollo: r2.idRollo, accion: 'listo_adelantado' } });
+    assert.equal(c2.motivo, 'Corte urgente', 'dentro de 90 min no se marca');
+
+    const rollos = (await tableroCorte()).extendidos.find(l => l.lote === r1.lote).rollos;
+    const marca = rollos.find(r => r.codigo === r1.codigoRollo).finalizadoManual;
+    assert.equal(marca.por, 'Diego P.');
+    assert.ok(Math.abs(marca.antesMin - 600) <= 1);
+    assert.equal(rollos.find(r => r.codigo === r2.codigoRollo).finalizadoManual, null);
+});
+
+// ── Agrupado puro (sin base): las filas de INSUMOS_ROLLOS tal como las da la consulta ──
+const fila = (extra) => ({
+    codigo: 'R-1', lote: 'LOT-2026-001', estado: 'sin_tender', idMesa: null, cm: null, pesoKg: null, anchoCm: null,
+    createdAt: new Date('2026-12-01T10:00:00Z'), tendidoEn: null, listoDesde: null, listoProgramado: null,
+    tela: 'Lycra', reposoHoras: '24', color: 'Negro', colorHex: '#000000', numeroOrden: 7, proveedor: 'Textiles',
+    responsable: null, finalizadoPor: null, ...extra
+});
+
+test('agruparPendientes: un grupo por lote, kilos sumados, el más viejo confirma y cuenta los sin medir', () => {
+    const [a, b] = agruparPendientes([
+        // En el orden de la consulta (por createdAt): el primero de cada lote es el más viejo.
+        fila({ codigo: 'R-2', pesoKg: '20.5', createdAt: new Date('2026-12-01T09:00:00Z') }),
+        fila({ codigo: 'R-1', pesoKg: '19.25', cm: '5000', createdAt: new Date('2026-12-01T12:00:00Z') }),
+        fila({ codigo: 'R-3', lote: 'LOT-2026-002', colorHex: 'rojo' }),
+        fila({ codigo: 'R-9', estado: 'tendido' })
+    ]);
+    assert.deepEqual(a, {
+        lote: 'LOT-2026-001', tela: 'Lycra', color: 'Negro', colorHex: '#000000', orden: 7, proveedor: 'Textiles',
+        confirmado: '2026-12-01T09:00:00.000Z', kg: 39.75, reposoHoras: 24, sinMedir: 1,
+        rollos: [{ codigo: 'R-2', kg: 20.5, metros: null }, { codigo: 'R-1', kg: 19.25, metros: 50 }]
+    });
+    assert.equal(b.lote, 'LOT-2026-002');
+    assert.equal(b.colorHex, null, 'un hex inválido no llega al navegador');
+    assert.equal(b.rollos[0].kg, null);
+    assert.equal(b.kg, 0);
+});
+
+test('agruparExtendidos: por lote y mesa, rango de ancho, tendido desde el primero y listo con el último', () => {
+    const t = (h) => new Date(`2026-12-01T${h}:00:00Z`);
+    const mesas = new Map([[1, 'Mesa 01']]);
+    const [primero, segundo] = agruparExtendidos([
+        fila({ codigo: 'R-1', estado: 'tendido', idMesa: 1, anchoCm: '152', pesoKg: '10', cm: '1000', tendidoEn: t('08'), listoDesde: t('20'), responsable: 'Carlos Mendoza' }),
+        fila({ codigo: 'R-2', estado: 'tendido', idMesa: 1, anchoCm: '148', pesoKg: '11.5', cm: '2050', tendidoEn: t('07'), listoDesde: t('22') }),
+        fila({ codigo: 'R-3', estado: 'tendido', idMesa: 1, anchoCm: null, tendidoEn: t('09'), listoDesde: t('21') }),
+        fila({ codigo: 'R-4', estado: 'tendido', idMesa: null, tendidoEn: t('05'), listoDesde: t('06') }),
+        fila({ codigo: 'R-5', estado: 'sin_tender' })
+    ], mesas);
+
+    // El que queda listo primero, arriba: el de sin mesa (listo a las 06).
+    assert.equal(primero.mesa, null);
+    assert.deepEqual(primero.rollos.map(r => r.codigo), ['R-4']);
+
+    assert.equal(segundo.mesa, 'Mesa 01');
+    assert.equal(segundo.responsable, 'Carlos M.');
+    assert.deepEqual([segundo.anchoMinM, segundo.anchoMaxM], [1.48, 1.52]);
+    assert.equal(segundo.tendidoEn, t('07').toISOString());
+    assert.equal(segundo.listoDesde, t('22').toISOString());
+    assert.equal(segundo.kg, 21.5);
+    assert.equal(segundo.metros, 30.5);
+    assert.equal(segundo.reposoHoras, 24);
+    // Cada rollo, del que queda listo primero al último.
+    assert.deepEqual(segundo.rollos.map(r => r.codigo), ['R-1', 'R-3', 'R-2']);
+    assert.deepEqual(segundo.rollos[0], {
+        codigo: 'R-1', anchoM: 1.52, kg: 10, metros: 10, tendidoEn: t('08').toISOString(), listoDesde: t('20').toISOString(), finalizadoManual: null
+    });
+    assert.deepEqual([segundo.rollos[1].anchoM, segundo.rollos[1].kg, segundo.rollos[1].metros], [null, null, null]);
+});
+
+test('agruparExtendidos: rollos que quedan listos a la misma hora se ordenan por código numérico', () => {
+    const listo = new Date('2026-12-01T20:00:00Z');
+    const [g] = agruparExtendidos(['R-10', 'R-9', 'R-100'].map(codigo => fila({ codigo, estado: 'tendido', tendidoEn: listo, listoDesde: listo })), new Map());
+    assert.deepEqual(g.rollos.map(r => r.codigo), ['R-9', 'R-10', 'R-100']);
+});
+
+test('diaIso: un DATEONLY como AAAA-MM-DD, venga como fecha o como texto', () => {
+    assert.equal(diaIso(null), null);
+    assert.equal(diaIso(new Date('2026-12-05T00:00:00Z')), '2026-12-05');
+    assert.equal(diaIso('2026-12-05T10:20:00'), '2026-12-05');
+});
+
+test('inicioCortadas: las cortadas se muestran desde hace 7 días', () => {
+    assert.equal(inicioCortadas(new Date('2026-12-09T10:00:00Z')).toISOString(), '2026-12-02T10:00:00.000Z');
 });

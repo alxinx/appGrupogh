@@ -385,7 +385,9 @@ if (form) {
         document.getElementById('btn-recibir-orden')?.addEventListener('click', async () => {
             const recepcion = await pedirRecepcion(lineasRecibir);
             if (!recepcion) return;
-            const payloadLineas = recepcion.map(r => ({ idDetalleOrdenCompra: r.clave, cantidadLlega: r.cantidadLlega, contenido: r.contenido, rollos: r.rollos, valorUnitario: r.valorUnitario }));
+            const payloadLineas = recepcion.map(r => ({ idDetalleOrdenCompra: r.clave, cantidadLlega: r.cantidadLlega, contenido: r.contenido, rollos: r.rollos, devueltos: r.devueltos, valorUnitario: r.valorUnitario }));
+            // Rollos que se devuelven al proveedor (le llega un correo con el porqué).
+            const nDevueltos = recepcion.reduce((t, r) => t + (r.devueltos?.length || 0), 0);
 
             const CODIGO_ID = 'oc-recibir-codigo';
             const ESTADO_ID = 'oc-recibir-estado';
@@ -395,6 +397,8 @@ if (form) {
                     <div class="gh-conf-html">
                         ${cabeceraConfirmacion({ icono: 'fi-rr-box-check', badge: 'Confirmar recepción', contexto: '' })}
                         <div class="px-7 pt-1 pb-5">
+                            ${nDevueltos ? `<div class="gh-conf-aviso gh-conf-aviso--alerta mb-2"><i class="fi fi-rr-undo"></i>
+                                <span>Se ${nDevueltos === 1 ? 'devuelve 1 rollo' : `devuelven ${nDevueltos} rollos`} al proveedor: le llega un correo con el motivo y puede reemplazarlo${nDevueltos === 1 ? '' : 's'} por otro${nDevueltos === 1 ? '' : 's'} del mismo color.</span></div>` : ''}
                             <div class="gh-conf-aviso"><i class="fi fi-rr-info"></i>
                                 <span>Queda registrado a nombre del empleado que lo autoriza.</span></div>
                         </div>
@@ -434,7 +438,7 @@ if (form) {
             }));
             if (!isConfirmed) return;
 
-            await avisoRecepcion({ badge: 'Recepción registrada', rollos: value?.rollos || [] });
+            await avisoRecepcion({ badge: value?.rollos?.length || !value?.devueltos ? 'Recepción registrada' : 'Devolución registrada', contexto: value?.devueltos ? value.mensaje : '', rollos: value?.rollos || [] });
             window.location.reload();
         });
     })();

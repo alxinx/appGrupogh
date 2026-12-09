@@ -11,6 +11,8 @@ dotenv.config();
 //   - INSUMOS_ROLLOS.lote: el lote es la tela + color de una recepción (los rollos de una
 //     misma línea que entraron juntos), con código LOT-AAAA-NNN (SECUENCIAS 'lote_tela').
 //   - INSUMOS_ROLLOS.anchoCm: el ancho medido al tender. INSUMOS_ROLLOS.idMesa: dónde está tendido.
+//   - INSUMOS_ROLLOS.listoProgramado (2026-12-02): cuándo quedaba listo según el reposo del
+//     tendido; "Finalizar extendido" mueve listoDesde y no esto, así se sabe cuánto se adelantó.
 //   - DESPACHOS_PROVEEDOR_ROLLOS.lote (2026-12-02): el lote se reserva al enviar el despacho,
 //     para que salga en la conciliación, la recepción y la etiqueta antes de recibir.
 //
@@ -37,7 +39,7 @@ const run = async () => {
         if (await existeRestriccion(T, 'insumos_rollos_mesa_fk')) await db.query(`ALTER TABLE ${T} DROP FOREIGN KEY insumos_rollos_mesa_fk`);
         if (await existeRestriccion(T, 'insumos_rollos_ancho_ck')) await db.query(`ALTER TABLE ${T} DROP CHECK insumos_rollos_ancho_ck`);
         for (const i of ['insumos_rollos_lote_idx', 'insumos_rollos_mesa_idx']) if (await existeIndice(T, i)) await db.query(`ALTER TABLE ${T} DROP INDEX ${i}`);
-        for (const c of ['lote', 'anchoCm', 'idMesa']) if (await existeColumna(T, c)) await db.query(`ALTER TABLE ${T} DROP COLUMN ${c}`);
+        for (const c of ['lote', 'anchoCm', 'idMesa', 'listoProgramado']) if (await existeColumna(T, c)) await db.query(`ALTER TABLE ${T} DROP COLUMN ${c}`);
         if (await existeColumna('DESPACHOS_PROVEEDOR_ROLLOS', 'lote')) await db.query('ALTER TABLE DESPACHOS_PROVEEDOR_ROLLOS DROP COLUMN lote');
         if (await existeTabla('MESAS_CORTE')) await db.query('DROP TABLE MESAS_CORTE');
         await db.query("DELETE FROM SECUENCIAS WHERE nombre = 'lote_tela'");
@@ -70,7 +72,8 @@ const run = async () => {
     const nuevas = [
         ['lote', 'VARCHAR(20) NULL AFTER codigoRollo'],
         ['anchoCm', 'DECIMAL(8,2) NULL AFTER pesoKg'],
-        ['idMesa', 'INT NULL AFTER estado']
+        ['idMesa', 'INT NULL AFTER estado'],
+        ['listoProgramado', 'DATETIME NULL AFTER listoDesde']
     ];
     for (const [c, def] of nuevas) {
         if (await existeColumna(T, c)) console.log(`· ${T}.${c} ya existe`);
@@ -86,6 +89,14 @@ const run = async () => {
         await db.query(`ALTER TABLE ${T} ADD CONSTRAINT insumos_rollos_ancho_ck CHECK (anchoCm IS NULL OR (anchoCm > 0 AND anchoCm <= 1000))`);
         console.log('✓ CHECK insumos_rollos_ancho_ck');
     }
+
+    // Los tendidos de antes: lo programado es su listoDesde, salvo que ya se hubiera adelantado
+    // (ahí lo programado se perdió y queda en NULL).
+    const [, prog] = await db.query(`
+        UPDATE ${T} r SET r.listoProgramado = r.listoDesde
+        WHERE r.estado = 'tendido' AND r.listoProgramado IS NULL AND r.listoDesde IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM INSUMOS_ROLLOS_ESTADOS e WHERE e.idRollo = r.idRollo AND e.accion = 'listo_adelantado' AND e.createdAt >= r.tendidoEn)`);
+    console.log(`✓ listoProgramado en ${prog?.affectedRows ?? 0} rollo(s) tendido(s)`);
 
     // Secuencia de lotes, sembrada en 0 la primera vez.
     await db.query("INSERT IGNORE INTO SECUENCIAS (nombre, valor) VALUES ('lote_tela', 0)");

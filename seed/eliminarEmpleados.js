@@ -31,7 +31,6 @@
  */
 
 import db from '../config/bd.js';
-import { Op } from 'sequelize';
 import { Empleados, Usuarios, UserPermisos, PuntosDeVenta } from '../models/index.js';
 
 const args = process.argv.slice(2);

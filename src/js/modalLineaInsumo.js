@@ -46,7 +46,7 @@ const pesos = (n) => `$${Math.round(n).toLocaleString('es-CO')}`;
 // Precio de una línea que puede faltar (materia prima, lo pone el proveedor): el mismo texto
 // que el servidor (PRECIO_POR_DEFINIR, helpers/formatMoney.js). Lo usan las dos pantallas de
 // la orden; nunca se muestra $0.
-export const PRECIO_POR_DEFINIR = 'Por definir';
+const PRECIO_POR_DEFINIR = 'Por definir';
 export const textoPrecio = (n, formato = pesos) => (n === null || n === undefined ? PRECIO_POR_DEFINIR : formato(n));
 
 /** Muestra cuántas líneas tienen el precio por definir (views/components/notaPrecioPorDefinir.pug). */
@@ -63,7 +63,7 @@ const totalLinea = (cantidad, valorUnitario) => (valorUnitario === null ? null :
 
 // Qué hace que dos líneas sean "lo mismo": insumo, color, presentación y características.
 // La misma regla que claveLineaOrden (helpers/ordenesCompra.js), que la revisa en el servidor.
-export const claveLinea = (l) => JSON.stringify([
+const claveLinea = (l) => JSON.stringify([
     String(l.idMaterial),
     l.idAtributoColor ? String(l.idAtributoColor) : null,
     l.unidadCompra || null,

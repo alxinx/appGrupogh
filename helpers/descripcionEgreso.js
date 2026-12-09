@@ -23,10 +23,10 @@
  */
 
 export const MINIMO_PALABRAS   = 3;
-export const MINIMO_CARACTERES = 10;
+const MINIMO_CARACTERES = 10;
 
 /** Colapsa espacios y saltos de línea. Lo que se guarda es esto, no lo que llegó. */
-export const normalizarDescripcion = (texto) =>
+const normalizarDescripcion = (texto) =>
     String(texto ?? '').trim().replace(/\s+/g, ' ');
 
 /**

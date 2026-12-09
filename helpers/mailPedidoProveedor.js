@@ -11,6 +11,7 @@ import {
     DIAS_VIGENCIA_ENLACE, destinoCorreoProveedor, cargarPedidoProveedor, presentarPedidoProveedor, urlPedidoProveedor
 } from './portalProveedor.js';
 import { totalesPorLinea, resumenRollos } from './despachosProveedor.js';
+import { OrdenCompraAcceso } from '../models/index.js';
 
 // "Tienes un pedido de Grupo GH": el correo con el enlace del portal de proveedores
 // (helpers/portalProveedor.js). Diseño único de correo (plantillaMarca). Todo lo que
@@ -79,7 +80,7 @@ function textoPedidoProveedor({ pedido, url }) {
 }
 
 /** Envía el correo. Nunca lanza (contrato de enviarCorreoSes): devuelve true/false. */
-export function enviarPedidoProveedor({ pedido, correo, url, reenvio }) {
+function enviarPedidoProveedor({ pedido, correo, url, reenvio }) {
     return enviarCorreoSes({
         remitente: REMITENTE_COMPRAS,
         destinatario: destinoCorreoProveedor(correo),
@@ -185,4 +186,61 @@ export async function enviarCorreoDelEnlace({ idOrdenCompra, enlace }) {
         console.error('portalProveedor(correo):', e);
     }
     return { enviado, url, destino: destinoCorreoProveedor(correoProveedor), correoProveedor };
+}
+
+// ─── "Te devolvimos rollos" (2026-12-02) ────────────────────────────────────
+// Al recibir la orden, Grupo GH devolvió rollos que el proveedor declaró: cuáles, por qué y
+// que puede mandar el reemplazo del mismo color desde su portal (si no, se descuenta de la
+// factura).
+
+/** `devueltos`: [{ idDetalleOrdenCompra, codigo, motivo, pesoKg }]. `pedido`: presentarPedidoProveedor(orden). */
+export function construirHtmlDevolucion({ pedido, devueltos }) {
+    const filas = devueltos.map(d => {
+        const l = pedido.lineas.find(x => x.idLinea === d.idDetalleOrdenCompra);
+        const tela = l ? `${escaparHtml(l.material)}${l.color ? ` · ${escaparHtml(l.color.nombre)}` : ''}` : 'Tela';
+        return [`${tela} · ${kg(d.pesoKg)}`, escaparHtml(d.motivo)];
+    });
+    const n = devueltos.length;
+    return plantillaMarca({
+        icono: { simbolo: '&#8617;', ...ICONO_CORREO.alerta },
+        titulo: n === 1 ? 'Te devolvimos un rollo' : `Te devolvimos ${n} rollos`,
+        saludo: `Hola, ${escaparHtml(pedido.proveedor.contacto || pedido.proveedor.razonSocial)}`,
+        intro: `Al recibir la orden ${escaparHtml(pedido.numeroOrden)}, ${n === 1 ? 'este rollo no se recibió' : 'estos rollos no se recibieron'} y ${n === 1 ? 'vuelve' : 'vuelven'} a tus manos.`,
+        filasHtml: [
+            filaCorreo(tarjetaCorreo({ titulo: n === 1 ? 'Rollo devuelto y motivo' : 'Rollos devueltos y motivos', html: datosCorreo(filas) })),
+            filaCorreo(avisoCorreo('Elige qué hacemos', `
+                Entra a tu enlace del pedido y, por cada rollo, elige <b>reponerlo con otro rollo</b> del mismo
+                color (ya tienes el cupo para declararlo en otro despacho) o <b>descontarlo de la factura</b>.
+                Mientras no elijas, esperamos el reemplazo.`))
+        ].join(''),
+        despedida: 'Gracias por trabajar con nosotros'
+    });
+}
+
+/**
+ * Manda el aviso de devolución al correo del enlace vigente de la orden (o al de la ficha).
+ * Nunca lanza (CLAUDE.md §9). Devuelve true si salió.
+ */
+export async function enviarDevolucionRollos({ idOrdenCompra, devueltos }) {
+    try {
+        if (!devueltos?.length) return false;
+        const orden = await cargarPedidoProveedor(idOrdenCompra);
+        if (!orden) return false;
+        const pedido = presentarPedidoProveedor(orden);
+        const acceso = await OrdenCompraAcceso.findOne({ where: { idOrdenCompra }, order: [['createdAt', 'DESC']], attributes: ['enviadoA'] });
+        const correo = acceso?.enviadoA || orden.proveedor?.emailProvedor;
+        if (!correo) return false;
+        const n = devueltos.length;
+        return await enviarCorreoSes({
+            remitente: REMITENTE_COMPRAS,
+            destinatario: destinoCorreoProveedor(correo),
+            asunto: `${n === 1 ? 'Te devolvimos un rollo' : `Te devolvimos ${n} rollos`} · Orden ${pedido.numeroOrden}`,
+            texto: `Al recibir la orden ${pedido.numeroOrden} devolvimos: ${devueltos.map(d => `${d.codigo} (${d.motivo})`).join('; ')}. En tu enlace del pedido elige, por cada rollo, reponerlo con otro del mismo color o descontarlo de la factura.`,
+            html: construirHtmlDevolucion({ pedido, devueltos }),
+            contexto: 'devolucion-proveedor'
+        });
+    } catch (e) {
+        console.error('portalProveedor(correo devolucion):', e);
+        return false;
+    }
 }

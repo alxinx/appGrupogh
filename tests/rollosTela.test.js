@@ -7,7 +7,9 @@ import { registrarEntrada } from '../helpers/inventarioInsumos.js';
 import {
     crearRollos, tenderRollos, adelantarReposo, deshacerTendido, salidaDeRollo, estadoVisible,
     metrajesDesdeMetros, esTelaPorRollo, crearRollosSinMedir, medirRollo, estaMedido, rollosEnBodega,
-    datosEtiquetasRollos, lineasEtiquetaRollo
+    datosEtiquetasRollos, lineasEtiquetaRollo, pesoRolloDesdeTexto, duracionTexto, adelantoMarcado, leerMotivoRollo,
+    validarRollosConMotivo, validarMedirYTender, MARGEN_ADELANTO_MIN, MOTIVO_ROLLO_MIN, MOTIVO_ROLLO_MAX,
+    ROLLOS_POR_LINEA_MAX, REPOSO_HORAS_MAX
 } from '../helpers/rollosTela.js';
 import { dec } from '../helpers/unidadesInsumo.js';
 import { validarRecepcionOrden } from '../helpers/ordenesCompra.js';
@@ -90,7 +92,8 @@ test('adelantar el reposo lo deja listo y queda con su motivo', async () => {
     await enTx(t => adelantarReposo({ idRollo: r.idRollo, motivo: 'Corte urgente', actor: ACTOR, transaction: t }));
     assert.equal(estadoVisible(await InsumoRollo.findByPk(r.idRollo)), 'listo');
     const c = await InsumoRolloEstado.findOne({ where: { idRollo: r.idRollo, accion: 'listo_adelantado' } });
-    assert.equal(c.motivo, 'Corte urgente');
+    // 48 h antes de lo programado: pasa el margen de 90 min y la constancia lo dice sola.
+    assert.equal(c.motivo, 'Finalizado manualmente 48 h antes de lo recomendado · Corte urgente');
     // Ya listo, no se adelanta otra vez.
     await assert.rejects(() => enTx(t => adelantarReposo({ idRollo: r.idRollo, motivo: 'otra vez', actor: ACTOR, transaction: t })), /no está en reposo/);
 });
@@ -194,4 +197,120 @@ test('un rollo que llega con su etiqueta impresa nace con ese código; el que no
     assert.equal(rollos[0].codigoRollo, reservado);
     assert.match(rollos[1].codigoRollo, /^R-\d+$/);
     assert.notEqual(rollos[1].codigoRollo, reservado);
+});
+
+// ── Límites exactos de las validaciones (mutation testing, 2026-12-02) ──────────────────────
+const codigosR = (n) => Array.from({ length: n }, (_, i) => `R-${i + 1}`);
+
+test('una tela por rollo: sin material no es tela', () => {
+    assert.equal(esTelaPorRollo(null), false);
+});
+
+test('kilos y metros de un rollo: menos de 1 sirve, cero no', () => {
+    assert.equal(pesoRolloDesdeTexto('0,5').toString(), '0.5');
+    assert.equal(pesoRolloDesdeTexto('0'), null);
+    assert.deepEqual(metrajesDesdeMetros(['0.5']).map(String), ['50']);
+    assert.equal(metrajesDesdeMetros(codigosR(ROLLOS_POR_LINEA_MAX).map(() => '1')).length, ROLLOS_POR_LINEA_MAX);
+    assert.equal(metrajesDesdeMetros(codigosR(ROLLOS_POR_LINEA_MAX + 1).map(() => '1')), null);
+});
+
+test('cuánto se adelantó un reposo: el margen exacto es a tiempo, y sin fechas no hay adelanto', () => {
+    const programado = new Date('2026-12-02T20:00:00Z');
+    const menos = (min) => new Date(programado.getTime() - min * 60000);
+    assert.equal(adelantoMarcado(programado, menos(MARGEN_ADELANTO_MIN)), null);
+    assert.equal(adelantoMarcado(programado, menos(MARGEN_ADELANTO_MIN + 1)), (MARGEN_ADELANTO_MIN + 1) * 60000);
+    assert.equal(adelantoMarcado(null, programado), null);
+    assert.equal(adelantoMarcado(programado, null), null);
+    assert.equal(duracionTexto(0), '0 min');
+    assert.equal(duracionTexto(-60000), '0 min');
+    assert.equal(duracionTexto(320 * 60000), '5 h 20 min');
+});
+
+test('el motivo de un rollo acepta justo el mínimo y el máximo', () => {
+    assert.equal(leerMotivoRollo('a'.repeat(MOTIVO_ROLLO_MIN)), 'a'.repeat(MOTIVO_ROLLO_MIN));
+    assert.equal(leerMotivoRollo('a'.repeat(MOTIVO_ROLLO_MAX)).length, MOTIVO_ROLLO_MAX);
+    assert.equal(leerMotivoRollo('a'.repeat(MOTIVO_ROLLO_MIN - 1)), null);
+    assert.equal(leerMotivoRollo('a'.repeat(MOTIVO_ROLLO_MAX + 1)), null);
+    assert.equal(validarRollosConMotivo({ rollos: codigosR(ROLLOS_POR_LINEA_MAX), motivo: 'Manchado' }).datos.codigos.length, ROLLOS_POR_LINEA_MAX);
+    assert.match(validarRollosConMotivo({ rollos: codigosR(ROLLOS_POR_LINEA_MAX + 1), motivo: 'Manchado' }).error, /Máximo/);
+});
+
+test('Medir y Reposar: mesa y reposo vacíos son "sin valor"; los límites exactos sirven', () => {
+    const rollo = [{ codigo: 'R-1', anchoM: '1.5' }];
+    for (const vacio of [null, '']) {
+        assert.equal(validarMedirYTender({ idMesa: vacio, rollos: rollo }).datos.idMesa, null);
+        assert.equal(validarMedirYTender({ reposoHoras: vacio, rollos: rollo }).datos.reposoHoras, null);
+    }
+    assert.match(validarMedirYTender({ idMesa: 0, rollos: rollo }).error, /mesa/);
+    assert.equal(validarMedirYTender({ idMesa: 1, rollos: rollo }).datos.idMesa, 1);
+    assert.equal(validarMedirYTender({ reposoHoras: String(REPOSO_HORAS_MAX), rollos: rollo }).datos.reposoHoras, REPOSO_HORAS_MAX);
+    assert.match(validarMedirYTender({ reposoHoras: String(REPOSO_HORAS_MAX + 1), rollos: rollo }).error, /horas de reposo/);
+    const muchos = codigosR(ROLLOS_POR_LINEA_MAX).map(codigo => ({ codigo, anchoM: '1.5' }));
+    assert.equal(validarMedirYTender({ rollos: muchos }).datos.rollos.length, ROLLOS_POR_LINEA_MAX);
+    assert.match(validarMedirYTender({ rollos: [null] }).error, /no es válido/);
+    for (const metros of [null, '']) {
+        assert.equal(validarMedirYTender({ rollos: [{ codigo: 'R-1', anchoM: '1.5', metros }] }).datos.rollos[0].metrajeCm, null);
+    }
+});
+
+test('las líneas de la etiqueta de un rollo medido: código y color en negrita, metros y el lote en negrita', () => {
+    const lineas = lineasEtiquetaRollo({
+        codigoRollo: 'R-7', numeroOrden: 'OC-12', color: 'Negro', material: 'Lycra', metrajeInicialCm: '5050',
+        pesoKg: '20', lote: 'LOT-2026-003', createdAt: new Date('2026-12-02T15:00:00Z')
+    });
+    assert.deepEqual(lineas.map(l => [l.texto.replace(/\s/g, ' '), l.negrita ?? false, l.recortar]), [
+        ['T-12R-7 · Negro', true, true],
+        ['Lycra · 50,5 m', false, true],
+        [lineas[2].texto.replace(/\s/g, ' '), true, true]
+    ]);
+    assert.match(lineas[2].texto, /^LOT-2026-003 · /);
+});
+
+// ── Con base ──────────────────────────────────────────────────────────────────────────────
+const sinMedir = (tela, extra = {}) => enTx(t => crearRollosSinMedir({
+    detalle: { idMaterial: tela.idMaterial, idAtributoColor: null, idDetalleOrdenCompra: null },
+    rollos: [{ codigo: null, pesoKg: '21.5' }], costoRollo: dec(100000), ivaRollo: dec(0), actor: ACTOR, transaction: t, ...extra
+}));
+
+test('un reposo de 0 h (de la tela o del tendido) deja el rollo listo en el acto', async () => {
+    const ahora = new Date('2026-12-02T10:00:00Z');
+    const telaSinReposo = await nuevaTela(0);
+    const [a] = await sinMedir(telaSinReposo);
+    await enTx(t => tenderRollos({ idMaterial: telaSinReposo.idMaterial, idsRollo: [a.idRollo], actor: ACTOR, transaction: t, ahora }));
+    assert.equal((await InsumoRollo.findByPk(a.idRollo)).listoDesde.getTime(), ahora.getTime());
+
+    const tela = await nuevaTela(24);
+    const [b] = await sinMedir(tela);
+    await enTx(t => tenderRollos({ idMaterial: tela.idMaterial, idsRollo: [b.idRollo], reposoHoras: 0, actor: ACTOR, transaction: t, ahora }));
+    assert.equal((await InsumoRollo.findByPk(b.idRollo)).listoDesde.getTime(), ahora.getTime());
+});
+
+test('medir un rollo sin IVA guardado: el IVA de la capa es 0 y la constancia anota los cm', async () => {
+    const tela = await nuevaTela();
+    const [r] = await sinMedir(tela);
+    await db.query('UPDATE INSUMOS_ROLLOS SET ivaRollo = NULL WHERE idRollo = :id', { replacements: { id: r.idRollo } });
+    const medido = await enTx(t => medirRollo({ idRollo: r.idRollo, idMaterial: tela.idMaterial, metrajeCm: dec(10000), actor: ACTOR, transaction: t }));
+    assert.equal(Number((await InsumoCapa.findByPk(medido.idCapa)).ivaUnitario), 0);
+    const constancia = await InsumoRolloEstado.findOne({ where: { idRollo: r.idRollo, accion: 'medido' } });
+    assert.equal(Number(constancia.cantidadCm), 10000);
+    const recibido = await InsumoRolloEstado.findOne({ where: { idRollo: r.idRollo, accion: 'recibido' } });
+    assert.equal(recibido.cantidadCm, null, 'sin cantidad, la constancia guarda null');
+});
+
+test('los rollos en bodega llevan sus kilos y su ancho medido', async () => {
+    const tela = await nuevaTela();
+    const [r] = await sinMedir(tela);
+    await InsumoRollo.update({ anchoCm: '148.50' }, { where: { idRollo: r.idRollo } });
+    const [enBodega] = await rollosEnBodega(tela.idMaterial);
+    assert.equal(enBodega.pesoKg, 21.5);
+    assert.equal(enBodega.anchoCm, 148.5);
+    await InsumoRollo.update({ anchoCm: null }, { where: { idRollo: r.idRollo } });
+    assert.equal((await rollosEnBodega(tela.idMaterial))[0].anchoCm, null);
+});
+
+test('una salida que deja menos de 1 cm no agota el rollo', async () => {
+    const tela = await nuevaTela();
+    const [r] = await comprarRollos(tela, ['10']);
+    await enTx(t => salidaDeRollo({ idMaterial: tela.idMaterial, idRollo: r.idRollo, cantidad: '999.5', motivo: 'Mancha', actor: ACTOR, transaction: t }));
+    assert.notEqual((await InsumoRollo.findByPk(r.idRollo)).estado, 'agotado');
 });

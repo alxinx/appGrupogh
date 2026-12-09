@@ -26,7 +26,7 @@ export const REGIMEN_NO_RESPONSABLE_IVA = '49';
 // Responsabilidades fiscales DIAN que puede declarar un cliente. R-99-PN significa "no
 // aplica ninguna", así que no puede ir junto con las demás.
 // Catálogo en helpers/catalogos.js (src/json/responsabilidadFiscal.json).
-export const CODIGOS_RESPONSABILIDAD_FISCAL = RESPONSABILIDADES_FISCALES.map(r => r.codigo);
+const CODIGOS_RESPONSABILIDAD_FISCAL = RESPONSABILIDADES_FISCALES.map(r => r.codigo);
 
 /**
  * Normaliza lo que llega del formulario (arreglo o "O-13,O-15") a la cadena que guarda

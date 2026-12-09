@@ -3,7 +3,7 @@ import { ReservasCarrito, PuntosDeVenta, Stock } from '../models/index.js';
 
 // Cuánto vive una intención de compra sin refrescarse. Un carrito abandonado deja de
 // alertar pasado este tiempo; si la persona sigue navegando, cada cambio lo renueva.
-export const MINUTOS_VIGENCIA = parseInt(process.env.RESERVA_CARRITO_MINUTOS) || 30;
+const MINUTOS_VIGENCIA = parseInt(process.env.RESERVA_CARRITO_MINUTOS) || 30;
 
 const nuevaExpiracion = () => new Date(Date.now() + MINUTOS_VIGENCIA * 60 * 1000);
 
@@ -13,7 +13,7 @@ const vigentes = () => ({ expiraEn: { [Op.gt]: new Date() } });
 
 // Borra lo vencido. Es oportunista (se llama al escribir), no un cron: con el volumen de
 // un solo negocio alcanza, y evita depender de un proceso aparte.
-export const purgarVencidas = async () => {
+const purgarVencidas = async () => {
     try {
         await ReservasCarrito.destroy({ where: { expiraEn: { [Op.lte]: new Date() } } });
     } catch (e) {
@@ -76,7 +76,7 @@ export const liberarReservas = async ({ origen, referencia }) => {
  * Devuelve un Map idProducto → { unidades, titulares, web, pos, tiendas[] }.
  * Una sola consulta agregada para todos los productos: no crece con la cantidad de ids.
  */
-export const demandaDeOtros = async (idsProductos, { origen, referencia } = {}) => {
+const demandaDeOtros = async (idsProductos, { origen, referencia } = {}) => {
     const ids = [...new Set((idsProductos || []).map(String).filter(Boolean))];
     if (!ids.length) return new Map();
 
@@ -122,7 +122,7 @@ const TIPOS_PUNTO_VENDIBLE = ['Punto de venta', 'web'];
  * Viaja junto a la demanda porque el aviso al comprador solo tiene sentido comparándolos:
  * "3 personas lo tienen y quedan 2" alarma; "3 personas y quedan 400" es ruido.
  */
-export const stockVendiblePorProducto = async (ids) => {
+const stockVendiblePorProducto = async (ids) => {
     if (!ids?.length) return {};
     const filas = await Stock.findAll({
         where: { idProducto: { [Op.in]: ids } },

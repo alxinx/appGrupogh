@@ -24,7 +24,6 @@ import { enviarExcelCodigos } from './excelCodigos.js';
 // Todo lo que mueve un rollo pasa por acá, dentro de la transacción del llamador, para que
 // la suma de los rollos vivos de una capa no se separe de lo que la capa tiene.
 
-export const REPOSO_HORAS_DEFECTO = 48;
 export const REPOSO_HORAS_MAX = 720;   // 30 días: más que eso es un error de captura
 export const METRAJE_ROLLO_MAX_M = 5000;
 export const ROLLOS_POR_LINEA_MAX = 200;
@@ -45,7 +44,7 @@ export const codigoLote = (numero, fecha = new Date()) =>
 export const nuevoLote = async (transaction) => codigoLote(await siguienteNumero('lote_tela', transaction));
 
 /** ¿El rollo ya tiene metros? Uno sin medir no tiene capa ni metraje. */
-export const estaMedido = (rollo) => rollo?.metrajeInicialCm !== null && rollo?.metrajeInicialCm !== undefined;
+export const estaMedido = (rollo) => rollo.metrajeInicialCm !== null && rollo.metrajeInicialCm !== undefined;
 
 /** Kilos de un rollo escritos a mano ("22,8" o "22.8"): Decimal, o null si no sirve. */
 export const pesoRolloDesdeTexto = (crudo) => {
@@ -57,7 +56,7 @@ export const pesoRolloDesdeTexto = (crudo) => {
 };
 
 /** ¿Este material se lleva por rollo? Telas: materia prima que se gasta en cm. */
-export const esTelaPorRollo = (material) => material?.tipo === 'materia_prima' && material?.unidadConsumo === 'cm';
+export const esTelaPorRollo = (material) => material?.tipo === 'materia_prima' && material.unidadConsumo === 'cm';
 
 /**
  * El estado que se muestra. El guardado es sin_tender / tendido / en_corte / agotado;
@@ -73,7 +72,8 @@ export const ETIQUETA_ESTADO_ROLLO = {
     en_reposo: 'En reposo',
     listo: 'Listo para cortar',
     en_corte: 'En corte',
-    agotado: 'Agotado'
+    agotado: 'Agotado',
+    devuelto: 'Devuelto al proveedor'
 };
 
 const sumarHoras = (fecha, horas) => new Date(fecha.getTime() + horas * 3600 * 1000);
@@ -216,12 +216,12 @@ export async function tenderRollos({ idMaterial, idsRollo, mesa = null, reposoHo
     if (noSinTender.length) throw errorPublico(`${noSinTender.map(r => r.codigoRollo).join(', ')} ya no está sin tender: recarga la página.`, 409);
 
     for (const r of rollos) {
-        const recomendadas = r.material?.reposoHoras ?? REPOSO_HORAS_DEFECTO;
+        const recomendadas = r.material.reposoHoras;   // NOT NULL, y bloquear() siempre trae el material
         const horas = reposoHoras ?? recomendadas;
         const listoDesde = sumarHoras(ahora, horas);
         const notas = [mesa ? `En ${mesa.nombre}` : null, horas !== recomendadas ? `Reposo ${horas} h (recomendadas ${recomendadas} h)` : null].filter(Boolean);
         const [filas] = await InsumoRollo.update(
-            { estado: 'tendido', tendidoEn: ahora, listoDesde, idMesa: mesa?.idMesa ?? null },
+            { estado: 'tendido', tendidoEn: ahora, listoDesde, listoProgramado: listoDesde, idMesa: mesa?.idMesa ?? null },
             { where: { idRollo: r.idRollo, estado: 'sin_tender' }, transaction });
         if (!filas) throw errorPublico('Un rollo cambió mientras tanto. Intenta de nuevo.', 409);
         await constancia(r, { accion: 'tendido', desde: 'sin_tender', hacia: 'tendido', motivo: notas.join(' · ') || null }, actor, transaction);
@@ -229,14 +229,79 @@ export async function tenderRollos({ idMaterial, idsRollo, mesa = null, reposoHo
     return rollos.length;
 }
 
-/** Adelanta el reposo: el rollo queda listo para cortar ya. Motivo obligatorio. */
+// Terminar el reposo hasta 90 minutos antes de lo programado se toma como a tiempo; más que
+// eso queda marcado como "finalizado manualmente" (decidido con el dueño el 2026-12-02).
+export const MARGEN_ADELANTO_MIN = 90;
+
+/** "5 h 20 min", "45 min": cuánto se adelantó un reposo. */
+export const duracionTexto = (ms) => {
+    const min = Math.max(0, Math.round(ms / 60000));
+    const h = Math.floor(min / 60);
+    return h ? `${h} h${min % 60 ? ` ${min % 60} min` : ''}` : `${min} min`;
+};
+
+/** Cuánto se adelantó (ms) si pasa el margen, o null si se tomó como a tiempo. */
+export const adelantoMarcado = (listoProgramado, finalizadoEn) => {
+    if (!listoProgramado || !finalizadoEn) return null;
+    const ms = new Date(listoProgramado).getTime() - new Date(finalizadoEn).getTime();
+    return ms > MARGEN_ADELANTO_MIN * 60000 ? ms : null;
+};
+
+/**
+ * Adelanta el reposo: el rollo queda listo para cortar ya. Motivo obligatorio. Si se adelanta
+ * más que el margen, la constancia lo dice sola: "Finalizado manualmente 5 h 20 min antes de
+ * lo recomendado · <motivo>", con el empleado del código (columnas del actor).
+ */
 export async function adelantarReposo({ idRollo, motivo, actor, transaction, ahora = new Date() }) {
     const [rollo] = await bloquear({ idRollo }, transaction);
     if (!rollo) throw errorPublico('Ese rollo no existe.', 404);
     if (estadoVisible(rollo, ahora) !== 'en_reposo') throw errorPublico(`${rollo.codigoRollo} no está en reposo: recarga la página.`, 409);
-    await rollo.update({ listoDesde: ahora }, { transaction });
-    await constancia(rollo, { accion: 'listo_adelantado', desde: 'tendido', hacia: 'tendido', motivo }, actor, transaction);
+    const antes = adelantoMarcado(rollo.listoProgramado ?? rollo.listoDesde, ahora);
+    await rollo.update({ listoDesde: ahora, listoProgramado: rollo.listoProgramado ?? rollo.listoDesde }, { transaction });
+    const nota = antes ? `Finalizado manualmente ${duracionTexto(antes)} antes de lo recomendado · ${motivo}`.slice(0, 300) : motivo;
+    await constancia(rollo, { accion: 'listo_adelantado', desde: 'tendido', hacia: 'tendido', motivo: nota }, actor, transaction);
     return rollo;
+}
+
+// Motivo de adelantar o deshacer: una sola regla para el panel y el portal del operador.
+export const MOTIVO_ROLLO_MIN = 5;
+export const MOTIVO_ROLLO_MAX = 300;
+/** El motivo escrito, recortado, o null si no cumple el largo. */
+export const leerMotivoRollo = (crudo) => {
+    const motivo = String(crudo ?? '').trim();
+    return motivo.length >= MOTIVO_ROLLO_MIN && motivo.length <= MOTIVO_ROLLO_MAX ? motivo : null;
+};
+
+/**
+ * Valida una acción del panel de corte sobre rollos de un lote con motivo ("Finalizar reposo",
+ * "Devolver rollo"; lo mismo valida el navegador). Body: { rollos: ['R-1', …], motivo }.
+ * `que` completa el mensaje del motivo. Devuelve { datos: { codigos, motivo } } o { error }.
+ */
+export function validarRollosConMotivo(body = {}, que = 'se finaliza el reposo') {
+    const lista = Array.isArray(body.rollos) ? body.rollos : [];
+    if (!lista.length) return { error: 'Elige al menos un rollo.' };
+    if (lista.length > ROLLOS_POR_LINEA_MAX) return { error: `Máximo ${ROLLOS_POR_LINEA_MAX} rollos a la vez.` };
+    const codigos = [...new Set(lista.map(c => String(c ?? '').trim().slice(0, 20)))];
+    if (codigos.length !== lista.length || codigos.some(c => !/^R-\d+$/.test(c))) return { error: 'Uno de los rollos no es válido: recarga la página.' };
+    const motivo = leerMotivoRollo(body.motivo);
+    if (!motivo) return { error: `Explica por qué ${que} (entre ${MOTIVO_ROLLO_MIN} y ${MOTIVO_ROLLO_MAX} caracteres).` };
+    return { datos: { codigos, motivo } };
+}
+
+export const validarFinalizarExtendido = (body) => validarRollosConMotivo(body, 'se finaliza el reposo');
+
+/**
+ * Finaliza el extendido de rollos de un lote (panel de corte, decidido con el dueño el
+ * 2026-12-02): quedan listos para cortar ya, para que entren en la orden de corte. Es el mismo
+ * "adelantar el reposo" del panel (adelantarReposo, con su constancia y su motivo), por código
+ * de rollo dentro del lote. Dentro de la transacción del llamador.
+ */
+export async function finalizarExtendidoLote({ lote, codigos, motivo, actor, transaction, ahora = new Date() }) {
+    if (!transaction) throw new Error('finalizarExtendidoLote: va dentro de una transacción');
+    const filas = await InsumoRollo.findAll({ where: { lote, codigoRollo: codigos }, attributes: ['idRollo', 'codigoRollo'], transaction });
+    if (filas.length !== codigos.length) throw errorPublico('Alguno de los rollos no es de este lote: recarga la página.', 404);
+    for (const r of filas) await adelantarReposo({ idRollo: r.idRollo, motivo, actor, transaction, ahora });
+    return filas.length;
 }
 
 /** Deshace un tendido (en reposo o listo, todavía sin cortar): vuelve a sin tender. Motivo obligatorio. */
@@ -244,7 +309,7 @@ export async function deshacerTendido({ idRollo, motivo, actor, transaction }) {
     const [rollo] = await bloquear({ idRollo }, transaction);
     if (!rollo) throw errorPublico('Ese rollo no existe.', 404);
     if (rollo.estado !== 'tendido') throw errorPublico(`${rollo.codigoRollo} no está tendido: recarga la página.`, 409);
-    await rollo.update({ estado: 'sin_tender', tendidoEn: null, listoDesde: null, idMesa: null }, { transaction });
+    await rollo.update({ estado: 'sin_tender', tendidoEn: null, listoDesde: null, listoProgramado: null, idMesa: null }, { transaction });
     await constancia(rollo, { accion: 'tendido_deshecho', desde: 'tendido', hacia: 'sin_tender', motivo }, actor, transaction);
     return rollo;
 }
@@ -252,12 +317,12 @@ export async function deshacerTendido({ idRollo, motivo, actor, transaction }) {
 // ── Medir y tender un lote (panel de corte) ──────────────────────────────────────────────
 
 // El ancho de una tela, en metros con hasta 2 decimales (el panel lo pide así).
-export const ANCHO_MIN_M = 0.3;
-export const ANCHO_MAX_M = 4;
+const ANCHO_MIN_M = 0.3;
+const ANCHO_MAX_M = 4;
 export const LOTE_RE = /^LOT-\d{4}-\d{3,}$/;
 
 /** Ancho escrito en metros ("1,50" o "1.5") → cm como Decimal, o null si no sirve. */
-export const anchoDesdeMetros = (crudo) => {
+const anchoDesdeMetros = (crudo) => {
     let texto = String(crudo ?? '').trim();
     if (/^\d+,\d+$/.test(texto)) texto = texto.replace(',', '.');
     if (!/^\d(\.\d{1,2})?$/.test(texto)) return null;
@@ -294,10 +359,10 @@ export function validarMedirYTender(body = {}) {
         if (!/^R-\d+$/.test(codigo)) return { error: 'Uno de los rollos no es válido: recarga la página.' };
         if (vistos.has(codigo)) return { error: `${codigo} está dos veces.` };
         vistos.add(codigo);
-        const sinMetros = r?.metros === undefined || r?.metros === null || String(r.metros).trim() === '';
+        const sinMetros = r.metros === undefined || r.metros === null || String(r.metros).trim() === '';
         const [metrajeCm] = sinMetros ? [null] : (metrajesDesdeMetros([r.metros]) || [undefined]);
         if (metrajeCm === undefined) return { error: `Los metros de ${codigo} no son válidos (mayor a 0, hasta ${METRAJE_ROLLO_MAX_M.toLocaleString('es-CO')} m, máximo 2 decimales).` };
-        const anchoCm = anchoDesdeMetros(r?.anchoM);
+        const anchoCm = anchoDesdeMetros(r.anchoM);
         if (!anchoCm) return { error: `Escribe el ancho de ${codigo} en metros (entre ${ANCHO_MIN_M} y ${ANCHO_MAX_M}, máximo 2 decimales).` };
         rollos.push({ codigo, metrajeCm, anchoCm });
     }
@@ -335,6 +400,52 @@ export async function medirYTenderLote({ lote, idMesa = null, reposoHoras = null
     }
     await tenderRollos({ idMaterial, idsRollo: filas.map(r => r.idRollo), mesa, reposoHoras, actor, transaction, ahora });
     return { mesa: mesa?.nombre ?? null, rollos: filas.length };
+}
+
+// ── Devolver un rollo que ya está en bodega (panel de corte, 2026-12-02) ─────────────────
+// El cortador, al tender, descubre un defecto: el rollo sale de bodega y vuelve al proveedor.
+// Si estaba medido, sus cm salen de SU capa (baja); la línea de compra deja de contarlo como
+// recibido. Lo del proveedor (cupo, correo, portal) lo hace devolverRollosDeBodega
+// (helpers/despachosProveedor.js), que llama a esto.
+
+/**
+ * Pasa a "devuelto" rollos de un lote que siguen en bodega (sin tender o tendidos). Dentro de
+ * la transacción del llamador. Devuelve [{ codigo, idDetalleOrdenCompra, pesoKg }].
+ */
+export async function devolverRollosEnBodega({ lote, codigos, motivo, actor, transaction }) {
+    if (!transaction) throw new Error('devolverRollosEnBodega: va dentro de una transacción');
+    const filas = await InsumoRollo.findAll({ where: { lote, codigoRollo: codigos }, lock: transaction.LOCK.UPDATE, transaction });
+    if (filas.length !== codigos.length) throw errorPublico('Alguno de los rollos no es de este lote: recarga la página.', 404);
+    // En el orden en que se eligieron: sin esto MySQL los da en el de su índice (UUID al azar)
+    // y el resumen del historial y del correo cambiaba de una vez a otra.
+    filas.sort((x, y) => codigos.indexOf(x.codigoRollo) - codigos.indexOf(y.codigoRollo));
+    const fuera = filas.filter(r => !['sin_tender', 'tendido'].includes(r.estado));
+    if (fuera.length) throw errorPublico(`${fuera.map(r => r.codigoRollo).join(', ')} ya no está en bodega: recarga la página.`, 409);
+
+    const devueltos = [];
+    for (const r of filas) {
+        const medido = estaMedido(r);
+        const queda = medido ? dec(r.metrajeActualCm) : dec(0);
+        if (queda.gt(0)) {
+            await registrarSalidaAjuste({ idMaterial: r.idMaterial, idCapa: r.idCapa, cantidad: queda, motivo: `${r.codigoRollo}: devuelto al proveedor · ${motivo}`, actor, transaction });
+        }
+        const [n] = await InsumoRollo.update(
+            { estado: 'devuelto', tendidoEn: null, listoDesde: null, listoProgramado: null, idMesa: null, ...(medido ? { metrajeActualCm: a4(0) } : {}) },
+            { where: { idRollo: r.idRollo, estado: r.estado }, transaction });
+        if (!n) throw errorPublico('Un rollo cambió mientras tanto. Intenta de nuevo.', 409);
+        // La línea de compra ya no lo cuenta como recibido (ni sus cm, si se midió).
+        if (r.idDetalleOrdenCompra) {
+            const detalle = await DetallesOrdenCompra.findByPk(r.idDetalleOrdenCompra, { attributes: ['idDetalleOrdenCompra', 'unidadCompra'], transaction });
+            const menos = {
+                ...(detalle?.unidadCompra === 'rollo' ? { cantidadRecibida: 1 } : {}),
+                ...(queda.gt(0) ? { cantidadConsumoRecibida: a4(queda) } : {})
+            };
+            if (Object.keys(menos).length) await DetallesOrdenCompra.decrement(menos, { where: { idDetalleOrdenCompra: r.idDetalleOrdenCompra }, transaction });
+        }
+        await constancia(r, { accion: 'devuelto', desde: r.estado, hacia: 'devuelto', cantidadCm: queda.gt(0) ? queda : null, motivo }, actor, transaction);
+        devueltos.push({ codigo: r.codigoRollo, idDetalleOrdenCompra: r.idDetalleOrdenCompra, pesoKg: r.pesoKg === null ? null : Number(r.pesoKg) });
+    }
+    return devueltos;
 }
 
 // ── Salida por ajuste ────────────────────────────────────────────────────────────────────
@@ -382,7 +493,7 @@ export async function rollosEnBodega(idMaterial, ahora = new Date()) {
         metrajeInicialCm: estaMedido(r) ? a4(r.metrajeInicialCm) : null,
         pesoKg: r.pesoKg === null ? null : Number(r.pesoKg),
         // El ancho medido al tender (panel de corte); null si se tendió sin medirlo.
-        anchoCm: r.anchoCm === null || r.anchoCm === undefined ? null : Number(r.anchoCm),
+        anchoCm: r.anchoCm === null ? null : Number(r.anchoCm),
         estado: estadoVisible(r, ahora),
         tendidoEn: r.tendidoEn,
         listoDesde: r.listoDesde,
@@ -392,7 +503,7 @@ export async function rollosEnBodega(idMaterial, ahora = new Date()) {
 
 // ── Etiquetas ────────────────────────────────────────────────────────────────────────────
 
-export const ETIQUETAS_POR_PDF_MAX = 300;
+const ETIQUETAS_POR_PDF_MAX = 300;
 
 /**
  * Lo que va en la etiqueta de cada rollo, en el orden en que llegaron los ids (el de la
@@ -436,7 +547,7 @@ export const enviarExcelRollos = (res, rollos, nombreArchivo) => enviarExcelCodi
 });
 
 /** La fecha de la etiqueta de un rollo: cuando entró a bodega (se confirmó al recibir). */
-export const fechaEtiquetaRollo = (fecha) =>
+const fechaEtiquetaRollo = (fecha) =>
     new Date(fecha).toLocaleDateString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: 'short', year: 'numeric' });
 
 /** Las líneas de texto de la etiqueta de un rollo (helpers/etiquetaCodigo.js). */

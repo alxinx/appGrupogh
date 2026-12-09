@@ -20,8 +20,8 @@ import { dec, a4, convertirRecepcion, factorFijo, UNIDAD_CONSUMO_CORTA, UNIDADES
 import { registrarEntrada, recordarPresentacion, presentacionesRecordadas, actorDelPanel } from '../helpers/inventarioInsumos.js';
 import { crearRollos, crearRollosSinMedir, esTelaPorRollo, enviarExcelRollos, nuevoLote } from '../helpers/rollosTela.js';
 import { estadoPortalDeOrden, crearEnlacePedido, avisarPortal, MOTIVO_REVOCACION_MAX, DIAS_VIGENCIA_ENLACE } from '../helpers/portalProveedor.js';
-import { enviarCorreoDelEnlace } from '../helpers/mailPedidoProveedor.js';
-import { despachosDeOrden, totalesPorLinea, reubicarRollosBorrador, datosEtiquetasDespacho, lineasEtiquetaDeclarado, seDeclaraEnPortal } from '../helpers/despachosProveedor.js';
+import { enviarCorreoDelEnlace, enviarDevolucionRollos } from '../helpers/mailPedidoProveedor.js';
+import { despachosDeOrden, totalesPorLinea, reubicarRollosBorrador, datosEtiquetasDespacho, lineasEtiquetaDeclarado, seDeclaraEnPortal, devolverRollosDeclarados, devolucionesSinReemplazo } from '../helpers/despachosProveedor.js';
 import { nuevoDocEtiquetas, paginaEtiqueta, codigoEtiquetaRollo } from '../helpers/etiquetaCodigo.js';
 import {
     TIPOS_ORDEN, ESTADOS_ORDEN, IVA_PORCENTAJE_DEFECTO, UNIDAD_ETIQUETA_CORTA, coloresSimplesDisponibles, materialesDisponibles,
@@ -593,18 +593,27 @@ const conciliarDespachos = (lineas, enviados, pendientes = new Set()) => {
     for (const d of enviados) {
         for (const r of d.rollos) {
             const lista = rollosPorLinea.get(r.idLinea) || [];
-            lista.push({ ...r, despacho: d.numero, recibido: Boolean(r.codigoRollo) && !pendientes.has(r.codigoRollo) });
+            lista.push({ ...r, despacho: d.numero, recibido: !r.devuelto && Boolean(r.codigoRollo) && !pendientes.has(r.codigoRollo) });
             rollosPorLinea.set(r.idLinea, lista);
         }
     }
     const filas = lineas.map(l => {
-        const rollos = rollosPorLinea.get(l.idDetalleOrdenCompra) || [];
+        const todos = rollosPorLinea.get(l.idDetalleOrdenCompra) || [];
+        // Los devueltos se ven en el desglose pero no cuentan como declarados (2026-12-02).
+        const rollos = todos.filter(r => !r.devuelto);
+        const devueltos = todos.length - rollos.length;
+        // Los que el proveedor pidió descontar ya bajaron la cantidad de la línea: no se esperan.
+        const porReponer = todos.filter(r => r.devuelto && r.devuelto.decision !== 'descontar').length;
         const kg = rollos.reduce((s, r) => s.plus(dec(r.pesoKg)), dec(0)).toNumber();
         const declarado = l.unidadCompra === 'rollo' ? rollos.length : l.unidadCompra === 'kg' ? kg : null;
+        // Devueltos que el proveedor todavía no reemplaza: si no llegan, se descuentan de la factura.
+        const esperandoReemplazo = l.unidadCompra === 'rollo' ? Math.min(porReponer, Math.max(0, l.cantidad - rollos.length)) : 0;
         const porcentaje = l.declarable && declarado !== null && l.cantidad > 0 ? Math.round((declarado / l.cantidad) * 100) : null;
         const valoresKg = [...new Set(rollos.map(r => r.valorKg).filter(v => v !== null))];
         return {
-            ...l, rollos, kg, porcentaje,
+            ...l, rollos: todos, declarados: rollos.length, devueltos, esperandoReemplazo,
+            descuentoPosible: esperandoReemplazo && l.valorUnitario !== null ? esperandoReemplazo * Number(l.valorUnitario) : null,
+            kg, porcentaje,
             faltanRollos: l.unidadCompra === 'rollo' && l.declarable ? Math.max(0, l.cantidad - rollos.length) : 0,
             valorKg: valoresKg.length === 1 ? valoresKg[0] : null,
             valorKgVaria: valoresKg.length > 1
@@ -618,7 +627,8 @@ const conciliarDespachos = (lineas, enviados, pendientes = new Set()) => {
         coinciden: calificadas.filter(f => f.porcentaje === 100).length,
         calificadas: calificadas.length,
         rollosPedidos: filas.reduce((s, f) => s + (f.unidadCompra === 'rollo' ? f.cantidad : 0), 0),
-        rollosDeclarados: filas.reduce((s, f) => s + f.rollos.length, 0),
+        rollosDeclarados: filas.reduce((s, f) => s + f.declarados, 0),
+        esperandoReemplazo: filas.reduce((s, f) => s + f.esperandoReemplazo, 0),
         kgDeclarados: filas.reduce((s, f) => s.plus(dec(f.kg)), dec(0)).toNumber(),
         faltanRollos: filas.reduce((s, f) => s + f.faltanRollos, 0),
         recibidos: filas.reduce((s, f) => s + f.rollos.filter(r => r.recibido).length, 0)
@@ -1022,7 +1032,7 @@ const codigosReservados = async ({ idOrdenCompra, idDetalleOrdenCompra }, transa
         JOIN DESPACHOS_PROVEEDOR d ON d.idDespacho = r.idDespacho
         LEFT JOIN INSUMOS_ROLLOS i ON i.codigoRollo = r.codigoRollo
         WHERE ${idDetalleOrdenCompra ? 'r.idDetalleOrdenCompra = :idDetalle' : 'd.idOrdenCompra = :idOrden'}
-              AND d.estado = 'enviado' AND r.codigoRollo IS NOT NULL AND i.idRollo IS NULL
+              AND d.estado = 'enviado' AND r.codigoRollo IS NOT NULL AND i.idRollo IS NULL AND r.devueltoEn IS NULL
         ORDER BY d.numero, r.consecutivo`,
         { replacements: { idDetalle: idDetalleOrdenCompra, idOrden: idOrdenCompra }, type: QueryTypes.SELECT, transaction });
     const porLinea = new Map();
@@ -1114,19 +1124,40 @@ const recibirEnTransaccion = async ({ orden, lineasBody, req, transaction }) => 
             + (fijo && d.unidadCompra === 'unidad' ? '' : ` (${fmtCantidad(cantidadConsumo)} ${uConsumo})`));
     }
 
+    // Rollos devueltos al proveedor (2026-12-02): no entran; le vuelve el cupo para reemplazarlos.
+    const devueltos = datos.devueltos.map(d => ({
+        ...d, pesoKg: (declarados.get(d.idDetalleOrdenCompra) || []).find(x => x.codigo === d.codigo)?.pesoKg ?? null
+    }));
+    if (devueltos.length) {
+        await devolverRollosDeclarados({ idOrdenCompra: orden.idOrdenCompra, devueltos, empleado: req.empleadoVerificado, transaction });
+        await registrarMovimientoOrden({
+            idOrdenCompra: orden.idOrdenCompra,
+            accion: 'devolucion',
+            resumen: `Devolvió al proveedor — ${devueltos.map(d => `${d.codigo}: ${d.motivo}`).join('; ')}. Queda esperando el reemplazo del mismo color; si no llega, se descuenta de la factura.`.slice(0, 1000),
+            usuario: req.usuario,
+            empleado: req.empleadoVerificado,
+            transaction
+        });
+    }
+
     // Los precios que se escribieron al recibir cambian el total de la orden.
     if (preciosFijados) await actualizarTotalesOrden(orden, transaction);
-    if (orden.estado !== 'recibida') await orden.update({ estado: 'recibida' }, { transaction });
-    await registrarMovimientoOrden({
-        idOrdenCompra: orden.idOrdenCompra,
-        accion: 'recepcion',
-        resumen: `Recibió — ${partes.join('; ')}. Entró al inventario de insumos.`
-            + (rollosCreados.length ? ` Rollos: ${rollosCreados.map(r => r.codigo).join(', ')}.` : ''),
-        usuario: req.usuario,
-        empleado: req.empleadoVerificado,
-        transaction
-    });
-    return { rollos: rollosCreados };
+    if (datos.lineas.length) {
+        // Si queda un rollo devuelto esperando su reemplazo, la orden sigue abierta para que el
+        // proveedor lo declare en su portal (el portal no sirve una orden recibida).
+        const esperando = await devolucionesSinReemplazo(detalles, transaction);
+        if (orden.estado !== 'recibida' && !esperando.size) await orden.update({ estado: 'recibida' }, { transaction });
+        await registrarMovimientoOrden({
+            idOrdenCompra: orden.idOrdenCompra,
+            accion: 'recepcion',
+            resumen: `Recibió — ${partes.join('; ')}. Entró al inventario de insumos.`
+                + (rollosCreados.length ? ` Rollos: ${rollosCreados.map(r => r.codigo).join(', ')}.` : ''),
+            usuario: req.usuario,
+            empleado: req.empleadoVerificado,
+            transaction
+        });
+    }
+    return { rollos: rollosCreados, devueltos };
 };
 
 // GET /admin/insumos/compra/:idOrdenCompra/despacho/etiquetas[?ids=1,2] — etiquetas de los
@@ -1161,8 +1192,20 @@ const recibirOrden = async (req, res) => {
             if (!orden) throw errorPublico('Esa orden no existe.', 404);
             return recibirEnTransaccion({ orden, lineasBody: req.body?.lineas, req, transaction });
         });
-        if (recibido.rollos.length) avisarPanelCorte();
-        return res.json({ success: true, mensaje: 'Recepción registrada: entró al inventario.', estado: 'recibida', rollos: recibido.rollos });
+        // Después del commit (CLAUDE.md §9): panel de corte, portal y correo nunca lanzan.
+        if (recibido.rollos.length || recibido.devueltos.length) avisarPanelCorte();
+        let correoDevolucion = false;
+        if (recibido.devueltos.length) {
+            avisarPortal(req.params.idOrdenCompra);
+            correoDevolucion = await enviarDevolucionRollos({ idOrdenCompra: req.params.idOrdenCompra, devueltos: recibido.devueltos });
+        }
+        const n = recibido.devueltos.length;
+        const devolucion = n ? `${n} rollo${n === 1 ? '' : 's'} devuelto${n === 1 ? '' : 's'} al proveedor${correoDevolucion ? ' (le llegó el aviso por correo)' : ''}.` : '';
+        return res.json({
+            success: true,
+            mensaje: recibido.rollos.length || !n ? `Recepción registrada: entró al inventario.${devolucion ? ` ${devolucion}` : ''}` : `Devolución registrada: ${devolucion}`,
+            estado: 'recibida', rollos: recibido.rollos, devueltos: n
+        });
     } catch (e) {
         if (e.publico) return res.status(e.status || 400).json({ success: false, mensaje: e.message, errores: e.errores });
         console.error('ordenesCompraController(recibir):', e);

@@ -6,7 +6,7 @@ import bwipjs from 'bwip-js';
 // imprimirEtiquetaSKU) y la de un rollo de tela (controller/rollosTelaController.js): salen
 // en la misma impresora, así que comparten medida, márgenes y código de barras.
 
-export const ETIQUETA = { ancho: 155.91, alto: 70.87, margen: 4 };   // puntos PDF (5,5 × 2,5 cm)
+const ETIQUETA = { ancho: 155.91, alto: 70.87, margen: 4 };   // puntos PDF (5,5 × 2,5 cm)
 
 const margenes = () => ({ top: ETIQUETA.margen, bottom: ETIQUETA.margen, left: ETIQUETA.margen, right: ETIQUETA.margen });
 

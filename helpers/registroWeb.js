@@ -28,7 +28,7 @@ export const RE_RAZON_SOCIAL = /^[\p{L}\p{N}][\p{L}\p{N} .,&'()/-]{1,199}$/u;
 export const RE_EMAIL        = new RegExp(PATRON_EMAIL);
 // Una dirección no lleva marcado ni plantillas: sin < > { } ` no puede volverse HTML.
 const RE_DIRECCION_PROHIBIDO = /[<>{}`]/;
-export const RE_CELULAR      = /^3\d{9}$/;
+const RE_CELULAR      = /^3\d{9}$/;
 
 /** Correo en minúsculas, o `{ error }`. */
 export function validarEmailWeb(valor) {

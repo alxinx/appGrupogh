@@ -62,7 +62,6 @@ import {
     pedidosWebStorePage,
     getPedidosWebListaJSON
 } from '../controller/storeControllers.js';
-import { buscarEmpleadoPorCodigo } from '../controller/adminControllers.js';
 import { imprimirComprobanteTraslado } from '../controller/dosificacionController.js';
 import { cargarPuntoDeVenta } from '../middlewares/storeMiddleware.js';
 import verificarCodigoEmpleado    from '../middlewares/verificarCodigoEmpleado.js';
@@ -111,7 +110,8 @@ routes.use('/traslados/pendientes', apiRateLimit);
 routes.use('/traslados/historial', apiRateLimit);
 routes.use('/traslados/detalle', apiRateLimit);
 
-routes.get('/json/personal/codigo/:codigo', buscarEmpleadoPorCodigo);
+// Valida un código de empleado de ESTA tienda (activo). El POS la usa también para el vendedor
+// de la venta, que procesarFactura vuelve a exigir.
 routes.get('/json/personal/validar/:codigo', validarEmpleadoTienda);
 routes.get('/json/destinos', getDestinosJSON);
 routes.get('/json/pos/buscar', buscarPosProducto);

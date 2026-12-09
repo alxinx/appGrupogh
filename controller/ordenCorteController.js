@@ -15,7 +15,7 @@ import { fechaHoyBogota } from '../helpers/fechas.js';
 import { escaparHtml } from '../src/js/escaparHtml.js';
 import {
     analizarTrazo, analisisParaNavegador, validarCorte, crearOrdenCorte, registrarCorte, cancelarCorte,
-    cantidadesDeCorte, faltantesFicha, ETIQUETA_ESTADO_CORTE, LIMITES_CORTE
+    cantidadesDeCorte, faltantesFicha, ETIQUETA_ESTADO_CORTE, LIMITES_CORTE, sumaPrendas
 } from '../helpers/ordenesCorte.js';
 import { presentarMaterial } from '../helpers/insumos.js';
 import { VIDEOS_POR_FICHA_MAX } from '../helpers/fichaConfeccionDatos.js';
@@ -32,8 +32,6 @@ const fallo = (res, e, donde, mensaje) => {
     console.error(`ordenCorteController(${donde}):`, e);
     return res.status(500).json({ success: false, mensaje });
 };
-
-const sumaPrendas = (porTalla) => Object.values(porTalla || {}).reduce((s, n) => s + (Number(n) || 0), 0);
 
 // ── Pantallas ────────────────────────────────────────────────────────────────────────────
 
@@ -268,7 +266,7 @@ const sueltasCon = (ref, porPrenda) => ref.piezas
     .filter(s => s.cantidad > 0);
 
 // GET /admin/procesos/cortes/:idOrdenCorte/pdf — la hoja de la orden de corte para el
-// cortador (el formato que se usaba a mano: referencia, tipo de prenda, tallas, veces por
+// cortador (el formato que se usaba a mano: referencia, tallas, veces por
 // talla, piezas y qué separar), con los datos del corte. En streaming (§11).
 const pdfCorte = async (req, res) => {
     try {
@@ -361,6 +359,7 @@ const cancelarCorteHandler = async (req, res) => {
         if (motivo.length < 3) return res.status(422).json({ success: false, mensaje: 'Escribe el motivo de la cancelación.' });
         if (motivo.length > LIMITES_CORTE.motivoMax) return res.status(422).json({ success: false, mensaje: `El motivo no puede pasar de ${LIMITES_CORTE.motivoMax} caracteres.` });
         await db.transaction((transaction) => cancelarCorte({ idOrdenCorte: req.params.idOrdenCorte, motivo, actor: actorDelPanel(req), transaction }));
+        avisarPanelCorte();   // sale de "Órdenes de corte" del portal del operador
         return res.json({ success: true });
     } catch (e) {
         return fallo(res, e, 'cancelar', 'No se pudo cancelar el corte.');

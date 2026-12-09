@@ -88,13 +88,13 @@ const dentro = (pt, vs) => {
 };
 
 /** "2XT" → 2; sin anotación o algo que no se entiende → 1. */
-export const porPrendaDeAnotacion = (anotacion) => {
+const porPrendaDeAnotacion = (anotacion) => {
     const m = String(anotacion ?? '').trim().match(/^(\d{1,2})\s*X\s*T$/i);
     return m && Number(m[1]) > 0 ? Number(m[1]) : 1;
 };
 
 /** Talla del trazo al código del catálogo (src/json/tallasCorte.json): "UNICA", "M". */
-export const tallaDeTrazo = (texto) => {
+const tallaDeTrazo = (texto) => {
     const t = String(texto ?? '').trim().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
     // "BASE" es la talla base del patrón en Optitex: un patrón sin graduar es talla única.
     return !t || ['UNICA', 'TALLA UNICA', 'BASE'].includes(t) ? 'UNICA' : t.replace(/^TALLA\s*/, '');

@@ -7,7 +7,7 @@ import { catalogosRegistroProveedor, consultarDocumentoProveedorWeb, registrarPr
 import { recibirComprobante } from '../middlewares/uploadComprobante.js';
 import { getConfig, getCategorias, getCatalogo, getProducto, getFiltros, postInteresado, darDeBajaInteresado, getPaginaBySlug, getPuntosVenta, getDepartamentosPublico, getMunicipiosPublico, getCiiuPublico, trackVisita, identificarVisitante, crearPedidoWeb, iniciarPagoWompi, consultarEstadoPedido, webhookWompi, subirComprobantePagoWeb, sincronizarReservasWeb, demandaCarritoWeb } from '../controller/webApiController.js';
 
-import { exigirPedidoPortal, verPedidoPortal, guardarBorradorPortal, plantillaPortal, leerExcelPortal, enviarDespachoPortal, eventosPedidoPortal } from '../controller/portalProveedorController.js';
+import { exigirPedidoPortal, verPedidoPortal, guardarBorradorPortal, plantillaPortal, leerExcelPortal, enviarDespachoPortal, eventosPedidoPortal, decidirDevolucionPortal } from '../controller/portalProveedorController.js';
 import { listarEntidadesQrPublico, getQrPagoPublico } from '../controller/qrPagoControllers.js';
 
 const routes = express.Router();
@@ -120,5 +120,7 @@ routes.post('/proveedores/pedido/borrador', portalProveedorEscrituraRateLimit, e
 // El token se revisa ANTES de que multer lea el archivo: sin enlace válido no se recibe nada.
 routes.post('/proveedores/pedido/excel', portalProveedorEscrituraRateLimit, exigirPedidoPortal, recibirExcelDespacho, leerExcelPortal);
 routes.post('/proveedores/pedido/enviar', portalProveedorEscrituraRateLimit, exigirPedidoPortal, enviarDespachoPortal);
+// Con un rollo devuelto: reponerlo o descontarlo de la factura (2026-12-02).
+routes.post('/proveedores/pedido/devolucion', portalProveedorEscrituraRateLimit, exigirPedidoPortal, decidirDevolucionPortal);
 
 export default routes;

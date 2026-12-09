@@ -5,12 +5,11 @@ import {
 } from '../models/index.js';
 import { errorPublico } from './helpers.js';
 import { siguienteNumero } from './secuencias.js';
-import { codigoEtiquetaRollo } from './etiquetaCodigo.js';
 import { dec, a4 } from './unidadesInsumo.js';
 import { seDeclaraEnPortal } from './insumos.js';
-import { precioDesdeRollos, fijarPrecioLinea, actualizarTotalesOrden } from './ordenesCompra.js';
-import { money } from './formatMoney.js';
-import { PESO_ROLLO_MAX_KG, DECIMALES_PESO_ROLLO, nuevoLote } from './rollosTela.js';
+import { precioDesdeRollos, fijarPrecioLinea, actualizarTotalesOrden, registrarMovimientoOrden } from './ordenesCompra.js';
+import { money, round2 } from './formatMoney.js';
+import { PESO_ROLLO_MAX_KG, DECIMALES_PESO_ROLLO, nuevoLote, devolverRollosEnBodega } from './rollosTela.js';
 
 // Despacho que el proveedor declara en el portal (entrega 2, CLAUDE.md §6.3). Única copia de
 // las reglas: el navegador recibe LIMITES_DESPACHO y valida con lo mismo mientras se escribe,
@@ -122,9 +121,13 @@ export const lineasDeclarables = (detalles) => detalles.filter(d => seDeclaraEnP
  */
 export const rollosPedidos = (detalle) => (detalle.unidadCompra === 'rollo' ? Math.floor(Number(detalle.cantidad)) : null);
 
-/** Rollos ya enviados por línea en despachos anteriores: Map idDetalleOrdenCompra → n. */
+/**
+ * Rollos ya enviados por línea en despachos anteriores: Map idDetalleOrdenCompra → n. Un rollo
+ * devuelto no cuenta (2026-12-02): el proveedor lo reemplaza con otro del mismo color.
+ */
 export async function rollosEnviadosPorLinea(idOrdenCompra, transaction) {
     const filas = await DespachoProveedorRollo.findAll({
+        where: { devueltoEn: null },
         attributes: ['idDetalleOrdenCompra', [db.fn('COUNT', db.col('idRolloDeclarado')), 'n']],
         include: [{ model: DespachoProveedor, as: 'despacho', attributes: [], where: { idOrdenCompra, estado: 'enviado' } }],
         group: ['idDetalleOrdenCompra'], raw: true, transaction
@@ -211,7 +214,7 @@ export function validarRollosDeclarados(rollos, declarables, { enviados = new Ma
 }
 
 /** "Nombre de quien despacha": obligatorio para enviar. Devuelve { valor } o { error }. */
-export function validarFirma(valor) {
+function validarFirma(valor) {
     const texto = limpiar(valor).replace(/\s+/g, ' ');
     if (texto.length < LIMITES_DESPACHO.minFirma) return { error: 'Escribe tu nombre completo.' };
     if (texto.length > LIMITES_DESPACHO.maxFirma) return { error: `El nombre puede tener hasta ${LIMITES_DESPACHO.maxFirma} caracteres.` };
@@ -232,7 +235,7 @@ export function resumenRollos(rollos) {
 const cortar = (texto, max) => String(texto || '').slice(0, max);
 
 /** La orden con sus líneas y materiales, bloqueada para escribir. */
-export const ordenParaDespacho = (idOrdenCompra, transaction) => OrdenesCompra.findOne({
+const ordenParaDespacho = (idOrdenCompra, transaction) => OrdenesCompra.findOne({
     where: { idOrdenCompra },
     include: [{ model: DetallesOrdenCompra, as: 'detalles', include: ['material'] }],
     transaction,
@@ -301,7 +304,7 @@ export async function reservarCodigosRollos(ids, transaction) {
  * conciliación, la recepción y la etiqueta antes de que la tela llegue. Al recibir, los rollos
  * nacen con ese lote (es la tela + color de esa entrega).
  */
-export async function reservarLotesDespacho(rollos, transaction) {
+async function reservarLotesDespacho(rollos, transaction) {
     if (!transaction) throw new Error('reservarLotesDespacho: va dentro de una transacción');
     const porLinea = new Map();
     for (const r of rollos) porLinea.set(r.idDetalleOrdenCompra, [...(porLinea.get(r.idDetalleOrdenCompra) || []), r.idRolloDeclarado]);
@@ -377,7 +380,7 @@ export async function enviarDespacho({ idOrdenCompra, firmadoPor, confirmo, razo
 
 // ── Etiquetas de los rollos declarados ───────────────────────────────────────────────────
 
-export const ETIQUETAS_DESPACHO_MAX = 300;
+const ETIQUETAS_DESPACHO_MAX = 300;
 
 /**
  * Los rollos declarados de una orden que ya tienen código (despachos enviados), para su
@@ -409,9 +412,8 @@ export async function datosEtiquetasDespacho(idOrdenCompra, ids = []) {
 
 /** Texto de la etiqueta de un rollo declarado: código y color, tela y peso declarado, orden. */
 export const lineasEtiquetaDeclarado = (f) => {
-    const codigo = codigoEtiquetaRollo(f.codigoRollo, f.numeroOrden);
     return [
-        { texto: f.color ? `${codigo} · ${f.color}` : codigo, tamano: 8.5, negrita: true, alto: 10, recortar: true },
+        { texto: f.color ? `${f.codigoRollo} - ${f.color}` : f.codigoRollo, tamano: 8.5, negrita: true, alto: 10, recortar: true },
         { texto: `${f.material} · ${Number(f.pesoKg).toLocaleString('es-CO', { maximumFractionDigits: 3 })} kg`, tamano: 7, alto: 9, recortar: true },
         // El lote a la vista (2026-12-02): es lo que el cortador busca en el panel de corte.
         { texto: `${f.lote ? `${f.lote} · ` : `Despacho ${f.numeroDespacho} · `}Rollo ${f.consecutivo}`, tamano: f.lote ? 7 : 6.5, negrita: Boolean(f.lote), alto: 8, recortar: true }
@@ -444,7 +446,12 @@ export async function despachosDeOrden(idOrdenCompra, { paraPanel = false } = {}
             pesoKg: numero(r.pesoKg),
             metros: r.metrajeCm === null ? null : Number(dec(r.metrajeCm).div(100).toFixed(2)),
             codigo: r.codigoProveedor,
-            valorKg: r.valorKg === null ? null : Number(r.valorKg)
+            valorKg: r.valorKg === null ? null : Number(r.valorKg),
+            // Devuelto al recibir: el proveedor ve cuándo y por qué; quién, solo el panel.
+            devuelto: r.devueltoEn ? {
+                en: r.devueltoEn, motivo: r.motivoDevolucion, decision: r.decisionProveedor, decididoEn: r.decididoEn,
+                ...(paraPanel ? { por: r.devueltoPor } : {})
+            } : null
         }))
     });
     const borrador = despachos.find(d => d.estado === 'borrador');
@@ -461,6 +468,7 @@ export async function despachosDeOrden(idOrdenCompra, { paraPanel = false } = {}
 export function totalesPorLinea(rollos) {
     const mapa = new Map();
     for (const r of rollos) {
+        if (r.devuelto) continue;   // devuelto: no es mercancía que llega
         const t = mapa.get(r.idLinea) || { rollos: 0, kg: dec(0), metros: dec(0), conMetros: 0 };
         t.rollos += 1;
         t.kg = t.kg.plus(r.pesoKg);
@@ -469,4 +477,160 @@ export function totalesPorLinea(rollos) {
     }
     for (const [k, t] of mapa) mapa.set(k, { rollos: t.rollos, kg: Number(t.kg.toFixed(3)), metros: Number(t.metros.toFixed(2)), conMetros: t.conMetros });
     return mapa;
+}
+
+// ── Devoluciones (2026-12-02) ───────────────────────────────────────────────────────────
+// Al recibir la orden, un rollo declarado puede devolverse con un motivo: no entra a bodega,
+// el proveedor lo ve en su portal y en un correo, y le vuelve el cupo para mandar otro del
+// mismo color (rollosEnviadosPorLinea no lo cuenta). Si no lo reemplaza, se descuenta de la
+// factura (devolucionesSinReemplazo). La validación de lo que llega del navegador es
+// validarDevoluciones (helpers/ordenesCompra.js, con la de la recepción).
+
+/**
+ * Marca como devueltos rollos declarados de una orden, dentro de la transacción del llamador.
+ * Update condicionado (no devuelto y de esta orden); si alguno cambió mientras tanto, 409.
+ */
+export async function devolverRollosDeclarados({ idOrdenCompra, devueltos, empleado, transaction, ahora = new Date(), enBodega = false }) {
+    if (!transaction) throw new Error('devolverRollosDeclarados: va dentro de una transacción');
+    let marcados = 0;
+    for (const { codigo, motivo } of devueltos) {
+        const [filas] = await db.query(`
+            UPDATE DESPACHOS_PROVEEDOR_ROLLOS r
+            JOIN DESPACHOS_PROVEEDOR d ON d.idDespacho = r.idDespacho AND d.idOrdenCompra = :idOrdenCompra AND d.estado = 'enviado'
+            SET r.devueltoEn = :ahora, r.motivoDevolucion = :motivo, r.devueltoPor = :por
+            WHERE r.codigoRollo = :codigo AND r.devueltoEn IS NULL
+              ${enBodega ? '' : 'AND NOT EXISTS (SELECT 1 FROM INSUMOS_ROLLOS i WHERE i.codigoRollo = r.codigoRollo)'}`,
+            { replacements: { idOrdenCompra, ahora, motivo, codigo, por: empleado?.nombre ?? null }, transaction });
+        // Un rollo de bodega que no venía en un despacho (se agregó al recibir) no tiene fila acá.
+        if (!filas?.affectedRows && !enBodega) throw errorPublico(`${codigo} cambió mientras tanto (ya se recibió o se devolvió): recarga la página.`, 409);
+        marcados += filas?.affectedRows ? 1 : 0;
+    }
+    return marcados;
+}
+
+/**
+ * El cortador devuelve rollos de un lote que ya están en bodega (panel de corte, 2026-12-02):
+ * salen del inventario (devolverRollosEnBodega), el proveedor los ve devueltos con su motivo y
+ * recupera el cupo para reemplazarlos; si la orden estaba recibida, vuelve a "confirmada" para
+ * que el portal le deje declarar el reemplazo. Dentro de la transacción del llamador.
+ * Devuelve [{ idOrdenCompra, devueltos: [{ codigo, idDetalleOrdenCompra, pesoKg, motivo }] }].
+ */
+export async function devolverRollosDeBodega({ lote, codigos, motivo, actor, usuario, empleado, transaction }) {
+    const rollos = await devolverRollosEnBodega({ lote, codigos, motivo, actor, transaction });
+    const ids = [...new Set(rollos.map(r => r.idDetalleOrdenCompra).filter(Boolean))];
+    const detalles = ids.length ? await DetallesOrdenCompra.findAll({ where: { idDetalleOrdenCompra: ids }, transaction }) : [];
+    const porOrden = new Map();
+    for (const r of rollos) {
+        const d = detalles.find(x => x.idDetalleOrdenCompra === r.idDetalleOrdenCompra);
+        if (!d) continue;   // un rollo sin compra (ajuste de entrada) no tiene proveedor a quién avisar
+        porOrden.set(d.idOrdenCompra, [...(porOrden.get(d.idOrdenCompra) || []), { ...r, motivo }]);
+    }
+    const salida = [];
+    for (const [idOrdenCompra, devueltos] of porOrden) {
+        await devolverRollosDeclarados({ idOrdenCompra, devueltos, empleado, transaction, enBodega: true });
+        const orden = await OrdenesCompra.findByPk(idOrdenCompra, { lock: transaction.LOCK.UPDATE, transaction });
+        const esperando = await devolucionesSinReemplazo(detalles.filter(d => d.idOrdenCompra === idOrdenCompra), transaction);
+        if (orden.estado === 'recibida' && esperando.size) await orden.update({ estado: 'confirmada' }, { transaction });
+        await registrarMovimientoOrden({
+            idOrdenCompra, accion: 'devolucion', usuario, empleado, transaction,
+            resumen: `Devolvió al proveedor desde el panel de corte — ${devueltos.map(d => d.codigo).join(', ')}: ${motivo}. Salió${devueltos.length === 1 ? '' : 'n'} de bodega; queda esperando el reemplazo del mismo color.`.slice(0, 1000)
+        });
+        salida.push({ idOrdenCompra, devueltos });
+    }
+    return salida;
+}
+
+/**
+ * Por línea pedida por rollos: cuántos rollos devueltos todavía no se reemplazan (los rollos
+ * válidos enviados no alcanzan lo pedido). Map idDetalleOrdenCompra → n. Una sola consulta.
+ */
+export async function devolucionesSinReemplazo(detalles, transaction) {
+    const porRollo = detalles.filter(d => rollosPedidos(d) !== null);
+    if (!porRollo.length) return new Map();
+    const filas = await db.query(`
+        SELECT r.idDetalleOrdenCompra id, SUM(r.devueltoEn IS NULL) validos,
+               SUM(r.devueltoEn IS NOT NULL AND (r.decisionProveedor IS NULL OR r.decisionProveedor = 'reponer')) devueltos
+        FROM DESPACHOS_PROVEEDOR_ROLLOS r JOIN DESPACHOS_PROVEEDOR d ON d.idDespacho = r.idDespacho AND d.estado = 'enviado'
+        WHERE r.idDetalleOrdenCompra IN (:ids) GROUP BY r.idDetalleOrdenCompra`,
+        { replacements: { ids: porRollo.map(d => d.idDetalleOrdenCompra) }, type: QueryTypes.SELECT, transaction });
+    const mapa = new Map();
+    for (const f of filas) {
+        const d = porRollo.find(x => x.idDetalleOrdenCompra === f.id);
+        const faltan = Math.min(Number(f.devueltos), Math.max(0, rollosPedidos(d) - Number(f.validos)));
+        if (faltan > 0) mapa.set(f.id, faltan);
+    }
+    return mapa;
+}
+
+// ── Lo que decide el proveedor con un rollo devuelto (2026-12-02) ─────────────────────────
+// En su portal, por cada rollo devuelto: "reponer" (lo reemplaza con otro del mismo color: ya
+// tiene el cupo) o "descontar" (no lo repone: la línea baja su cantidad y la orden su total).
+// "Reponer" se puede cambiar a "descontar" mientras no lo haya reemplazado; "descontar" es final.
+
+const DECISIONES_DEVOLUCION = ['reponer', 'descontar'];
+
+/** Cuánto baja la línea si se descuenta el rollo, en su unidad (null si no se puede descontar). */
+const cantidadADescontar = (detalle, pesoKg) =>
+    detalle.unidadCompra === 'rollo' ? dec(1) : detalle.unidadCompra === 'kg' && pesoKg !== null ? dec(pesoKg) : null;
+
+const numeroTexto = (d) => Number(d).toLocaleString('es-CO', { maximumFractionDigits: 3 });
+
+/**
+ * Registra la decisión del proveedor sobre un rollo devuelto, dentro de la transacción del
+ * llamador (la orden ya viene validada por el portal). El rollo se identifica como lo ve el
+ * portal: despacho + línea + consecutivo (el portal no conoce el código de bodega).
+ * Devuelve { decision, material, descuento (pesos o null), codigo }.
+ */
+export async function decidirDevolucion({ orden, despacho, idLinea, consecutivo, decision, razonSocial, transaction }) {
+    if (!transaction) throw new Error('decidirDevolucion: va dentro de una transacción');
+    if (!DECISIONES_DEVOLUCION.includes(decision)) throw errorPublico('Elige si repones el rollo o lo descontamos de la factura.', 422);
+    const rollo = await DespachoProveedorRollo.findOne({
+        where: { idDetalleOrdenCompra: Number(idLinea) || 0, consecutivo: Number(consecutivo) || 0 },
+        include: [{ model: DespachoProveedor, as: 'despacho', attributes: [], where: { idOrdenCompra: orden.idOrdenCompra, numero: Number(despacho) || 0, estado: 'enviado' } }],
+        lock: transaction.LOCK.UPDATE, transaction
+    });
+    if (!rollo || !rollo.devueltoEn) throw errorPublico('Ese rollo no está devuelto: recarga la página.', 409);
+    if (rollo.decisionProveedor === 'descontar') throw errorPublico('Ese rollo ya se descontó de la factura.', 409);
+    if (rollo.decisionProveedor === decision) return { decision, material: null, descuento: null, codigo: rollo.codigoRollo };
+
+    const detalle = await DetallesOrdenCompra.findByPk(rollo.idDetalleOrdenCompra, { lock: transaction.LOCK.UPDATE, transaction });
+    const antes = dec(detalle.cantidad);
+    let descuento = null;
+    if (decision === 'descontar') {
+        // Si ya mandó el reemplazo, no hay nada que descontar.
+        if (!(await devolucionesSinReemplazo([detalle], transaction)).get(detalle.idDetalleOrdenCompra)) {
+            throw errorPublico('Ya enviaste el reemplazo de este rollo: no hay nada que descontar.', 409);
+        }
+        const menos = cantidadADescontar(detalle, rollo.pesoKg);
+        if (!menos) throw errorPublico('Esta tela se pidió por metros: ese rollo solo se puede reponer. Escríbenos si necesitas otra cosa.', 422);
+        const resta = antes.minus(menos);
+        const nueva = resta.lt(0) ? dec(0) : resta;
+        const vu = detalle.valorUnitario === null ? null : Number(detalle.valorUnitario);
+        descuento = vu === null ? null : round2(antes.minus(nueva).times(vu).toNumber());
+        await detalle.update({ cantidad: a4(nueva), valorTotal: vu === null ? null : round2(nueva.times(vu).toNumber()) }, { transaction });
+        await actualizarTotalesOrden(orden, transaction);
+
+        // Sin nada más por llegar, una orden que ya se recibió vuelve a "recibida".
+        if (['enviada', 'confirmada', 'en_transito'].includes(orden.estado)) {
+            const detalles = await DetallesOrdenCompra.findAll({ where: { idOrdenCompra: orden.idOrdenCompra }, transaction });
+            const completa = detalles.some(d => dec(d.cantidadRecibida || 0).gt(0))
+                && detalles.every(d => dec(d.cantidadRecibida || 0).gte(dec(d.cantidad)))
+                && !(await devolucionesSinReemplazo(detalles, transaction)).size;
+            if (completa) await OrdenesCompra.update({ estado: 'recibida' }, { where: { idOrdenCompra: orden.idOrdenCompra }, transaction });
+        }
+    }
+    await rollo.update({ decisionProveedor: decision, decididoEn: new Date() }, { transaction });
+
+    const material = detalle.nombreMaterial;
+    await OrdenesCompraHistorial.create({
+        idOrdenCompra: orden.idOrdenCompra,
+        accion: 'devolucion',
+        resumen: cortar(decision === 'reponer'
+            ? `El proveedor va a reponer el rollo devuelto ${rollo.codigoRollo} (${material}) con otro del mismo color.`
+            : `El proveedor pidió descontar de la factura el rollo devuelto ${rollo.codigoRollo} (${material}): la línea pasa de ${numeroTexto(antes)} a ${numeroTexto(detalle.cantidad)}`
+                + (descuento !== null ? ` (menos $${money(descuento)}).` : '.'), 500),
+        idUsuario: null,
+        usuarioNombre: cortar(`Proveedor · ${razonSocial} (portal)`, 150)
+    }, { transaction });
+    return { decision, material, descuento, codigo: rollo.codigoRollo };
 }

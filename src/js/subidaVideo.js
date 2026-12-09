@@ -67,7 +67,7 @@ const subirPorPartes = (archivo, uploadURL, alProgreso) => new Promise((resolve,
  * @param {File} archivo
  * @param {{ uploadURL: string, modo: 'simple'|'tus', alProgreso?: (p: number) => void }} o
  */
-export function subirVideo(archivo, { uploadURL, modo, alProgreso = () => {} }) {
+function subirVideo(archivo, { uploadURL, modo, alProgreso = () => {} }) {
     return modo === 'tus' ? subirPorPartes(archivo, uploadURL, alProgreso) : subirSimple(archivo, uploadURL, alProgreso);
 }
 
@@ -76,7 +76,7 @@ export function subirVideo(archivo, { uploadURL, modo, alProgreso = () => {} }) 
  * la subida, así que se consulta cada 3 s; una consulta caída (red) se reintenta, no es error.
  * Lanza si el video quedó en 'error'.
  */
-export async function esperarVideoListo(urlBase, idVideo) {
+async function esperarVideoListo(urlBase, idVideo) {
     for (;;) {
         const r = await fetch(`${urlBase}/${idVideo}`).catch(() => null);
         if (r) {

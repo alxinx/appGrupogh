@@ -5,11 +5,13 @@ import {
     presentarPedidoProveedor, ESTADOS_PORTAL, canalPortal, avisarPortal
 } from '../helpers/portalProveedor.js';
 import {
-    LIMITES_DESPACHO, lineasDeclarables, guardarBorradorDespacho, enviarDespacho, despachosDeOrden, rollosEnviadosPorLinea
+    LIMITES_DESPACHO, lineasDeclarables, guardarBorradorDespacho, enviarDespacho, despachosDeOrden, rollosEnviadosPorLinea, decidirDevolucion
 } from '../helpers/despachosProveedor.js';
 import { plantillaDespacho, leerExcelDespacho } from '../helpers/excelDespacho.js';
 import { enviarCorreoDelEnlace, enviarDespachoRecibido } from '../helpers/mailPedidoProveedor.js';
 import { broadcast, abrirCanalSse } from '../helpers/sseManager.js';
+import { OrdenesCompra } from '../models/index.js';
+import { avisarPanelCorte } from '../helpers/tableroCorte.js';
 
 // Portal de pedidos de tela para proveedores (CLAUDE.md §6.3). Las reglas viven en
 // helpers/portalProveedor.js; acá solo se recibe, se valida la forma y se responde.
@@ -233,6 +235,8 @@ export async function enviarDespachoPortal(req, res) {
             proveedor: orden.proveedor.razonSocial, resumen: enviado.resumen
         });
     } catch (e) { console.error('portalProveedor(sse):', e.message); }
+    // Los lotes del despacho salen en "Por llegar" del panel de corte (nunca lanza).
+    avisarPanelCorte();
     try {
         const actualizada = await cargarPedidoProveedor(orden.idOrdenCompra);
         const despachos = await despachosDeOrden(orden.idOrdenCompra);
@@ -245,4 +249,33 @@ export async function enviarDespachoPortal(req, res) {
     } catch (e) { console.error('portalProveedor(correo despacho):', e.message); }
 
     return res.json({ success: true, mensaje: 'Recibimos tu despacho.', enviado, despacho: await datosDespacho(orden).catch(() => null) });
+}
+
+// POST /api/web/proveedores/pedido/devolucion — { despacho, idLinea, consecutivo, decision }.
+// Con un rollo que Grupo GH le devolvió, el proveedor elige: 'reponer' (lo reemplaza con otro
+// del mismo color) o 'descontar' (no lo repone: baja de la línea y del total de la orden).
+// Reglas en decidirDevolucion (helpers/despachosProveedor.js); la orden va bloqueada.
+export async function decidirDevolucionPortal(req, res) {
+    const orden = req.ordenPortal;
+    const { despacho, idLinea, consecutivo, decision } = req.body || {};
+    let r;
+    try {
+        r = await db.transaction(async (transaction) => {
+            const bloqueada = await OrdenesCompra.findByPk(orden.idOrdenCompra, { lock: transaction.LOCK.UPDATE, transaction });
+            return decidirDevolucion({ orden: bloqueada, despacho, idLinea, consecutivo, decision, razonSocial: orden.proveedor.razonSocial, transaction });
+        });
+    } catch (e) {
+        return responderError(res, e, 'devolucion', 'No pudimos guardar tu elección. Intenta de nuevo.');
+    }
+    // Avisos después del commit (CLAUDE.md §9): el panel ve la elección y la otra pestaña del
+    // proveedor se actualiza.
+    try {
+        broadcast('__ADMIN__', 'despacho_proveedor', { idOrdenCompra: orden.idOrdenCompra, numeroOrden: orden.numeroOrden, proveedor: orden.proveedor.razonSocial });
+    } catch (e) { console.error('portalProveedor(sse devolucion):', e.message); }
+    avisarPortal(orden.idOrdenCompra);
+
+    const mensaje = r.decision === 'reponer'
+        ? 'Listo: declara el rollo de reemplazo en tu próximo despacho.'
+        : `Listo: lo descontamos de la factura${r.descuento !== null ? ` ($${Number(r.descuento).toLocaleString('es-CO')})` : ''}.`;
+    return res.json({ success: true, mensaje, decision: r.decision, despacho: await datosDespacho(orden).catch(() => null) });
 }

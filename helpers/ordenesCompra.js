@@ -2,7 +2,7 @@ import { Op } from 'sequelize';
 import { Atributos, Material, Provedores, OrdenesCompra, DetallesOrdenCompra, OrdenesCompraHistorial } from '../models/index.js';
 import { round2 } from './formatMoney.js';
 import { cantidadValida, resolverContenido, dec } from './unidadesInsumo.js';
-import { esTelaPorRollo, ROLLOS_POR_LINEA_MAX, PESO_ROLLO_MAX_KG, pesoRolloDesdeTexto } from './rollosTela.js';
+import { esTelaPorRollo, ROLLOS_POR_LINEA_MAX, PESO_ROLLO_MAX_KG, pesoRolloDesdeTexto, leerMotivoRollo, MOTIVO_ROLLO_MIN, MOTIVO_ROLLO_MAX } from './rollosTela.js';
 import { presentarMaterial, UNIDADES_COMPRA, seDeclaraEnPortal } from './insumos.js';
 import { materialesConColor } from './inventarioInsumos.js';
 
@@ -104,7 +104,7 @@ export const materialesDisponibles = async () => {
  * compraron o están en inventario con color (materialesConColor). `materiales` trae
  * idMaterial, tipo y unidadConsumo. Una sola consulta para todos.
  */
-export async function materialesQuePidenColor(materiales, { transaction } = {}) {
+async function materialesQuePidenColor(materiales, { transaction } = {}) {
     const conColor = await materialesConColor(materiales.map(m => m.idMaterial), { transaction });
     return new Set(materiales.filter(m => esTelaPorRollo(m) || conColor.has(m.idMaterial)).map(m => m.idMaterial));
 }
@@ -168,7 +168,7 @@ export async function revisarLineasOrden({ nuevas, existentes = [] }) {
 // los formatea mientras se escribe) — los dos se parsean igual, de ahí un solo helper. No
 // es montoPositivo/montoNoNegativo de helpers/helpers.js porque ésos viven en el dominio de
 // pesos colombianos; acá cantidad también pasa por el mismo parseo aunque no sea dinero.
-export const enteroPositivo = (valorCrudo) => {
+const enteroPositivo = (valorCrudo) => {
     const texto = String(valorCrudo ?? '').trim();
     if (texto.startsWith('-')) return null;
     const limpio = texto.replace(/[^0-9]/g, '');
@@ -513,6 +513,29 @@ const rollosQueLlegan = (cuerpo, declarados) => {
     return { rollos };
 };
 
+/**
+ * Devolver rollos al recibir (2026-12-02, helpers/despachosProveedor.js devolverRollosDeclarados).
+ * Valida las devoluciones de una línea: [{ codigo, motivo }] contra los rollos declarados que
+ * todavía no entraron (`declarados`: [{ codigo }]). Devuelve { devueltos } o { error }.
+ */
+function validarDevoluciones(cuerpo, declarados) {
+    if (cuerpo === undefined || cuerpo === null) return { devueltos: [] };
+    if (!Array.isArray(cuerpo)) return { error: 'las devoluciones no son válidas: recarga la página.' };
+    const validos = new Set(declarados.map(d => d.codigo));
+    const vistos = new Set();
+    const devueltos = [];
+    for (const d of cuerpo) {
+        const codigo = String(d?.codigo ?? '').trim().slice(0, 20);
+        if (!validos.has(codigo)) return { error: `el rollo ${codigo || '?'} no está en lo que declaró el proveedor o ya entró: recarga la página.` };
+        if (vistos.has(codigo)) return { error: `${codigo} se devuelve dos veces.` };
+        vistos.add(codigo);
+        const motivo = leerMotivoRollo(d?.motivo);
+        if (!motivo) return { error: `escribe por qué se devuelve ${codigo} (entre ${MOTIVO_ROLLO_MIN} y ${MOTIVO_ROLLO_MAX} caracteres).` };
+        devueltos.push({ codigo, motivo });
+    }
+    return { devueltos };
+}
+
 // Recepción de una orden = entrada al inventario de insumos (PLAN_COSTEO_PRODUCCION.md §2).
 // Es ACUMULATIVA: cada recepción dice cuánto llega AHORA de cada línea, se suma a lo ya
 // recibido y entra como su propia capa de inventario (con su costo). Corregir hacia abajo
@@ -529,6 +552,8 @@ const rollosQueLlegan = (cuerpo, declarados) => {
 // interruptor (sus kilos los pone el despacho, nunca el navegador) y [{ pesoKg }] por cada
 // uno que no venía en el despacho. `declarados`: Map idDetalle → [{ codigo, pesoKg }], los
 // rollos declarados de esa línea que todavía no entraron (codigosReservados).
+// En esas líneas puede llegar además `devueltos`: [{ codigo, motivo }], rollos declarados que
+// se devuelven al proveedor (no entran). Una línea puede traer solo devoluciones.
 export const validarRecepcionOrden = (body = {}, detalles = [], declarados = new Map()) => {
     const porId = new Map(detalles.map(d => [d.idDetalleOrdenCompra, d]));
     const vistas = new Set();
@@ -536,11 +561,22 @@ export const validarRecepcionOrden = (body = {}, detalles = [], declarados = new
 
     const lineas = [];
     const errores = [];
+    const devueltos = [];
     for (const l of cuerpoLineas) {
         const id = parseInt(l?.idDetalleOrdenCompra, 10);
         const detalle = porId.get(id);
         if (!detalle || vistas.has(id)) continue;
         vistas.add(id);
+
+        // Rollos que se devuelven al proveedor (solo de una tela pedida por rollo).
+        const porRollo = detalle.unidadCompra === 'rollo' && esTelaPorRollo(detalle.material);
+        const dev = porRollo ? validarDevoluciones(l?.devueltos, declarados.get(id) || []) : { devueltos: [] };
+        if (dev.error) {
+            errores.push({ idDetalleOrdenCompra: id, mensaje: `${detalle.nombreMaterial}: ${dev.error}` });
+            continue;
+        }
+        const devueltosLinea = new Set(dev.devueltos.map(d => d.codigo));
+        devueltos.push(...dev.devueltos.map(d => ({ ...d, idDetalleOrdenCompra: id })));
 
         const llega = cantidadValida(l?.cantidadLlega, { permitirCero: true });
         if (!llega) {
@@ -568,6 +604,11 @@ export const validarRecepcionOrden = (body = {}, detalles = [], declarados = new
                 errores.push({ idDetalleOrdenCompra: id, mensaje: `${detalle.nombreMaterial}: ${r.error}` });
                 continue;
             }
+            const ambos = r.rollos.find(x => x.codigo && devueltosLinea.has(x.codigo));
+            if (ambos) {
+                errores.push({ idDetalleOrdenCompra: id, mensaje: `${detalle.nombreMaterial}: ${ambos.codigo} no puede llegar y devolverse a la vez.` });
+                continue;
+            }
             if (!llega.eq(r.rollos.length)) {
                 errores.push({ idDetalleOrdenCompra: id, mensaje: `${detalle.nombreMaterial}: llegan ${r.rollos.length} rollo(s) confirmados, no ${llega.toString()}.` });
                 continue;
@@ -585,9 +626,9 @@ export const validarRecepcionOrden = (body = {}, detalles = [], declarados = new
         else lineas.push({ detalle, llega, contenido: r.contenido, fijo: r.fijo, valorUnitario });
     }
 
-    if (!errores.length && !lineas.length) errores.push({ mensaje: 'Escribe cuánto llegó de al menos un insumo.' });
+    if (!errores.length && !lineas.length && !devueltos.length) errores.push({ mensaje: 'Escribe cuánto llegó de al menos un insumo.' });
     if (errores.length) return { errores };
-    return { datos: { lineas } };
+    return { datos: { lineas, devueltos } };
 };
 
 // ── Bitácora de movimientos (ORDENES_COMPRA_HISTORIAL) ──────────────────────────────────

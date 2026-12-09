@@ -21,7 +21,7 @@ import { validarImagen, aWebp, detectarTipoReal } from './imagenSegura.js';
 // de nada: los dos los controla quien sube. Lo único que cuenta es el contenido.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const MAX_VOUCHER_BYTES = 5 * 1024 * 1024;
+const MAX_VOUCHER_BYTES = 5 * 1024 * 1024;
 
 // Un PDF empieza con "%PDF-" seguido de la versión. Es la firma completa que exige la
 // especificación; no alcanza con "%PDF" suelto.

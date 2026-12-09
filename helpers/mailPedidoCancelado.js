@@ -14,7 +14,7 @@ import { escaparHtml } from '../src/js/escaparHtml.js';
 
 const fechaHora = (f) => `${fmtFechaCorta(f)} · ${fmtHora(f)}`;
 
-export function construirHtmlPedidoCancelado(datos) {
+function construirHtmlPedidoCancelado(datos) {
     const { nombreCliente, numeroPedido, fechaPedido, fechaCancelacion, total, razones, items = [] } = datos;
     const listaRazones = (Array.isArray(razones) ? razones : [razones]).filter(Boolean);
     const totalPedido = total ?? items.reduce((s, it) => s + Number(it.subTotal || 0), 0);

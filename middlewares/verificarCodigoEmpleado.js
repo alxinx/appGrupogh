@@ -1,5 +1,6 @@
 import { Empleados } from '../models/index.js';
 import { OPCIONES_COOKIE_SESION } from '../helpers/genToken.js';
+import { EMPLEADO_AUTORIZA } from '../helpers/empleados.js';
 
 // Contador en memoria: userId → { count, primeraFalla (timestamp) }
 const _intentos  = new Map();
@@ -35,7 +36,7 @@ const verificarCodigoEmpleado = async (req, res, next) => {
 
     try {
         const empleado = await Empleados.findOne({
-            where: { codigoEmpleado: codigo, idPuntoDeVenta: idPdv },
+            where: { codigoEmpleado: codigo, idPuntoDeVenta: idPdv, ...EMPLEADO_AUTORIZA },
             attributes: ['idEmpleado', 'idUsuario', 'PrimerNombre', 'PrimerApellido', 'codigoEmpleado']
         });
 

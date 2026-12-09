@@ -1,12 +1,20 @@
 import { QueryTypes } from 'sequelize';
 import db from '../config/bd.js';
 import { broadcast } from './sseManager.js';
+import { adelantoMarcado, estadoVisible, ETIQUETA_ESTADO_ROLLO } from './rollosTela.js';
+import { sumaPrendas } from './ordenesCorte.js';
+import { etiquetaTalla } from './ordenesProduccion.js';
 
 // Panel de corte y tendido (operador.grupogh.co, app de React frontend/src/apps/operador;
 // diseño y reglas decididos con el dueño el 2026-12-01):
 //   - Lotes pendientes de medir y tender: rollos sin tender, agrupados por lote (la tela +
 //     color de una recepción, INSUMOS_ROLLOS.lote).
 //   - Lotes extendidos en mesa: rollos tendidos (en reposo o ya listos), por lote y mesa.
+//   - Por llegar (2026-12-02): lotes que un proveedor ya despachó (despacho enviado en su
+//     portal) y que todavía no se reciben en bodega.
+//   - Órdenes de corte (2026-12-02): las que esperan cortarse (borrador) y las cortadas en los
+//     últimos DIAS_CORTADAS días, con su trazo, referencias, prendas por talla y rollos.
+//     Solo lectura: el corte se registra en el panel (admin/procesos/cortes).
 //   - De las mesas (MESAS_CORTE), solo el nombre de la de un lote tendido en una (el panel ya
 //     no elige mesa desde el 2026-12-02).
 //
@@ -39,18 +47,220 @@ const nombreCorto = (nombre) => {
     return primero ? `${primero}${segundo ? ` ${segundo[0]}.` : ''}` : null;
 };
 
+/**
+ * "Finalizado manualmente por Diego P., 5 h 20 min antes de lo recomendado" (2026-12-02): solo
+ * si se adelantó más que el margen (MARGEN_ADELANTO_MIN). Del empleado, nombre e inicial.
+ */
+const finalizadoManual = (r) => {
+    const ms = r.finalizadoPor ? adelantoMarcado(r.listoProgramado, r.listoDesde) : null;
+    return ms ? { por: nombreCorto(r.finalizadoPor), antesMin: Math.round(ms / 60000) } : null;
+};
+
+// Estados de una orden que todavía espera mercancía (las mismas en que el portal del proveedor
+// sirve el pedido). Recibida o cancelada ya no espera nada.
+const ORDEN_ESPERA = ['enviada', 'confirmada', 'en_transito'];
+
+/**
+ * Lotes por llegar: rollos de despachos enviados por el proveedor cuyo código todavía no está
+ * en bodega (INSUMOS_ROLLOS), agrupados por lote. Lo que declaró el proveedor (kilos), no lo
+ * medido: el rollo se confirma al recibir la orden.
+ */
+async function lotesPorLlegar() {
+    const filas = await db.query(`
+        SELECT COALESCE(r.lote, r.codigoRollo) lote, r.codigoRollo codigo, r.pesoKg,
+               d.numero despacho, d.enviadoEn, o.numeroOrden, o.fechaEntregaEstimada, p.razonSocial proveedor,
+               mat.nombre tela, a.valor color, a.codigo1 colorHex
+        FROM DESPACHOS_PROVEEDOR_ROLLOS r
+        JOIN DESPACHOS_PROVEEDOR d ON d.idDespacho = r.idDespacho AND d.estado = 'enviado'
+        JOIN ORDENES_COMPRA o ON o.idOrdenCompra = d.idOrdenCompra AND o.estado IN (:estados)
+        JOIN DETALLES_ORDEN_COMPRA det ON det.idDetalleOrdenCompra = r.idDetalleOrdenCompra
+        JOIN MATERIAL mat ON mat.idMaterial = det.idMaterial
+        LEFT JOIN ATRIBUTOS a ON a.idAtributo = det.idAtributoColor
+        LEFT JOIN PROVEDORES p ON p.idProveedor = o.idProveedor
+        WHERE r.codigoRollo IS NOT NULL AND r.devueltoEn IS NULL
+          AND NOT EXISTS (SELECT 1 FROM INSUMOS_ROLLOS i WHERE i.codigoRollo = r.codigoRollo)
+        ORDER BY d.enviadoEn, r.idRolloDeclarado`, { replacements: { estados: ORDEN_ESPERA }, type: QueryTypes.SELECT });
+
+    const lotes = new Map();
+    for (const f of filas) {
+        const g = lotes.get(f.lote) || {
+            lote: f.lote, tela: f.tela, color: f.color, colorHex: hexValido(f.colorHex), orden: f.numeroOrden, proveedor: f.proveedor,
+            despacho: f.despacho, enviadoEn: iso(f.enviadoEn), fechaEstimada: diaIso(f.fechaEntregaEstimada),
+            kg: 0, rollos: []
+        };
+        g.kg += n(f.pesoKg);
+        g.rollos.push({ codigo: f.codigo, kg: n(f.pesoKg) });
+        lotes.set(f.lote, g);
+    }
+    return [...lotes.values()].map(g => ({ ...g, kg: Number(g.kg.toFixed(3)) }));
+}
+
+// Cortadas que se siguen mostrando, para que el cortador vea lo que acaba de salir.
+const DIAS_CORTADAS = 7;
+const MAX_CORTADAS = 30;
+/** Desde cuándo se muestran las órdenes cortadas: hace DIAS_CORTADAS días. */
+export const inicioCortadas = (ahora) => new Date(ahora.getTime() - DIAS_CORTADAS * 86_400_000);
+
+/**
+ * Órdenes de corte para el operador: por cortar (todas) y cortadas hace poco. Tres consultas
+ * fijas (cortes, referencias, rollos). Sin ids, costos ni la ruta del trazo: el corte se
+ * nombra por su número (CT-N) y el rollo por su código.
+ */
+async function ordenesDeCorte(ahora) {
+    const desde = inicioCortadas(ahora);
+    const cortes = await db.query(`
+        (SELECT c.idOrdenCorte, c.numeroCorte, c.estado, c.largoCm, c.anchoCm, c.fechaRequerida, c.notas, c.createdAt, c.cortadaEn, m.nombre tela
+         FROM ORDENES_CORTE c JOIN MATERIAL m ON m.idMaterial = c.idMaterial
+         WHERE c.deletedAt IS NULL AND c.estado = 'borrador')
+        UNION ALL
+        (SELECT c.idOrdenCorte, c.numeroCorte, c.estado, c.largoCm, c.anchoCm, c.fechaRequerida, c.notas, c.createdAt, c.cortadaEn, m.nombre tela
+         FROM ORDENES_CORTE c JOIN MATERIAL m ON m.idMaterial = c.idMaterial
+         WHERE c.deletedAt IS NULL AND c.estado = 'cortada' AND c.cortadaEn >= :desde
+         ORDER BY c.cortadaEn DESC, c.idOrdenCorte LIMIT :max)`,
+    { replacements: { desde, max: MAX_CORTADAS }, type: QueryTypes.SELECT });
+    if (!cortes.length) return [];
+
+    const ids = cortes.map(c => c.idOrdenCorte);
+    const [refs, rollos] = await Promise.all([
+        db.query(`SELECT idOrdenCorte, estilo, prendasPorCapa FROM ORDENES_CORTE_REFERENCIAS
+                  WHERE idOrdenCorte IN (:ids) ORDER BY orden`, { replacements: { ids }, type: QueryTypes.SELECT }),
+        db.query(`SELECT oc.idOrdenCorte, oc.capas, oc.cmUsados, r.codigoRollo codigo, COALESCE(r.lote, r.codigoRollo) lote,
+                         r.estado, r.listoDesde, r.anchoCm, a.valor color, a.codigo1 colorHex
+                  FROM ORDENES_CORTE_ROLLOS oc
+                  JOIN INSUMOS_ROLLOS r ON r.idRollo = oc.idRollo
+                  LEFT JOIN ATRIBUTOS a ON a.idAtributo = oc.idAtributoColor
+                  WHERE oc.idOrdenCorte IN (:ids) ORDER BY oc.idDetalle`, { replacements: { ids }, type: QueryTypes.SELECT })
+    ]);
+    const agrupar = (filas) => filas.reduce((m, f) => m.set(f.idOrdenCorte, [...(m.get(f.idOrdenCorte) || []), f]), new Map());
+    const refsDe = agrupar(refs);
+    const rollosDe = agrupar(rollos);
+    const json = (v) => (typeof v === 'string' ? JSON.parse(v) : v) || {};
+
+    // Por cortar primero, la que se necesita antes arriba; después las cortadas, la última arriba.
+    const clave = (c) => (c.estado === 'borrador' ? `0${diaIso(c.fechaRequerida)}${iso(c.createdAt)}` : `1${-new Date(c.cortadaEn).getTime()}`);
+    cortes.sort((a, b) => clave(a).localeCompare(clave(b)));
+    return cortes.map(c => {
+        const susRollos = rollosDe.get(c.idOrdenCorte) || [];
+        const capas = susRollos.reduce((s, r) => s + n(r.capas), 0);
+        const referencias = (refsDe.get(c.idOrdenCorte) || []).map(r => {
+            const porTalla = json(r.prendasPorCapa);
+            return {
+                estilo: r.estilo,
+                prendas: sumaPrendas(porTalla) * capas,
+                // Prendas por talla del corte entero (por capa × capas).
+                tallas: Object.entries(porTalla).filter(([, x]) => n(x) > 0).map(([t, x]) => ({ talla: etiquetaTalla(t), prendas: n(x) * capas }))
+            };
+        });
+        return {
+            numero: c.numeroCorte, estado: c.estado, tela: c.tela,
+            largoM: m2(c.largoCm), anchoM: m2(c.anchoCm), fechaRequerida: diaIso(c.fechaRequerida),
+            notas: c.notas || null, creadaEn: iso(c.createdAt), cortadaEn: iso(c.cortadaEn),
+            capas, prendas: referencias.reduce((s, r) => s + r.prendas, 0), referencias,
+            // Cada rollo con sus capas y los metros que gasta, y si ya está listo para cortar.
+            rollos: susRollos.map(r => {
+                const visible = estadoVisible(r, ahora);
+                return {
+                    codigo: r.codigo, lote: r.lote, color: r.color, colorHex: hexValido(r.colorHex), capas: n(r.capas),
+                    anchoM: r.anchoCm === null ? null : m2(r.anchoCm),   // el medido al tender (null = sin medir)
+                    metros: m2(r.cmUsados), estado: ETIQUETA_ESTADO_ROLLO[visible] || visible, listo: visible === 'listo'
+                };
+            })
+        };
+    });
+}
+
+/** Un DATEONLY como 'AAAA-MM-DD' (el driver puede darlo como texto o como fecha). */
+export const diaIso = (d) => (!d ? null : d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
+const hexValido = (h) => (/^#[0-9a-f]{3,8}$/i.test(h || '') ? h : null);
+
+/** Lo común de un lote, pendiente o extendido. */
+const baseLote = (r) => ({
+    lote: r.lote, tela: r.tela, color: r.color, colorHex: hexValido(r.colorHex),
+    orden: r.numeroOrden, proveedor: r.proveedor
+});
+
+/**
+ * Lotes pendientes de medir y reposar: los rollos sin tender, un grupo por lote, con sus kilos,
+ * cuándo se confirmó (el rollo más viejo) y cuántos faltan por medir. Pura: recibe las filas
+ * de la consulta del tablero, que vienen por createdAt, así que el primero de cada lote es el
+ * más viejo.
+ */
+export function agruparPendientes(rollos) {
+    const pendientes = new Map();
+    for (const r of rollos.filter(f => f.estado === 'sin_tender')) {
+        // reposoHoras: las recomendadas de la tela; el modal las propone y se pueden cambiar.
+        const g = pendientes.get(r.lote) || { ...baseLote(r), confirmado: r.createdAt, kg: 0, reposoHoras: n(r.reposoHoras), rollos: [] };
+        g.kg += n(r.pesoKg);
+        g.rollos.push({ codigo: r.codigo, kg: r.pesoKg === null ? null : n(r.pesoKg), metros: r.cm === null ? null : m2(r.cm) });
+        pendientes.set(r.lote, g);
+    }
+    return [...pendientes.values()].map(g => ({
+        ...g, kg: Number(g.kg.toFixed(3)), confirmado: iso(g.confirmado),
+        sinMedir: g.rollos.filter(r => r.metros === null).length
+    }));
+}
+
+/** El rango de ancho de un lote: el rollo más angosto y el más ancho (cada rollo mide distinto). */
+function sumarAncho(g, anchoCm) {
+    if (anchoCm === null) return;
+    const a = m2(anchoCm);
+    g.anchoMinM = g.anchoMinM === null ? a : Math.min(g.anchoMinM, a);
+    g.anchoMaxM = g.anchoMaxM === null ? a : Math.max(g.anchoMaxM, a);
+}
+
+/** Del que queda listo primero al último; a la misma hora, por código (R-9 antes que R-10). */
+const porListo = (a, b) => String(a.listoDesde).localeCompare(String(b.listoDesde)) || a.codigo.localeCompare(b.codigo, 'es', { numeric: true });
+
+/**
+ * Lotes en reposo: los rollos tendidos, un grupo por lote + mesa (un lote puede tenderse en
+ * partes), con el rango de ancho, kilos, metros y cada rollo con cuándo queda listo. El lote
+ * está tendido desde su primer rollo y listo con el último; el que queda listo primero, arriba.
+ * Pura: recibe las filas de la consulta y el nombre de cada mesa.
+ */
+export function agruparExtendidos(rollos, nombreMesa) {
+    const extendidos = new Map();
+    for (const r of rollos.filter(f => f.estado !== 'sin_tender')) {
+        const clave = `${r.lote}|${r.idMesa}`;
+        const g = extendidos.get(clave) || {
+            ...baseLote(r), mesa: nombreMesa.get(r.idMesa) ?? null, tendidoEn: r.tendidoEn, listoDesde: r.listoDesde,
+            reposoHoras: n(r.reposoHoras), rollos: [], kg: 0, metros: 0, anchoMinM: null, anchoMaxM: null, responsable: nombreCorto(r.responsable)
+        };
+        sumarAncho(g, r.anchoCm);
+        if (r.tendidoEn && (!g.tendidoEn || r.tendidoEn < g.tendidoEn)) g.tendidoEn = r.tendidoEn;
+        if (r.listoDesde && (!g.listoDesde || r.listoDesde > g.listoDesde)) g.listoDesde = r.listoDesde;
+        // Cada rollo con su ancho, kilos, metros (null sin medir) y cuándo queda listo: el
+        // panel muestra cuánto le falta a cada uno (2026-12-02).
+        g.rollos.push({
+            codigo: r.codigo, anchoM: r.anchoCm === null ? null : m2(r.anchoCm), kg: r.pesoKg === null ? null : n(r.pesoKg),
+            metros: r.cm === null ? null : m2(r.cm), tendidoEn: iso(r.tendidoEn), listoDesde: iso(r.listoDesde),
+            finalizadoManual: finalizadoManual(r)
+        });
+        g.kg += n(r.pesoKg);
+        g.metros += m2(r.cm);
+        extendidos.set(clave, g);
+    }
+    return [...extendidos.values()]
+        .map(g => ({ ...g, kg: Number(g.kg.toFixed(3)), metros: Number(g.metros.toFixed(2)), tendidoEn: iso(g.tendidoEn), listoDesde: iso(g.listoDesde), rollos: g.rollos.sort(porListo) }))
+        .sort((a, b) => String(a.listoDesde).localeCompare(String(b.listoDesde)));
+}
+
 export async function tableroCorte() {
-    const [mesas, rollos] = await Promise.all([
+    const ahora = new Date();
+    const [mesas, rollos, porLlegar, cortes] = await Promise.all([
         db.query('SELECT m.idMesa, m.nombre FROM MESAS_CORTE m', { type: QueryTypes.SELECT }),
         // Los rollos en bodega (sin tender o tendidos), con su tela, color, orden y proveedor.
         // El responsable del tendido es el último "tendido" de la bitácora del rollo.
         db.query(`
             SELECT r.codigoRollo codigo, COALESCE(r.lote, r.codigoRollo) lote, r.estado, r.idMesa,
-                   r.metrajeActualCm cm, r.pesoKg, r.anchoCm, r.createdAt, r.tendidoEn, r.listoDesde,
+                   r.metrajeActualCm cm, r.pesoKg, r.anchoCm, r.createdAt, r.tendidoEn, r.listoDesde, r.listoProgramado,
                    mat.nombre tela, mat.reposoHoras, a.valor color, a.codigo1 colorHex,
                    o.numeroOrden, p.razonSocial proveedor,
                    (SELECT e.nombreUsuario FROM INSUMOS_ROLLOS_ESTADOS e
-                     WHERE e.idRollo = r.idRollo AND e.accion = 'tendido' ORDER BY e.idRegistro DESC LIMIT 1) responsable
+                     WHERE e.idRollo = r.idRollo AND e.accion = 'tendido' ORDER BY e.idRegistro DESC LIMIT 1) responsable,
+                   -- Quién finalizó el extendido antes de tiempo (el empleado del código), en este tendido.
+                   (SELECT COALESCE(e.nombreEmpleado, e.nombreUsuario) FROM INSUMOS_ROLLOS_ESTADOS e
+                     WHERE e.idRollo = r.idRollo AND e.accion = 'listo_adelantado' AND e.createdAt >= r.tendidoEn
+                     ORDER BY e.idRegistro DESC LIMIT 1) finalizadoPor
             FROM INSUMOS_ROLLOS r
             JOIN MATERIAL mat ON mat.idMaterial = r.idMaterial
             LEFT JOIN ATRIBUTOS a ON a.idAtributo = r.idAtributoColor
@@ -59,69 +269,20 @@ export async function tableroCorte() {
             LEFT JOIN ORDENES_COMPRA o ON o.idOrdenCompra = d.idOrdenCompra
             LEFT JOIN PROVEDORES p ON p.idProveedor = o.idProveedor
             WHERE r.estado IN ('sin_tender', 'tendido')
-            ORDER BY r.createdAt, r.codigoRollo`, { type: QueryTypes.SELECT })
+            ORDER BY r.createdAt, r.codigoRollo`, { type: QueryTypes.SELECT }),
+        lotesPorLlegar(),
+        ordenesDeCorte(ahora)
     ]);
 
     const nombreMesa = new Map(mesas.map(m => [m.idMesa, m.nombre]));
-    const base = (r) => ({
-        lote: r.lote, tela: r.tela, color: r.color, colorHex: /^#[0-9a-f]{3,8}$/i.test(r.colorHex || '') ? r.colorHex : null,
-        orden: r.numeroOrden, proveedor: r.proveedor
-    });
-
-    // Pendientes: un grupo por lote.
-    const pendientes = new Map();
-    // Extendidos: un grupo por lote + mesa (un lote puede tenderse en partes).
-    const extendidos = new Map();
-    for (const r of rollos) {
-        if (r.estado === 'sin_tender') {
-            // reposoHoras: las recomendadas de la tela; el modal las propone y se pueden cambiar.
-            const g = pendientes.get(r.lote) || { ...base(r), confirmado: r.createdAt, kg: 0, reposoHoras: n(r.reposoHoras), rollos: [] };
-            if (r.createdAt < g.confirmado) g.confirmado = r.createdAt;
-            g.kg += n(r.pesoKg);
-            g.rollos.push({ codigo: r.codigo, kg: r.pesoKg === null ? null : n(r.pesoKg), metros: r.cm === null ? null : m2(r.cm) });
-            pendientes.set(r.lote, g);
-        } else {
-            const clave = `${r.lote}|${r.idMesa ?? ''}`;
-            const g = extendidos.get(clave) || {
-                ...base(r), mesa: nombreMesa.get(r.idMesa) ?? null, tendidoEn: r.tendidoEn, listoDesde: r.listoDesde,
-                reposoHoras: n(r.reposoHoras), rollos: [], kg: 0, metros: 0, anchoMinM: null, anchoMaxM: null, responsable: nombreCorto(r.responsable)
-            };
-            // Cada rollo tiene su ancho: el lote muestra el rango (el más angosto y el más ancho).
-            if (r.anchoCm !== null) {
-                const a = m2(r.anchoCm);
-                g.anchoMinM = g.anchoMinM === null ? a : Math.min(g.anchoMinM, a);
-                g.anchoMaxM = g.anchoMaxM === null ? a : Math.max(g.anchoMaxM, a);
-            }
-            // El lote está listo cuando lo está su último rollo; tendido desde el primero.
-            if (r.tendidoEn && (!g.tendidoEn || r.tendidoEn < g.tendidoEn)) g.tendidoEn = r.tendidoEn;
-            if (r.listoDesde && (!g.listoDesde || r.listoDesde > g.listoDesde)) g.listoDesde = r.listoDesde;
-            // Cada rollo con su ancho, kilos, metros (null sin medir) y cuándo queda listo: el
-            // panel muestra cuánto le falta a cada uno (2026-12-02).
-            g.rollos.push({
-                codigo: r.codigo, anchoM: r.anchoCm === null ? null : m2(r.anchoCm), kg: r.pesoKg === null ? null : n(r.pesoKg),
-                metros: r.cm === null ? null : m2(r.cm), tendidoEn: iso(r.tendidoEn), listoDesde: iso(r.listoDesde)
-            });
-            g.kg += n(r.pesoKg);
-            g.metros += m2(r.cm);
-            extendidos.set(clave, g);
-        }
-    }
-
-    const listaPendientes = [...pendientes.values()].map(g => ({
-        ...g, kg: Number(g.kg.toFixed(3)), confirmado: iso(g.confirmado),
-        sinMedir: g.rollos.filter(r => r.metros === null).length
-    }));
-    const listaExtendidos = [...extendidos.values()]
-        .map(g => ({ ...g, kg: Number(g.kg.toFixed(3)), metros: Number(g.metros.toFixed(2)), tendidoEn: iso(g.tendidoEn), listoDesde: iso(g.listoDesde),
-            rollos: g.rollos.sort((a, b) => String(a.listoDesde).localeCompare(String(b.listoDesde)) || a.codigo.localeCompare(b.codigo, 'es', { numeric: true })) }))
-        // El que queda listo primero, arriba.
-        .sort((a, b) => String(a.listoDesde).localeCompare(String(b.listoDesde)));
 
     // Las mesas no van al navegador (2026-12-02: el panel ya no las elige); el nombre de la
     // mesa de un lote tendido sí, si se tendió en una.
     return {
-        ahora: new Date().toISOString(),
-        pendientes: listaPendientes,
-        extendidos: listaExtendidos
+        ahora: ahora.toISOString(),
+        pendientes: agruparPendientes(rollos),
+        extendidos: agruparExtendidos(rollos, nombreMesa),
+        porLlegar,
+        cortes
     };
 }

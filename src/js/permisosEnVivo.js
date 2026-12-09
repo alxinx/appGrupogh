@@ -26,24 +26,11 @@ import { sellar, desellar } from './cristalBloqueo.js';
 //
 // El servidor ya pinta el cristal si corresponde (components/cristalBloqueo.pug): esto se
 // encarga de los cambios POSTERIORES. No hay que llamar a nada — con el atributo alcanza.
-//
-// Para reaccionar a algo que no sea sellar una tarjeta, `alCambiarPermisos(fn)` avisa en
-// cada cambio, igual que `alCambiarCuadre` en el POS.
 
 const ATRIBUTO = 'data-requiere-permiso';
 const ID_CRISTAL = 'cristal-sin-permiso';
 
 let permisos = null;          // Set de "Recurso:ACCION", o null mientras no llegó nada
-const oyentes = [];
-
-/** ¿El usuario tiene este permiso? Con `Recurso:ACCION`, tal cual el atributo. */
-export const puede = (llave) => !permisos || permisos.has(llave);
-
-/** Se ejecuta en cada cambio de permisos. Devuelve una función para darse de baja. */
-export function alCambiarPermisos(fn) {
-    oyentes.push(fn);
-    return () => { const i = oyentes.indexOf(fn); if (i >= 0) oyentes.splice(i, 1); };
-}
 
 /**
  * Revisa cada elemento que declara un permiso y lo sella o lo libera.
@@ -84,7 +71,6 @@ function alLlegarCambio(e) {
         if (!Array.isArray(datos.permisos)) return;
         permisos = new Set(datos.permisos);
         aplicar();
-        oyentes.forEach((fn) => { try { fn(permisos); } catch (err) { console.error('permisos:', err); } });
     } catch (err) {
         console.error('permissions_update:', err);
     }

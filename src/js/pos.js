@@ -2614,7 +2614,7 @@ import { cristalBloqueo } from './cristalBloqueo.js';
                 return;
             }
             try {
-                const r    = await fetch(`/store/json/personal/codigo/${encodeURIComponent(codigo.trim())}`);
+                const r    = await fetch(`/store/json/personal/validar/${encodeURIComponent(codigo.trim())}`);
                 const data = await r.json();
                 if (data.success) {
                     empleadoActual = { idEmpleado: data.idEmpleado, nombre: data.nombre };

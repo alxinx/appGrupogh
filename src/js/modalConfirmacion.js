@@ -10,7 +10,7 @@ import { escaparHtml as esc } from './escaparHtml.js';
 // mal tipeado no rompe nada visible al escribirlo, simplemente deja esa ventana con el
 // aspecto por defecto de la librería.
 
-export const CONFIRMACION_BASE = {
+const CONFIRMACION_BASE = {
     buttonsStyling: false,
     // Cancelar a la izquierda, la acción al final: el mismo orden que la fila de botones
     // del panel (views/components/accionesAdmin.pug).

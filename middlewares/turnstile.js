@@ -35,7 +35,7 @@ const hostnamesPermitidos = () => new Set(
  * Verifica un token contra Cloudflare. Devuelve true solo si el reto se resolvió, para
  * la acción esperada y desde un hostname permitido. Nunca lanza.
  */
-export const verificarTokenTurnstile = async ({ token, ip, accion }) => {
+const verificarTokenTurnstile = async ({ token, ip, accion }) => {
     const secreto = process.env.TURNSTILE_SECRET;
     if (!secreto) {
         console.error('[turnstile] TURNSTILE_SECRET no está configurado: se rechaza la petición.');

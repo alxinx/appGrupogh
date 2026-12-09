@@ -7,7 +7,7 @@ import { ETIQUETA_ESTADO_PROCESO } from '../helpers/bibliotecaFichas.js';
 //   asignado → entregado_taller → en_revision → entregada
 // "entregada" es el cierre: desde ahí la ficha queda lista para Dosificaciones (un sistema
 // aparte que ya existe, CLAUDE.md §6 — acá solo se marca el estado, no se toca esa tabla).
-export const ORDEN_ESTADOS = ['asignado', 'entregado_taller', 'en_revision', 'entregada'];
+const ORDEN_ESTADOS = ['asignado', 'entregado_taller', 'en_revision', 'entregada'];
 
 // Una sola copia de las etiquetas: también las usa la Biblioteca de fichas.
 const ETIQUETA_ESTADO = ETIQUETA_ESTADO_PROCESO;

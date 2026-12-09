@@ -2,7 +2,7 @@ import db from '../config/bd.js';
 import { avisarPanelCorte } from '../helpers/tableroCorte.js';
 import { Material } from '../models/index.js';
 import { actorDelPanel } from '../helpers/inventarioInsumos.js';
-import { tenderRollos, adelantarReposo, deshacerTendido, esTelaPorRollo, datosEtiquetasRollos, lineasEtiquetaRollo, enviarExcelRollos } from '../helpers/rollosTela.js';
+import { tenderRollos, adelantarReposo, deshacerTendido, esTelaPorRollo, leerMotivoRollo, MOTIVO_ROLLO_MIN, MOTIVO_ROLLO_MAX, datosEtiquetasRollos, lineasEtiquetaRollo, enviarExcelRollos } from '../helpers/rollosTela.js';
 import { nuevoDocEtiquetas, paginaEtiqueta, codigoEtiquetaRollo } from '../helpers/etiquetaCodigo.js';
 
 // Estado de los rollos de tela desde el perfil del insumo (admin/insumos/:idMaterial). Las
@@ -11,13 +11,9 @@ import { nuevoDocEtiquetas, paginaEtiqueta, codigoEtiquetaRollo } from '../helpe
 // editar insumos de la sesión, código de un empleado de esa sesión y que ese empleado tenga
 // el mismo permiso. Adelantar y deshacer piden además un motivo.
 
-const MOTIVO_MIN = 5;
-const MOTIVO_MAX = 300;
-
-const leerMotivo = (body) => {
-    const motivo = String(body?.motivo ?? '').trim();
-    return motivo.length >= MOTIVO_MIN && motivo.length <= MOTIVO_MAX ? motivo : null;
-};
+const MOTIVO_MIN = MOTIVO_ROLLO_MIN;
+const MOTIVO_MAX = MOTIVO_ROLLO_MAX;
+const leerMotivo = (body) => leerMotivoRollo(body?.motivo);
 
 const fallo = (res, e, donde, mensaje) => {
     if (e?.publico) return res.status(e.status || 400).json({ success: false, mensaje: e.message });

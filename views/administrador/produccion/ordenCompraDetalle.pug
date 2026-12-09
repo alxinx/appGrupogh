@@ -389,8 +389,13 @@ block contenedor
                                                             if !f.declarable
                                                                 span(class="text-xs text-slate-400") No se declara
                                                             else if conRollos
-                                                                p(class="font-bold text-slate-900")= `${f.rollos.length} ${f.rollos.length === 1 ? 'rollo' : 'rollos'}`
+                                                                p(class="font-bold text-slate-900")= `${f.declarados} ${f.declarados === 1 ? 'rollo' : 'rollos'}`
                                                                 p(class="text-xs text-gh-primaryHover")= `${kgTxt(f.kg)} kg declarados`
+                                                                //- Devueltos al recibir (2026-12-02): esperan el reemplazo del mismo color.
+                                                                if f.devueltos
+                                                                    p(class="text-xs font-semibold text-rose-600")= `${f.devueltos} ${f.devueltos === 1 ? 'devuelto' : 'devueltos'}${f.esperandoReemplazo ? ` · ${f.esperandoReemplazo} sin reemplazo` : ''}`
+                                                                    if f.descuentoPosible
+                                                                        p(class="text-[11px] text-slate-500")= `Si no llega${f.esperandoReemplazo === 1 ? '' : 'n'}, se descuenta${f.esperandoReemplazo === 1 ? '' : 'n'} ${pesos(f.descuentoPosible)}`
                                                             else
                                                                 span(class="text-xs font-semibold text-amber-600") Sin declarar
                                                         td(class="py-3.5 px-3 text-center")
@@ -430,14 +435,21 @@ block contenedor
                                                                         +exportarEtiquetas(llegaron.length ? `${urlEtiquetas}?ids=${llegaron.map(function (r) { return r.idRolloDeclarado }).join(',')}` : null, llegaron.length ? `Imprimir ${llegaron.length === 1 ? 'la que llegó' : `las ${llegaron.length} que llegaron`}` : 'Imprimir etiquetas', 'btn-secondary', 'Ningún rollo de esta tela ha llegado todavía')
                                                                     div(class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5")
                                                                         each r in f.rollos
-                                                                            div(class="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2.5 flex items-center justify-between gap-3")
+                                                                            div(class=`rounded-lg border px-3 py-2.5 flex items-center justify-between gap-3 ${r.devuelto ? 'border-rose-200 bg-rose-50/60' : 'border-slate-200 bg-slate-50/70'}`)
                                                                                 div(class="min-w-0")
                                                                                     p(class="font-mono text-[11px] text-slate-400")= `Rollo #${r.consecutivo}${c.firmantes.length > 1 || f.rollos.some(function (x) { return x.despacho !== r.despacho }) ? ` · despacho ${r.despacho}` : ''}`
-                                                                                    p(class="font-bold text-slate-900 tabular-nums")= `${kgTxt(r.pesoKg)} kg`
+                                                                                    p(class=`font-bold tabular-nums ${r.devuelto ? 'text-slate-400 line-through' : 'text-slate-900'}`)= `${kgTxt(r.pesoKg)} kg`
+                                                                                    if r.devuelto
+                                                                                        p(class="text-[11px] text-rose-700 mt-0.5")= `Devuelto: ${r.devuelto.motivo}${r.devuelto.por ? ` · ${r.devuelto.por}` : ''}`
+                                                                                        //- Lo que eligió el proveedor en su portal (2026-12-02).
+                                                                                        p(class=`text-[11px] font-semibold mt-0.5 ${r.devuelto.decision === 'descontar' ? 'text-slate-600' : r.devuelto.decision === 'reponer' ? 'text-emerald-700' : 'text-amber-600'}`)
+                                                                                            = r.devuelto.decision === 'descontar' ? 'El proveedor lo descontó de la factura' : r.devuelto.decision === 'reponer' ? 'El proveedor lo repone con otro rollo' : 'Esperando que el proveedor elija'
                                                                                 div(class="flex items-center gap-1.5 flex-shrink-0")
                                                                                     if r.codigoRollo
                                                                                         span(class="font-mono text-xs font-semibold text-slate-600 bg-slate-200/70 rounded px-1.5 py-0.5")= r.codigoRollo
-                                                                                        if r.recibido
+                                                                                        if r.devuelto
+                                                                                            span(class="table-badge bg-rose-50 text-rose-700 border-rose-200") Devuelto
+                                                                                        else if r.recibido
                                                                                             span(class="table-badge table-badge-active") Llegó
                                                                                             a(href=`${urlEtiquetas}?ids=${r.idRolloDeclarado}` target="_blank" rel="noopener" title=`Imprimir la etiqueta de ${r.codigoRollo}` aria-label=`Imprimir la etiqueta de ${r.codigoRollo}`
                                                                                                 class="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-500 flex items-center justify-center hover:text-gh-primaryHover hover:border-gh-primary transition-colors")

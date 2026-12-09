@@ -118,7 +118,7 @@ const COMPOSICION_POOL = ['Algodón', 'Poliéster', 'Elastano', 'Lycra', 'Viscos
 // Mismos colores por proveedor en la leyenda (server, inline style) y en la dona
 // (src/js/insumoPerfil.js, Chart.js): una sola paleta para que no haga falta mantenerla
 // sincronizada en dos archivos. Igual a la de src/js/adminProductoView.js.
-export const PALETTE_RESUMEN_COMPRAS = ['#EC5FA3', '#3B82F6', '#10B981', '#F59E0B', '#8B5CF6', '#EF4444'];
+const PALETTE_RESUMEN_COMPRAS = ['#EC5FA3', '#3B82F6', '#10B981', '#F59E0B', '#8B5CF6', '#EF4444'];
 
 const PROCESOS_POOL = [
     { nombre: 'Corte',      icono: 'fi-rr-scissors' },

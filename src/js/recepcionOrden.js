@@ -13,6 +13,9 @@ import { opcionesConfirmacion, cabeceraConfirmacion, interruptorHtml } from './m
 // dueño el 2026-12-01): muestra cada rollo que declaró el proveedor (`rollosDeclarados`:
 // código impreso y kilos) con un interruptor para confirmar que llegó, y deja agregar los que
 // no venían en el despacho con sus kilos. Devuelve `rollos`: [{ codigo }] o [{ pesoKg }].
+// Un rollo declarado también se puede DEVOLVER (2026-12-02): "Devolver rollo" en su tarjeta
+// pide el porqué (motivos rápidos + texto) y vuelve en `devueltos`: [{ codigo, motivo }]. No
+// entra a bodega; el proveedor recibe el aviso y puede reemplazarlo por uno del mismo color.
 // Entran sin medir: los metros se escriben al usarlos en un corte.
 // Cada línea trae: clave, nombreMaterial, colorNombre, colorHex (opcional), cantidad, unidadCompra,
 // cantidadRecibida, unidadConsumo, factorFijo (número o null), contenidoSugerido, valorUnitario.
@@ -37,6 +40,7 @@ const costoTexto = (texto) => (texto ? ` · ${texto}` : '');
 // Los rollos que llegan de una línea por rollo: los declarados con el interruptor prendido y
 // los agregados a mano (con sus kilos, null si no sirven). En el orden en que se ven.
 const rollosQueLlegan = (fila, l) => [...fila.querySelectorAll('[data-rollo-llega]')].flatMap(el => {
+    if (el.closest('[data-devuelto]')) return [];
     if (el.matches('[data-codigo]')) {
         return el.checked ? [{ codigo: el.dataset.codigo, kg: l.rollosDeclarados[Number(el.dataset.i)].pesoKg }] : [];
     }
@@ -45,17 +49,24 @@ const rollosQueLlegan = (fila, l) => [...fila.querySelectorAll('[data-rollo-lleg
 });
 const kgTexto = (kg) => `${window.mostrarDecimal(Math.round(kg * 1000) / 1000)} kg`;
 
+// Los rollos declarados que se devuelven, con el motivo escrito (vacío si falta).
+const rollosDevueltos = (fila) => [...fila.querySelectorAll('[data-devuelto]')].map(t => ({
+    tarjeta: t, codigo: t.dataset.codigoDevolver, motivo: t.querySelector('[data-motivo-devolucion]').value.trim()
+}));
+
 const pintarResumen = (fila, l) => {
     if (l.porRollo) {
         const rollos = rollosQueLlegan(fila, l);
+        const devueltos = rollosDevueltos(fila).length;
         const kg = rollos.reduce((t, r) => t + r.kg, 0);
-        const total = l.rollosDeclarados.length + rollos.filter(r => !r.codigo).length;
+        const total = l.rollosDeclarados.length - devueltos + rollos.filter(r => !r.codigo).length;
         fila.querySelector('[data-cuenta-rollos]').textContent = `${rollos.length} de ${total}`;
         const precio = precioDe(fila, l);
-        fila.querySelector('[data-resumen-entrada]').textContent = rollos.length
+        const textoDevueltos = devueltos ? `Se devuelve${devueltos === 1 ? '' : 'n'} ${devueltos} rollo${devueltos === 1 ? '' : 's'} al proveedor` : '';
+        fila.querySelector('[data-resumen-entrada]').textContent = [rollos.length
             ? `Entran ${rollos.length} rollo${rollos.length === 1 ? '' : 's'}${kg ? ` (${kgTexto(kg)})` : ''} sin medir: los metros se escriben al usarlos en un corte`
                 + costoTexto(precio && `${dinero(precio)} por rollo`)
-            : '';
+            : '', textoDevueltos].filter(Boolean).join(' · ');
         return;
     }
     const llega = Number(window.leerDecimal(fila.querySelector('[data-cantidad-llega]').value));
@@ -94,18 +105,49 @@ const filaContenido = (l) => {
 // sus kilos. Sin despacho declarado (p. ej. "La mercancía ya llegó") arranca con una tarjeta
 // por cada rollo pendiente. Lo mismo valida el servidor (validarRecepcionOrden).
 const MAX_ROLLOS = 200;
+// Motivos rápidos de una devolución: llenan el campo, que se puede completar a mano.
+const MOTIVOS_DEVOLUCION = ['Manchado', 'Color distinto', 'Defecto en la tela', 'Ancho menor'];
+const MOTIVO_MIN = 5;     // helpers/rollosTela.js MOTIVO_ROLLO_MIN
+const MOTIVO_MAX = 300;   // helpers/rollosTela.js MOTIVO_ROLLO_MAX
 const tarjetaDeclarado = (r, i) => `
-               <label class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5 cursor-pointer transition-colors has-[:checked]:border-gh-primary/50 has-[:checked]:bg-gh-primarySoft/50">
-                   <span class="min-w-0">
-                       <!-- El peso va primero y grande: es lo que el operador busca en la etiqueta del rollo. -->
-                       <span class="block text-2xl font-black text-slate-900 tabular-nums leading-tight">${esc(kgTexto(r.pesoKg))}</span>
-                       <span class="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500">
-                           <span class="font-mono font-semibold text-slate-600 bg-slate-100 rounded px-1.5 py-0.5">${esc(r.codigo)}</span>
-                           según el proveedor
+               <div class="flex flex-col rounded-xl border border-slate-200 bg-white overflow-hidden transition-colors has-[[data-rollo-llega]:checked]:border-gh-primary/50 has-[[data-rollo-llega]:checked]:bg-gh-primarySoft/50 data-[devuelto]:!border-rose-300 data-[devuelto]:!bg-rose-50/70" data-tarjeta-declarado data-codigo-devolver="${esc(r.codigo)}">
+                   <label class="flex items-center justify-between gap-3 px-3 py-2.5 cursor-pointer">
+                       <span class="min-w-0">
+                           <!-- El peso va primero y grande: es lo que el operador busca en la etiqueta del rollo. -->
+                           <span class="block text-2xl font-black text-slate-900 tabular-nums leading-tight" data-peso-rollo>${esc(kgTexto(r.pesoKg))}</span>
+                           <span class="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500">
+                               <span class="font-mono font-semibold text-slate-600 bg-slate-100 rounded px-1.5 py-0.5">${esc(r.codigo)}</span>
+                               <span data-estado-rollo>según el proveedor</span>
+                           </span>
                        </span>
-                   </span>
-                   ${interruptorHtml(`data-rollo-llega data-codigo="${esc(r.codigo)}" data-i="${i}" aria-label="Llegó ${esc(r.codigo)}"`)}
-               </label>`;
+                       ${interruptorHtml(`data-rollo-llega data-codigo="${esc(r.codigo)}" data-i="${i}" aria-label="Llegó ${esc(r.codigo)}"`)}
+                   </label>
+                   <button type="button" data-devolver class="self-start mx-3 mb-2.5 inline-flex [&[hidden]]:hidden items-center gap-1.5 text-xs font-bold text-rose-600 hover:underline cursor-pointer">
+                       <i class="fi fi-rr-undo"></i> Devolver rollo</button>
+                   <div data-devolucion class="hidden flex-col gap-2 px-3 pb-3 border-t border-rose-200 pt-2.5">
+                       <span class="text-[11px] font-bold uppercase tracking-wide text-rose-700">¿Por qué se devuelve?</span>
+                       <div class="flex flex-wrap gap-1.5">
+                           ${MOTIVOS_DEVOLUCION.map(m => `<button type="button" data-motivo-rapido="${esc(m)}" class="rounded-full border border-rose-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer">${esc(m)}</button>`).join('')}
+                       </div>
+                       <textarea data-motivo-devolucion rows="2" maxlength="${MOTIVO_MAX}" class="field-text text-sm !h-auto py-2" placeholder="Cuéntale al proveedor qué pasó (le llega por correo)" aria-label="Motivo de la devolución de ${esc(r.codigo)}"></textarea>
+                       <button type="button" data-cancelar-devolucion class="self-start text-xs font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer">No devolver</button>
+                   </div>
+               </div>`;
+
+/** Marca o desmarca una tarjeta declarada como devuelta: el interruptor de "llegó" se apaga. */
+const marcarDevuelto = (tarjeta, devolver) => {
+    const llega = tarjeta.querySelector('[data-rollo-llega]');
+    tarjeta.toggleAttribute('data-devuelto', devolver);
+    if (devolver) llega.checked = false;
+    llega.disabled = devolver;
+    tarjeta.querySelector('[data-devolver]').hidden = devolver;   // `hidden` y no la clase: el botón es inline-flex
+    tarjeta.querySelector('[data-devolucion]').classList.toggle('hidden', !devolver);
+    tarjeta.querySelector('[data-devolucion]').classList.toggle('flex', devolver);
+    tarjeta.querySelector('[data-peso-rollo]').classList.toggle('line-through', devolver);
+    tarjeta.querySelector('[data-estado-rollo]').textContent = devolver ? 'se devuelve al proveedor' : 'según el proveedor';
+    tarjeta.querySelector('[data-estado-rollo]').classList.toggle('text-rose-700', devolver);
+    if (devolver) tarjeta.querySelector('[data-motivo-devolucion]').focus();
+};
 const tarjetaNueva = () => `
                <div class="flex items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2" data-rollo-nuevo>
                    <span class="min-w-0 flex-1">
@@ -129,7 +171,7 @@ const pintarRollos = (fila, l) => {
                    : 'El proveedor no declaró rollos: escribe los kilos de cada uno.'} Entran sin medir; los metros se escriben al usarlos en un corte.</p>
                ${declarados.length > 1 ? '<button type="button" data-todos-rollos class="text-xs font-bold text-gh-primaryHover hover:underline cursor-pointer">Llegaron todos</button>' : ''}
            </div>
-           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2" data-lista-rollos>
+           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 items-start" data-lista-rollos>
                ${declarados.map(tarjetaDeclarado).join('')}${tarjetaNueva().repeat(nuevas)}
            </div>
            <button type="button" data-agregar-rollo class="self-start inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-gh-primaryHover cursor-pointer">
@@ -260,8 +302,18 @@ const pintarFilas = (cont, lineas) => {
                     lista.lastElementChild.querySelector('input').focus();
                 } else if (e.target.closest('[data-quitar-rollo]')) {
                     e.target.closest('[data-rollo-nuevo]').remove();
+                } else if (e.target.closest('[data-devolver]')) {
+                    marcarDevuelto(e.target.closest('[data-tarjeta-declarado]'), true);
+                } else if (e.target.closest('[data-cancelar-devolucion]')) {
+                    marcarDevuelto(e.target.closest('[data-tarjeta-declarado]'), false);
+                } else if (e.target.closest('[data-motivo-rapido]')) {
+                    const boton = e.target.closest('[data-motivo-rapido]');
+                    const campo = boton.closest('[data-tarjeta-declarado]').querySelector('[data-motivo-devolucion]');
+                    campo.value = boton.dataset.motivoRapido;
+                    campo.classList.remove('field-text-error');
+                    campo.focus();
                 } else if (e.target.closest('[data-todos-rollos]')) {
-                    const todos = [...lista.querySelectorAll('[data-codigo]')];
+                    const todos = [...lista.querySelectorAll('[data-codigo]:not(:disabled)')];
                     const prender = todos.some(i => !i.checked);
                     todos.forEach(i => { i.checked = prender; });
                 } else return;
@@ -297,10 +349,18 @@ const leerFilas = (cont, lineas) => {
                 r.inp.classList.toggle('field-text-error', mal);
                 if (mal) huboError = true;
             }
+            // Cada devolución con su porqué (le llega al proveedor).
+            const devueltos = rollosDevueltos(fila);
+            for (const d of devueltos) {
+                const mal = d.motivo.length < MOTIVO_MIN || d.motivo.length > MOTIVO_MAX;
+                d.tarjeta.querySelector('[data-motivo-devolucion]').classList.toggle('field-text-error', mal);
+                if (mal) huboError = true;
+            }
             const cantidadLlega = String(rollos.length);
             return {
                 clave: l.clave, cantidadLlega, contenido: null,
                 rollos: rollos.map(r => (r.codigo ? { codigo: r.codigo } : { pesoKg: r.pesoKg })),
+                devueltos: devueltos.map(d => ({ codigo: d.codigo, motivo: d.motivo })),
                 ...precioLeido(fila, l, cantidadLlega)
             };
         }
@@ -316,7 +376,7 @@ const leerFilas = (cont, lineas) => {
         if (llegaMal || contenidoMal) huboError = true;
         return { clave: l.clave, cantidadLlega, contenido, ...precioLeido(fila, l, cantidadLlega) };
     });
-    if (!huboError && !datos.some(d => Number(d.cantidadLlega) > 0)) {
+    if (!huboError && !datos.some(d => Number(d.cantidadLlega) > 0 || d.devueltos?.length)) {
         cont.querySelectorAll('[data-cantidad-llega]').forEach(i => i.classList.add('field-text-error'));
         // Con rollos, el aviso va en el texto de la línea: no hay campo que marcar.
         cont.querySelectorAll('[data-cuenta-rollos]').forEach(el => el.closest('div').classList.add('text-rose-600'));
@@ -358,7 +418,7 @@ export function pedirRecepcion(lineasRecibidas) {
 export const factorFijoDe = (factores, presentacion, unidadConsumo) => factores?.[presentacion]?.[unidadConsumo] ?? null;
 
 /** URL del PDF con las etiquetas de estos rollos (controller/rollosTelaController.js etiquetasRollos). */
-export const urlEtiquetasRollos = (rollos) => `/admin/insumos/rollos/etiquetas?ids=${rollos.map(r => encodeURIComponent(r.idRollo)).join(',')}`;
+const urlEtiquetasRollos = (rollos) => `/admin/insumos/rollos/etiquetas?ids=${rollos.map(r => encodeURIComponent(r.idRollo)).join(',')}`;
 
 /**
  * Aviso de "recepción registrada". Si entraron rollos de tela, ofrece imprimir sus etiquetas

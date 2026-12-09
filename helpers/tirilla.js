@@ -11,7 +11,7 @@ const LOGO_PATH = path.resolve(__dirname_tirilla, '../public/img/logo.png');
 // cliente y ahora el movimiento de cuenta— que se iban separando de a poco.
 //
 // El ancho es fijo: 227pt ≈ 80mm, el rollo de las impresoras térmicas del negocio.
-export const ANCHO_TIRILLA = 227;
+const ANCHO_TIRILLA = 227;
 const MARGEN = 10;
 
 export const fmtCOP   = v => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', minimumFractionDigits: 0 }).format(v);

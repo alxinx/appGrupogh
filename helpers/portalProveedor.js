@@ -53,9 +53,9 @@ export function avisarPortal(idOrdenCompra) {
 
 export const urlPedidoProveedor = (token) => `${PORTAL_PROVEEDORES_URL}/proveedores/pedido#${token}`;
 
-export const CORREO_MAX = 150;
+const CORREO_MAX = 150;
 const correoValido = (c) => typeof c === 'string' && c.trim().length <= CORREO_MAX && RE_EMAIL.test(c.trim());
-export const MENSAJE_SIN_CORREO = 'El proveedor no tiene un correo válido. Corrígelo en su ficha o escribe otro correo al enviar.';
+const MENSAJE_SIN_CORREO = 'El proveedor no tiene un correo válido. Corrígelo en su ficha o escribe otro correo al enviar.';
 
 /**
  * Por qué esta orden no puede estar en el portal, o null si puede. La orden trae `proveedor`

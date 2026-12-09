@@ -49,7 +49,7 @@ export function construirPromptMolde({ fabric, pattern, colors }) {
  * probar el flujo (modal, cola, SSE, Repetir/Aprobar) sin gastar. Sin clave y sin esa
  * variable, falla con un mensaje claro: nunca un molde haciéndose pasar por imagen generada.
  */
-export async function generarImagenMoldeIA({ buffer, nombreArchivo, prompt }) {
+async function generarImagenMoldeIA({ buffer, nombreArchivo, prompt }) {
     if (!IA_DISPONIBLE) throw new Error(MENSAJE_IA_NO_DISPONIBLE);
     if (IA_SIMULADA) {
         await new Promise((r) => setTimeout(r, 1500));
@@ -133,7 +133,7 @@ export async function procesarIntentoMoldeIa(idIntento) {
 // dentro de Express — helpers/colaMoldeIa.js). Se cierra como error para que la pantalla
 // ofrezca reintentar en vez de esperar para siempre.
 export const MINUTOS_MAXIMO_GENERACION = 3;
-export const MENSAJE_INTERRUMPIDO = 'Se interrumpió la generación; vuelve a intentarlo.';
+const MENSAJE_INTERRUMPIDO = 'Se interrumpió la generación; vuelve a intentarlo.';
 
 /** Pasa a 'error' los intentos en 'procesando' creados antes de `antesDe`. Devuelve cuántos. */
 export async function marcarIntentosInterrumpidos({ antesDe, idIntento } = {}) {

@@ -1278,7 +1278,7 @@ function partirNombre(valor) {
 // Regla de negocio: si el documento ya existe, los datos de CLIENTES son los que valen y no se
 // sobreescriben con lo que digitó el comprador (a diferencia del POS, donde el vendedor sí es
 // una fuente confiable y guardarCliente sí actualiza). Solo se crea el cliente si es nuevo.
-export async function resolverClienteDePedido(pedido, t) {
+async function resolverClienteDePedido(pedido, t) {
     const numeroDoc = (pedido.cedula || '').trim();
     if (!numeroDoc) return null;
 

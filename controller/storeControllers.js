@@ -46,11 +46,12 @@ import {
 } from '../helpers/traslados.js';
 import { resolverPagoWebParaFactura } from '../helpers/pagoWeb.js';
 import { resolverPacksParaVenta, buscarPacksVendibles } from '../helpers/packsVenta.js';
-import { buscarAbonosPeriodo, aplicarAbonoFIFO, bloquearFacturasCreditoCliente, ventasYPagosPeriodo, pagosATransBucket, creditoClienteResumen, financiadoPorFactura, METODOS_ABONO, METODOS_ABONO_CON_ENTIDAD } from '../helpers/abonosCredito.js';
+import { buscarAbonosPeriodo, aplicarAbonoFIFO, bloquearFacturasCreditoCliente, ventasYPagosPeriodo, pagosATransBucket, creditoClienteResumen, financiadoPorFactura, METODOS_ABONO, METODOS_ABONO_CON_ENTIDAD, SQL_SALDO_VIGENTE_FACTURA } from '../helpers/abonosCredito.js';
 import { round2 as _round2 } from '../helpers/formatMoney.js';
 import { PORTAL_URL } from '../config/marca.js';
 import { TIPOS_DOC_CLIENTE, resolverUbicacionDane, toPascal, normalizarResponsabilidades } from '../helpers/clientes.js';
 import { filaColumnas } from '../helpers/tirilla.js';
+import { EMPLEADO_AUTORIZA } from '../helpers/empleados.js';
 
 // ─── PÁGINAS ────────────────────────────────────────────────────────────────
 
@@ -1500,14 +1501,7 @@ const misClientesPage = async (req, res) => {
                    MAX(DATEDIFF(CURDATE(), fc.fechaEmision))               AS diasMaxTranscurridos
             FROM FACTURA_CLIENTES fc
             INNER JOIN CLIENTES c ON c.idCliente = fc.idCliente
-            LEFT JOIN (
-                SELECT a1.idFacturaCliente, a1.valorPorPagar
-                FROM ABONO_CLIENTE_CREDITOS a1
-                INNER JOIN (
-                    SELECT idFacturaCliente, MAX(createdAt) AS maxFecha
-                    FROM ABONO_CLIENTE_CREDITOS GROUP BY idFacturaCliente
-                ) a2 ON a2.idFacturaCliente = a1.idFacturaCliente AND a2.maxFecha = a1.createdAt
-            ) ult ON ult.idFacturaCliente = fc.idFacturaCliente
+            LEFT JOIN (${SQL_SALDO_VIGENTE_FACTURA}) ult ON ult.idFacturaCliente = fc.idFacturaCliente
             WHERE fc.credito = 1 AND fc.estado = 'pendiente' AND fc.idPuntoDeVenta = :idPuntoDeVenta
             GROUP BY c.idCliente
             ORDER BY deudaTotal DESC
@@ -1573,14 +1567,7 @@ const misClienteDetallePage = async (req, res) => {
                    DATEDIFF(CURDATE(), fc.fechaEmision) AS diasTranscurridos,
                    ult.valorPorPagar AS deudaUltima
             FROM FACTURA_CLIENTES fc
-            LEFT JOIN (
-                SELECT a1.idFacturaCliente, a1.valorPorPagar
-                FROM ABONO_CLIENTE_CREDITOS a1
-                INNER JOIN (
-                    SELECT idFacturaCliente, MAX(createdAt) AS maxFecha
-                    FROM ABONO_CLIENTE_CREDITOS GROUP BY idFacturaCliente
-                ) a2 ON a2.idFacturaCliente = a1.idFacturaCliente AND a2.maxFecha = a1.createdAt
-            ) ult ON ult.idFacturaCliente = fc.idFacturaCliente
+            LEFT JOIN (${SQL_SALDO_VIGENTE_FACTURA}) ult ON ult.idFacturaCliente = fc.idFacturaCliente
             WHERE fc.idCliente = :idCliente AND fc.idPuntoDeVenta = :idPuntoDeVenta
                   AND fc.credito = 1 AND fc.estado = 'pendiente'
             ORDER BY fc.fechaEmision ASC
@@ -2186,6 +2173,10 @@ const procesarFactura = async (req, res) => {
     const _idEmpleado = String(idEmpleado || '').trim();
     if (!_idEmpleado)
         return res.status(400).json({ success: false, mensaje: 'Empleado inválido.' });
+    // El vendedor queda en la factura (comisiones, informes por vendedor): tiene que ser un
+    // empleado activo de ESTA tienda, no cualquier id que mande el navegador.
+    if (!(await Empleados.count({ where: { idEmpleado: _idEmpleado, idPuntoDeVenta: idPuntoDeVenta, ...EMPLEADO_AUTORIZA } })))
+        return res.status(400).json({ success: false, mensaje: 'El vendedor no es un empleado activo de esta tienda.' });
     // Una orden puede ser solo de packs, sin artículos sueltos.
     const clavesPacks = Array.isArray(packs) ? packs.filter(Boolean) : [];
     const itemsSueltos = Array.isArray(items) ? items : [];
@@ -2194,7 +2185,9 @@ const procesarFactura = async (req, res) => {
     for (const it of itemsSueltos) {
         if (!it.idProducto || typeof it.idProducto !== 'string')
             return res.status(400).json({ success: false, mensaje: 'Producto inválido en la orden.' });
-        const qty = parseInt(it.cantidad);
+        // Number y no parseInt: parseInt("1.5") da 1 y parseInt("2abc") da 2, así que una
+        // cantidad con decimales pasaba y se facturaba recortada.
+        const qty = Number(it.cantidad);
         if (!Number.isInteger(qty) || qty <= 0)
             return res.status(400).json({ success: false, mensaje: `Cantidad inválida para producto ${it.idProducto}.` });
     }
@@ -5352,7 +5345,7 @@ const validarEmpleadoTienda = async (req, res) => {
     const { accion } = req.query;
     try {
         const empleado = await Empleados.findOne({
-            where: { codigoEmpleado: codigo.trim().toUpperCase(), idPuntoDeVenta: idPdv },
+            where: { codigoEmpleado: codigo.trim().toUpperCase(), idPuntoDeVenta: idPdv, ...EMPLEADO_AUTORIZA },
             attributes: ['idEmpleado', 'idUsuario', 'PrimerNombre', 'PrimerApellido']
         });
         if (!empleado) return res.json({ success: false, mensaje: 'El empleado no pertenece a esta tienda.' });
