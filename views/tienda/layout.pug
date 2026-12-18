@@ -27,8 +27,6 @@ block contenedor
     +modalDetalleProductoTemplate()
     +modalFinalizarVenta()
 
-    //- Contenedor de toasts globales
-    div#toast-container(class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none")
 
     //- Modal apertura de caja — solo cuando no hay cajas de días anteriores pendientes de cierre
     if sinCaja && !cajaDelDiaAnterior
@@ -105,7 +103,6 @@ block contenedor
     script(src="https://cdn.jsdelivr.net/npm/sweetalert2@11")
     script(src="/js/helpers.js")
     script(src="/js/pos.js")
-    script(src="/js/storeGlobal.js")
 
     if trasladosPendientes && trasladosPendientes > 0
         - const plural = trasladosPendientes > 1 ? 's' : ''

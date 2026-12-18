@@ -124,3 +124,11 @@ aside(
         class="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium shadow-neutral-500 shadow-2xl cursor-pointer"    )
             i(class="fi fi-rr-sign-out-alt")
             span Cerrar sesión
+
+//- Toda pantalla de la tienda incluye este menú, así que acá se carga, una sola vez, lo
+//- que mantiene viva la tienda: el canal en vivo (avisos de traslados, pedidos web, caja
+//- en cuadre, egresos y cambios de permisos), la alerta de traslados del menú y la
+//- apertura de caja. Van fuera del aside: tiene transform, y un hijo "fixed" quedaría
+//- pegado a él y no a la ventana.
+div#toast-container(class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none")
+script(src="/js/storeGlobal.js")

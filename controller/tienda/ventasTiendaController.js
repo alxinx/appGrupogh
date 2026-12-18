@@ -3,6 +3,7 @@
 import { Clientes, FacturaClientes, DetallesPagosFactura, Egresos, CajaTienda } from '../../models/index.js';
 import { Op } from 'sequelize';
 import { METODOS_ELECTRONICOS } from '../../helpers/abonosCredito.js';
+import { paginaPedida } from '../../helpers/helpers.js';
 
 // ─── MÓDULO: VENTAS DEL MES ─────────────────────────────────────────────────
 
@@ -122,7 +123,7 @@ const getDetalleDia = async (req, res) => {
     const hoyStr = _toDateStr(now);
     const fecha  = req.query.fecha || hoyStr;
     const esHoy  = fecha === hoyStr;
-    const page   = Math.max(1, parseInt(req.query.page) || 1);
+    const page   = paginaPedida(req.query.page);
     const LIMIT  = 10;
     const offset = (page - 1) * LIMIT;
 

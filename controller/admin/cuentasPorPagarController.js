@@ -5,6 +5,7 @@ import { RegimenFacturacion, Provedores, FacturaProveedores, CuentasPorPagar } f
 import { exigirProveedorActivo } from '../../helpers/proveedores.js';
 import { Op } from 'sequelize';
 import { crearTirilla, fmtCOP, fmtFecha } from '../../helpers/tirilla.js';
+import { paginaPedida } from '../../helpers/helpers.js';
 
 // ─── TIRILLA ABONO PROVEEDOR ──────────────────────────────────────────────────
 const getTirillaAbonoProveedor = async (req, res) => {
@@ -104,7 +105,7 @@ const getTirillaAbonoProveedor = async (req, res) => {
 const PER_PAGE_FP = 5;
 
 const getFacturasPendientesProveedores = async (req, res) => {
-    const page = parseInt(req.query.page) || 1;
+    const page = paginaPedida(req.query.page);
     try {
         const { count, rows: facturas } = await FacturaProveedores.findAndCountAll({
             where: { estado: 'Pendiente' },
