@@ -1,3 +1,5 @@
+import { escaparHtml as esc } from './escaparHtml.js';
+import { contarHasta } from './contarHasta.js';
 (function () {
     'use strict';
 
@@ -40,33 +42,8 @@
     // ─── ANIMACIÓN COUNT-UP ───────────────────────────────────────────────────
     // `destello`: el verde/rojo que marca que una cifra subió o bajó en vivo. Al cambiar de
     // día no va: ahí la cifra no subió ni bajó, es otro día.
-    const countUp = (el, toValue, destello = true) => {
-        const from = parseFloat(el.dataset.val || '0');
-        const to   = parseFloat(toValue);
-        // Sin cambio no hay animación, pero la cifra se pinta igual: si no, una tarjeta
-        // que carga en $0 se quedaba con el "—" inicial, y la misma tarjeta mostraba "$0"
-        // cuando llegaba a cero desde otra cifra.
-        if (from === to) { el.textContent = fmtCOP(to); return; }
-        el.dataset.val = to;
-
-        const duration = 750;
-        const start    = performance.now();
-
-        const step = (ts) => {
-            const progress = Math.min((ts - start) / duration, 1);
-            const eased    = 1 - Math.pow(1 - progress, 3);
-            el.textContent = fmtCOP(from + (to - from) * eased);
-            if (progress < 1) {
-                requestAnimationFrame(step);
-            } else {
-                el.textContent = fmtCOP(to);
-                if (!destello) return;
-                el.style.color = to > from ? '#059669' : '#dc2626';
-                setTimeout(() => { el.style.color = ''; }, 1400);
-            }
-        };
-        requestAnimationFrame(step);
-    };
+    const countUp = (el, toValue, destello = true) =>
+        contarHasta(el, toValue, { redondear: false, duracion: 750, destello, siempre: true });
 
     // ─── ACTUALIZAR BARRA DE PROPORCIÓN ──────────────────────────────────────
     const anchoBarra = (id, parte, total) => {
@@ -264,7 +241,6 @@
     };
 
     // Detalle de la tarjeta "Egresos y Traslados", en el mismo modal que los pagos.
-    const esc = (t) => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const abrirModalEgresos = async () => {
         if (!modal) return;
         modalTitulo.textContent = `Egresos y traslados · ${textoDia()}`;

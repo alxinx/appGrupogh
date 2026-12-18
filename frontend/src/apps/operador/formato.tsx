@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { mostrar } from '../../compartido/numeros';
 
 // Formatos del panel de corte, una sola copia para el tablero y la lista de lotes extendidos.
@@ -25,6 +26,14 @@ export const cuentaRegresiva = (ms: number) => {
     return min ? `${min} min ${s} s` : `${s} s`;
 };
 
+/** Cuánto hace, en corto para una fila: "45 min", "3 h", "2 días". */
+export const haceCorto = (ms: number) => {
+    const min = Math.max(0, Math.floor(ms / MINUTO));
+    if (min < 60) return `${min} min`;
+    const h = Math.floor(min / 60);
+    return h < 48 ? `${h} h` : `${Math.floor(h / 24)} días`;
+};
+
 const hora = (d: Date) => d.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
 
 /** "Hoy, 9:02 a. m.", "Mañana, 9:02 a. m.", "Ayer, …" o la fecha corta: nunca una hora sin su día. */
@@ -42,9 +51,39 @@ export const reposo = (tendidoEn: string | null, listoDesde: string | null, relo
     return {
         listo: reloj >= listo,
         falta: listo - reloj,
-        avance: Math.min(100, Math.max(0, Math.round(((reloj - desde) / Math.max(listo - desde, 1)) * 100)))
+        avance: Math.min(100, Math.max(0, Math.round(((reloj - desde) / Math.max(listo - desde, 1)) * 100))),
+        /** 0 a 1 sin redondear: la barra avanza segundo a segundo. */
+        fraccion: fraccionEntre(desde, listo, reloj)
     };
 };
+
+/** Qué parte de un intervalo ya pasó (0 a 1). */
+export const fraccionEntre = (desde: number, hasta: number, reloj: number) =>
+    Math.min(1, Math.max(0, (reloj - desde) / Math.max(hasta - desde, 1)));
+
+/**
+ * Barra de avance del reposo, estilo iOS: pista tenue, relleno redondeado que avanza en línea
+ * recta con el reloj (se actualiza cada segundo y la transición de 1 s lo vuelve continuo) y
+ * pasa a verde al terminar. En 0 % queda un punto visible: la barra existe aunque no haya avanzado.
+ */
+export function BarraAvance({ fraccion, listo, grande = false, etiqueta }: {
+    fraccion: number; listo: boolean; grande?: boolean; etiqueta: string;
+}) {
+    const pct = listo ? 100 : fraccion * 100;
+    return (
+        <div role="progressbar" aria-label={etiqueta} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(pct)}
+            className={`relative w-full overflow-hidden rounded-full bg-slate-900/[0.07] ${grande ? 'h-2.5' : 'h-1.5'}`}>
+            <div className={`absolute inset-y-0 left-0 rounded-full transition-[width,background-color] duration-1000 ease-linear motion-reduce:transition-none ${listo ? 'bg-emerald-500' : 'bg-gradient-to-r from-amber-300 to-amber-500'}`}
+                style={{ width: `max(${pct}%, ${grande ? 10 : 6}px)` }} />
+        </div>
+    );
+}
+
+/** "37 %": el porcentaje que acompaña la barra (hacia abajo: nunca dice 100 % antes de tiempo). */
+export const porcentaje = (fraccion: number) => `${Math.floor(fraccion * 100)} %`;
+
+/** "Hoy", "Mañana", "mié 3 dic"… de una fecha sin hora (AAAA-MM-DD). */
+export const dia = (aaaammdd: string, reloj: number) => cuando(`${aaaammdd}T12:00:00`, reloj).split(',')[0];
 
 export const telaColor = (l: { tela: string; color: string | null }) => (l.color ? `${l.tela} · ${l.color}` : l.tela);
 
@@ -79,3 +118,82 @@ export const tonoColor = (hex: string | null): Tono | null => {
 export const Muestra = ({ hex, tam = 'w-5 h-5' }: { hex: string | null; tam?: string }) => (
     <span className={`${tam} rounded-full border-2 border-white ring-1 ring-slate-300 shadow-sm flex-shrink-0 inline-block`} style={{ background: hex || '#e2e8f0' }} aria-hidden="true" />
 );
+
+/** Estado de algo en una píldora: verde listo, ámbar reposa o falta, azul en camino, rosa atrasado. */
+const TONOS_ESTADO = {
+    listo: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    reposo: 'bg-amber-50 text-amber-800 border-amber-200',
+    camino: 'bg-sky-50 text-sky-800 border-sky-200',
+    alerta: 'bg-rose-50 text-rose-700 border-rose-200',
+    neutro: 'bg-slate-100 text-slate-700 border-slate-200'
+};
+export type TonoEstado = keyof typeof TONOS_ESTADO;
+export const Estado = ({ tono, icono, children }: { tono: TonoEstado; icono?: string; children: ReactNode }) => (
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[13px] font-semibold whitespace-nowrap ${TONOS_ESTADO[tono]}`}>
+        {icono && <i className={`fi ${icono} leading-none`} aria-hidden="true" />}{children}
+    </span>
+);
+
+const FONDOS_ROLLO = {
+    listo: 'border-emerald-200 bg-emerald-50/70',
+    reposo: 'border-amber-200 bg-amber-50/70',
+    camino: 'border-sky-200 bg-white',
+    neutro: 'border-slate-200 bg-white'
+};
+
+/**
+ * Un rollo en el detalle: su código R-N grande (se lee de lejos, desde la mesa), sus medidas y,
+ * a la derecha, su estado. Abajo, si hay, sus acciones. Una sola pieza para todas las vistas.
+ */
+export function Rollo({ codigo, medidas, estado, tiempo, tono = 'neutro', nota, acciones, onTocar, ayudaTocar }: {
+    codigo: string; medidas: ReactNode; estado?: ReactNode; tono?: keyof typeof FONDOS_ROLLO;
+    /** Lo que le falta o cuándo queda listo: en su propia línea, para que no apriete las medidas. */
+    tiempo?: ReactNode;
+    nota?: ReactNode; acciones?: ReactNode;
+    /** La tarjeta se toca: entera si no tiene `acciones`; si las tiene, la parte de arriba (no se anidan botones). */
+    onTocar?: () => void; ayudaTocar?: string;
+}) {
+    const contenido = (
+        <div>
+            <div className="flex items-baseline justify-between gap-3">
+                <span className="font-mono text-[22px] font-black tracking-[-0.02em] leading-tight text-slate-900">{codigo}</span>
+                {estado && <span className="flex-shrink-0 text-right">{estado}</span>}
+            </div>
+            <span className="block text-[13px] text-slate-600 tabular-nums mt-0.5">{medidas}</span>
+            {tiempo && <span className="block mt-1.5">{tiempo}</span>}
+        </div>
+    );
+    // Tocable: se hunde al apoyar el dedo (respuesta en el toque, no al soltar).
+    if (onTocar && (nota || acciones)) return (
+        <li data-rollo={codigo} className={`gh-aparece rounded-2xl border px-4 py-3.5 flex flex-col gap-2.5 min-w-0 transition-[border-color,box-shadow,background-color] duration-150 hover:border-gh-primary hover:shadow-sm ${FONDOS_ROLLO[tono]}`}>
+            <button type="button" onClick={onTocar} aria-label={ayudaTocar}
+                className="-mx-2 -mt-1.5 px-2 pt-1.5 pb-1 text-left rounded-xl cursor-pointer transition-[transform,background-color] duration-150 ease-out active:scale-[0.98] active:bg-gh-primarySoft focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-gh-primary/30">
+                {contenido}
+            </button>
+            {nota}
+            {acciones && <div className="flex flex-wrap items-center gap-1 min-w-0">{acciones}</div>}
+        </li>
+    );
+    if (onTocar) return (
+        <li data-rollo={codigo} className="gh-aparece min-w-0">
+            <button type="button" onClick={onTocar} aria-label={ayudaTocar}
+                className={`w-full text-left rounded-2xl border px-4 py-3.5 cursor-pointer transition-[transform,border-color,background-color,box-shadow] duration-150 ease-out hover:border-gh-primary hover:shadow-sm active:scale-[0.98] active:bg-gh-primarySoft focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-gh-primary/30 ${FONDOS_ROLLO[tono]}`}>
+                {contenido}
+            </button>
+        </li>
+    );
+    return (
+        <li data-rollo={codigo} className={`gh-aparece rounded-2xl border px-4 py-3.5 flex flex-col gap-2.5 min-w-0 transition-colors duration-500 ${FONDOS_ROLLO[tono]}`}>
+            {contenido}
+            {nota}
+            {acciones && <div className="flex flex-wrap items-center gap-1 min-w-0">{acciones}</div>}
+        </li>
+    );
+}
+
+/** Cuadrícula de rollos del detalle. */
+export const Rollos = ({ children }: { children: ReactNode }) => (
+    <ul className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-2.5">{children}</ul>
+);
+
+export const plural = (n: number, uno: string, varios: string) => `${n.toLocaleString('es-CO')} ${n === 1 ? uno : varios}`;

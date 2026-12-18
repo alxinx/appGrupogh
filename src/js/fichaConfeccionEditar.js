@@ -4,6 +4,7 @@ import { subirArchivoMolde, iniciarGeneracionIa, consultarIntentoIa, aprobarInte
 import { subirVideoProceso } from './subidaVideo.js';
 import { opcionesConfirmacion, cabeceraConfirmacion } from './modalConfirmacion.js';
 import { escaparHtml as esc } from './escaparHtml.js';
+import { pesos } from './pesos.js';
 
 // Editor de una ficha de confección ya creada (admin/procesos/fichas-confeccion/:idFicha,
 // "Abrir" desde la Biblioteca). La ficha describe la prenda: acá se ajustan los textos, el
@@ -409,7 +410,6 @@ import { escaparHtml as esc } from './escaparHtml.js';
         });
         let guardado = leer();
 
-        const pesos = (n) => `$${Math.round(Number(n) || 0).toLocaleString('es-CO')}`;
         // De un texto largo, el pedazo donde empieza el cambio (no su comienzo, que no cambió).
         const tramoCambiado = (antes, ahora) => {
             if (!ahora) return '(vacío)';

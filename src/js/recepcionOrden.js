@@ -44,6 +44,7 @@ const rollosQueLlegan = (fila, l) => [...fila.querySelectorAll('[data-rollo-lleg
     if (el.matches('[data-codigo]')) {
         return el.checked ? [{ codigo: el.dataset.codigo, kg: l.rollosDeclarados[Number(el.dataset.i)].pesoKg }] : [];
     }
+    if (el.disabled) return [];   // rollo pendiente con su interruptor apagado: no llegó
     const kg = window.leerDecimal(el.value);
     return [{ inp: el, pesoKg: kg, kg: Number(kg) > 0 ? Number(kg) : 0 }];
 });
@@ -59,7 +60,7 @@ const pintarResumen = (fila, l) => {
         const rollos = rollosQueLlegan(fila, l);
         const devueltos = rollosDevueltos(fila).length;
         const kg = rollos.reduce((t, r) => t + r.kg, 0);
-        const total = l.rollosDeclarados.length - devueltos + rollos.filter(r => !r.codigo).length;
+        const total = l.rollosDeclarados.length - devueltos + fila.querySelectorAll('[data-rollo-nuevo]').length;
         fila.querySelector('[data-cuenta-rollos]').textContent = `${rollos.length} de ${total}`;
         const precio = precioDe(fila, l);
         const textoDevueltos = devueltos ? `Se devuelve${devueltos === 1 ? '' : 'n'} ${devueltos} rollo${devueltos === 1 ? '' : 's'} al proveedor` : '';
@@ -103,7 +104,8 @@ const filaContenido = (l) => {
 // se le imprimió y sus kilos) con un interruptor para confirmar que llegó. Arrancan apagados:
 // se prenden al tener el rollo en la mano. Un rollo que no venía en el despacho se agrega con
 // sus kilos. Sin despacho declarado (p. ej. "La mercancía ya llegó") arranca con una tarjeta
-// por cada rollo pendiente. Lo mismo valida el servidor (validarRecepcionOrden).
+// por cada rollo pendiente, también APAGADA (2026-12-12): sus kilos se piden solo al prenderla,
+// así un rollo que no llegó no frena la recepción. Lo mismo valida el servidor (validarRecepcionOrden).
 const MAX_ROLLOS = 200;
 // Motivos rápidos de una devolución: llenan el campo, que se puede completar a mano.
 const MOTIVOS_DEVOLUCION = ['Manchado', 'Color distinto', 'Defecto en la tela', 'Ancho menor'];
@@ -148,18 +150,37 @@ const marcarDevuelto = (tarjeta, devolver) => {
     tarjeta.querySelector('[data-estado-rollo]').classList.toggle('text-rose-700', devolver);
     if (devolver) tarjeta.querySelector('[data-motivo-devolucion]').focus();
 };
-const tarjetaNueva = () => `
-               <div class="flex items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2" data-rollo-nuevo>
-                   <span class="min-w-0 flex-1">
+/**
+ * Un rollo sin código todavía. `pendiente`: uno de los que faltan por llegar, con su interruptor
+ * apagado y los kilos deshabilitados hasta prenderlo; sin él, uno agregado a mano (ya cuenta).
+ */
+const tarjetaNueva = ({ pendiente = false } = {}) => `
+               <div class="flex items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2 transition-colors has-[[data-activar-rollo]:checked]:border-solid has-[[data-activar-rollo]:checked]:border-gh-primary/50 has-[[data-activar-rollo]:checked]:bg-gh-primarySoft/50" data-rollo-nuevo>
+                   ${pendiente ? `<label class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                       ${interruptorHtml('data-activar-rollo aria-label="Llegó este rollo"')}
+                       <span class="min-w-0">
+                           <span class="block text-xs font-bold text-slate-700">Rollo pendiente</span>
+                           <span class="block text-[11px] text-slate-500" data-estado-pendiente>Préndelo si llegó</span>
+                       </span>
+                   </label>` : `<span class="min-w-0 flex-1">
                        <span class="block text-xs font-bold text-slate-700">Rollo nuevo</span>
-                       <span class="block text-[11px] text-slate-400">Toma su código al recibir</span>
-                   </span>
+                       <span class="block text-[11px] text-slate-500">Toma su código al recibir</span>
+                   </span>`}
                    <span class="relative w-24">
-                       <input type="text" inputmode="decimal" autocomplete="off" data-rollo-llega class="field-text text-sm text-right pr-8" placeholder="0" aria-label="Kilos del rollo nuevo">
-                       <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-400">kg</span>
+                       <input type="text" inputmode="decimal" autocomplete="off" data-rollo-llega ${pendiente ? 'disabled' : ''} class="field-text text-sm text-right pr-8 disabled:opacity-50 disabled:cursor-not-allowed" placeholder="0" aria-label="Kilos del rollo">
+                       <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-500">kg</span>
                    </span>
-                   <button type="button" data-quitar-rollo class="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer" aria-label="Quitar este rollo"><i class="fi fi-rr-cross-small"></i></button>
+                   ${pendiente ? '' : '<button type="button" data-quitar-rollo class="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer" aria-label="Quitar este rollo"><i class="fi fi-rr-cross-small"></i></button>'}
                </div>`;
+/** Prende o apaga un rollo pendiente: sus kilos se habilitan (y se piden) solo prendido. */
+const activarPendiente = (tarjeta, activo, enfocar = true) => {
+    const inp = tarjeta.querySelector('[data-rollo-llega]');
+    tarjeta.querySelector('[data-activar-rollo]').checked = activo;
+    inp.disabled = !activo;
+    if (!activo) { inp.value = ''; inp.classList.remove('field-text-error'); }
+    tarjeta.querySelector('[data-estado-pendiente]').textContent = activo ? 'Escribe sus kilos' : 'Préndelo si llegó';
+    if (activo && enfocar) inp.focus();
+};
 const pintarRollos = (fila, l) => {
     const declarados = l.rollosDeclarados || [];
     const pendientes = Math.max(Math.round(l.cantidad - (l.cantidadRecibida || 0)), 0);
@@ -168,11 +189,11 @@ const pintarRollos = (fila, l) => {
            <div class="flex flex-wrap items-center justify-between gap-2">
                <p class="text-xs text-slate-500">${declarados.length
                    ? 'Prende cada rollo que llegó, con la etiqueta que se le imprimió.'
-                   : 'El proveedor no declaró rollos: escribe los kilos de cada uno.'} Entran sin medir; los metros se escriben al usarlos en un corte.</p>
-               ${declarados.length > 1 ? '<button type="button" data-todos-rollos class="text-xs font-bold text-gh-primaryHover hover:underline cursor-pointer">Llegaron todos</button>' : ''}
+                   : 'El proveedor no declaró rollos: prende cada rollo que llegó y escribe sus kilos.'} Entran sin medir; los metros se escriben al usarlos en un corte.</p>
+               ${declarados.length > 1 || nuevas > 1 ? '<button type="button" data-todos-rollos class="text-xs font-bold text-gh-primaryHover hover:underline cursor-pointer">Llegaron todos</button>' : ''}
            </div>
            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 items-start" data-lista-rollos>
-               ${declarados.map(tarjetaDeclarado).join('')}${tarjetaNueva().repeat(nuevas)}
+               ${declarados.map(tarjetaDeclarado).join('')}${tarjetaNueva({ pendiente: true }).repeat(nuevas)}
            </div>
            <button type="button" data-agregar-rollo class="self-start inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-gh-primaryHover cursor-pointer">
                <i class="fi fi-rr-add"></i> ${declarados.length ? 'Rollo que no venía en el despacho' : 'Otro rollo'}</button>`;
@@ -239,7 +260,7 @@ const contarPorColor = (barra, cont) => {
         const conRollos = filas.filter(f => f.querySelector('[data-rollos]'));
         if (!conRollos.length) { el.textContent = String(filas.length); return; }
         const total = conRollos.reduce((t, f) => t + f.querySelectorAll('[data-rollo-llega]').length, 0);
-        const llegan = conRollos.reduce((t, f) => t + [...f.querySelectorAll('[data-rollo-llega]')].filter(i => (i.type === 'checkbox' ? i.checked : true)).length, 0);
+        const llegan = conRollos.reduce((t, f) => t + [...f.querySelectorAll('[data-rollo-llega]')].filter(i => (i.type === 'checkbox' ? i.checked : !i.disabled)).length, 0);
         el.textContent = `${llegan}/${total}`;
     });
 };
@@ -292,7 +313,10 @@ const pintarFilas = (cont, lineas) => {
         window.initMoneyInput?.(fila.querySelector('[data-valor-recibir]'));
         const alCambiar = () => { pintarResumen(fila, l); contarPorColor(barra, cont); };
         fila.addEventListener('input', alCambiar);
-        fila.addEventListener('change', alCambiar);
+        fila.addEventListener('change', (e) => {
+            if (e.target.matches('[data-activar-rollo]')) activarPendiente(e.target.closest('[data-rollo-nuevo]'), e.target.checked);
+            alCambiar();
+        });
         if (l.porRollo) {
             fila.addEventListener('click', (e) => {
                 const lista = fila.querySelector('[data-lista-rollos]');
@@ -313,9 +337,13 @@ const pintarFilas = (cont, lineas) => {
                     campo.classList.remove('field-text-error');
                     campo.focus();
                 } else if (e.target.closest('[data-todos-rollos]')) {
-                    const todos = [...lista.querySelectorAll('[data-codigo]:not(:disabled)')];
+                    const todos = [...lista.querySelectorAll('[data-codigo]:not(:disabled), [data-activar-rollo]')];
                     const prender = todos.some(i => !i.checked);
-                    todos.forEach(i => { i.checked = prender; });
+                    todos.forEach(i => {
+                        if (i.matches('[data-activar-rollo]')) activarPendiente(i.closest('[data-rollo-nuevo]'), prender, false);
+                        else i.checked = prender;
+                    });
+                    if (prender) lista.querySelector('[data-rollo-llega]:not([data-codigo]):not(:disabled)')?.focus();
                 } else return;
                 alCambiar();
             });
@@ -412,6 +440,35 @@ export function pedirRecepcion(lineasRecibidas) {
             if (datos) terminar(datos);
         }, opts);
     });
+}
+
+/**
+ * Lo que sigue faltando de cada línea después de esta recepción (en su unidad de compra): lo
+ * pedido − lo ya recibido − lo que llega ahora. Un rollo devuelto no llega, así que sigue
+ * faltando (se espera su reemplazo). `recepcion` es lo que resolvió pedirRecepcion.
+ * @returns [{ nombre, color, falta, unidad }]
+ */
+export function mercanciaPendiente(lineas, recepcion) {
+    const llegaDe = new Map(recepcion.map(r => [r.clave, Number(r.cantidadLlega) || 0]));
+    return lineas.flatMap(l => {
+        const falta = Math.round((Number(l.cantidad) - Number(l.cantidadRecibida || 0) - (llegaDe.get(l.clave) || 0)) * 1000) / 1000;
+        return falta > 0 ? [{ nombre: l.nombreMaterial, color: l.colorNombre || null, falta, unidad: UNIDAD_ETIQUETA[l.unidadCompra] || '' }] : [];
+    });
+}
+
+/**
+ * Advertencia de la ventana de confirmación cuando todavía falta mercancía (2026-12-12): qué
+ * falta y que se puede recibir así. '' si llegó todo.
+ */
+export function avisoMercanciaPendiente(pendiente, { sinMargen = false } = {}) {
+    if (!pendiente.length) return '';
+    const MAX = 6;
+    const filas = pendiente.slice(0, MAX).map(p => `<li><strong>${esc(p.nombre)}${p.color ? ` · ${esc(p.color)}` : ''}</strong>: faltan ${esc(window.mostrarDecimal(p.falta))} ${esc(p.unidad)}</li>`).join('');
+    const mas = pendiente.length > MAX ? `<li>y ${pendiente.length - MAX} línea${pendiente.length - MAX === 1 ? '' : 's'} más</li>` : '';
+    return `<div class="gh-conf-aviso gh-conf-aviso--alerta text-left ${sinMargen ? '" style="margin:0' : 'mb-2'}"><i class="fi fi-rr-triangle-warning"></i>
+        <span><strong>Todavía falta mercancía.</strong>
+            <ul class="mt-1 mb-1.5 list-disc pl-4">${filas}${mas}</ul>
+            ¿Quieres recibir así? Entra solo lo que llegó; lo que falta se recibe después desde esta misma orden.</span></div>`;
 }
 
 /** Contenido fijo de una presentación en esa unidad de consumo (tabla del servidor), o null. */

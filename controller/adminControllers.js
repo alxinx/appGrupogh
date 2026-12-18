@@ -41,14 +41,14 @@ import {mailWelcomeEmployer} from '../helpers/mailNewEmployer.js'
 import { CODIGOS_TIPO_DOCUMENTO_EMPLEADO, validarDatosEmpleado, buscarConflictosEmpleado, responderErroresEmpleado, leerPermisosJSON, verificarPermisosAsignables, rolDeCargo } from '../helpers/empleados.js';
 import { sincronizarContrasenaInicial } from '../helpers/contrasena.js';
 import { Sequelize, Op, fn, col, literal } from "sequelize";
-import { _generarPDFCuadre, _calcularTransaccionesCaja, _efectivoDisponibleParaTraslado } from './storeControllers.js';
+import { enviarPdfCuadre, _calcularTransaccionesCaja, _efectivoDisponibleParaTraslado } from './storeControllers.js';
 import { resolverIds, validarCodigoConPermiso } from '../middlewares/verificarPermisoEmpleado.js';
 import { crearConCodigo } from '../helpers/secuencias.js';
 import ExcelJS from 'exceljs';
 import { enviarExcelCodigos } from '../helpers/excelCodigos.js';
 import { tituloLista } from '../helpers/textoLista.js';
-import { buscarAbonosPeriodo, sumarAbonosPorMetodo, aplicarAbonoFIFO, bloquearFacturasCreditoCliente, ventasYPagosPeriodo, bucketPagosVacio, acumularEnBucketPagos, facturasCreditoCliente, METODOS_PAGO, METODO_POR_TIPO_CUENTA } from '../helpers/abonosCredito.js';
-import { round2 } from '../helpers/formatMoney.js';
+import { buscarAbonosPeriodo, sumarAbonosPorMetodo, aplicarAbonoFIFO, bloquearFacturasCreditoCliente, ventasYPagosPeriodo, bucketPagosVacio, acumularEnBucketPagos, facturasCreditoCliente, METODOS_PAGO, METODOS_ELECTRONICOS, METODO_POR_TIPO_CUENTA } from '../helpers/abonosCredito.js';
+import { round2, pesos } from '../helpers/formatMoney.js';
 import { PORTAL_URL } from '../config/marca.js';
 import { subirComprobantes, borrarComprobantes, urlComprobante } from '../helpers/comprobantesMovimiento.js';
 import { imagenAWebpSegura } from '../helpers/imagenSegura.js';
@@ -942,7 +942,7 @@ const stockPorTiendaProducto = async (req, res) => {
             bajo:   (parseInt(r.total) || 0) <= UMBRAL_BAJO
         }));
 
-        return res.json({ success: true, datos, umbral: UMBRAL_BAJO });
+        return res.json({ success: true, datos });
     } catch (e) {
         console.error('stockPorTiendaProducto:', e);
         return res.status(500).json({ success: false });
@@ -1443,12 +1443,12 @@ const newCliente = async (req, res) => {
     }
 };
 
-// Mismo vocabulario que CLIENTES.tipoDocumento (ENUM) y que EMPLEADOS.TipoDocumento —
-// NIT queda fuera porque para persona natural nunca se envía (esEmpresa lo fuerza a NIT
-// más abajo), y así el 400 explica bien qué pasó en vez de dejar que la caiga el ENUM.
+// ─── NUEVO / EDITAR CLIENTE — piezas compartidas ─────────────────────────────
+// El alta y la edición del panel leen el mismo formulario, con las mismas reglas: una
+// sola copia de la validación, de los datos de las tres tablas y de los documentos.
 
-// ─── NUEVO CLIENTE — GUARDAR ──────────────────────────────────────────────────
-const saveCliente = async (req, res) => {
+/** Valida el body del formulario de cliente. @returns {{ error }} | { numeroDoc, cliente, tributario, ubicacion, idDepartamento, idMunicipio } */
+const leerFormularioCliente = (body) => {
     const {
         tipo_persona, tipoDocumento, numero_doc, digito_verif,
         primer_nombre, segundo_nombre, primer_apellido, segundo_apellido,
@@ -1456,37 +1456,102 @@ const saveCliente = async (req, res) => {
         regimen_fiscal, condicion_tributaria,
         ciiu, descripcion_ciiu, fecha_rut,
         idDepartamento, idMunicipio, direccion, codigo_postal
-    } = req.body;
+    } = body;
 
-    // Validación mínima
+    // NIT queda fuera del tipo de documento de una persona natural (esEmpresa lo fuerza a
+    // NIT), así el 400 explica qué pasó en vez de dejar que lo rechace el ENUM.
     const esEmpresa = tipo_persona === 'J';
-    if (esEmpresa && !razon_social?.trim())
-        return res.status(400).json({ success: false, mensaje: 'La razón social es requerida.' });
-    if (!esEmpresa && !primer_nombre?.trim())
-        return res.status(400).json({ success: false, mensaje: 'El primer nombre es requerido.' });
-    if (!numero_doc?.trim())
-        return res.status(400).json({ success: false, mensaje: 'El número de documento es requerido.' });
+    if (esEmpresa && !razon_social?.trim()) return { error: 'La razón social es requerida.' };
+    if (!esEmpresa && !primer_nombre?.trim()) return { error: 'El primer nombre es requerido.' };
+    if (!numero_doc?.trim()) return { error: 'El número de documento es requerido.' };
     if (!esEmpresa && tipoDocumento && !TIPOS_DOC_CLIENTE_NATURAL.includes(tipoDocumento))
-        return res.status(400).json({ success: false, mensaje: 'Tipo de documento inválido.' });
+        return { error: 'Tipo de documento inválido.' };
 
+    const numeroDoc = numero_doc.trim();
+    return {
+        numeroDoc, idDepartamento, idMunicipio,
+        cliente: {
+            tipo_persona:     tipo_persona || 'N',
+            tipoDocumento:    esEmpresa ? 'NIT' : (tipoDocumento || 'CC'),
+            numero_doc:       numeroDoc,
+            digito_verif:     esEmpresa ? (digito_verif?.trim() || null) : null,
+            razon_social:     esEmpresa ? toPascal(razon_social) : null,
+            primer_nombre:    !esEmpresa ? toPascal(primer_nombre) : null,
+            segundo_nombre:   !esEmpresa ? toPascal(segundo_nombre) : null,
+            primer_apellido:  !esEmpresa ? toPascal(primer_apellido) : null,
+            segundo_apellido: !esEmpresa ? toPascal(segundo_apellido) : null,
+            email:            email?.trim().toLowerCase() || null,
+            telefono:         telefono?.trim() || null,
+            genero:           !esEmpresa ? (genero || null) : null
+        },
+        tributario: {
+            regimen_fiscal:     regimen_fiscal || '49',
+            gran_contribuyente: condicion_tributaria === 'gran_contribuyente',
+            autorretenedor:     condicion_tributaria === 'autorretenedor',
+            agente_retencion:   condicion_tributaria === 'agente_retencion',
+            obligado_aduanero:  condicion_tributaria === 'obligado_aduanero',
+            ciiu:               ciiu?.trim() || null,
+            descripcion_ciiu:   toPascal(descripcion_ciiu),
+            fecha_rut:          fecha_rut || null
+        },
+        ubicacion: { direccion: toPascal(direccion), codigo_postal: codigo_postal?.trim() || null }
+    };
+};
+
+/**
+ * Lo que se revisa contra la base antes de abrir la transacción: documento libre (salvo el
+ * del propio cliente al editar) y departamento + ciudad del DANE.
+ * @returns {{ status, mensaje }} | {{ ubicacion }} con los datos de CLIENTES_UBICACION.
+ */
+const revisarClienteEnBase = async (form, { idClienteExcluido = null, contexto }) => {
     try {
-        // Unicidad de numero_doc (guard previo a la transacción)
-        const existe = await Clientes.findOne({ where: { numero_doc: numero_doc.trim() } });
-        if (existe) return res.status(400).json({ success: false, mensaje: `El documento ${numero_doc.trim()} ya está registrado para otro cliente.` });
+        const where = { numero_doc: form.numeroDoc };
+        if (idClienteExcluido) where.idCliente = { [Op.ne]: idClienteExcluido };
+        if (await Clientes.findOne({ where }))
+            return { status: 400, mensaje: `El documento ${form.numeroDoc} ya está registrado para otro cliente.` };
     } catch (e) {
-        console.error('saveCliente – check unicidad:', e);
-        return res.status(500).json({ success: false, mensaje: 'Error al validar el documento.' });
+        console.error(`${contexto} – check unicidad:`, e);
+        return { status: 500, mensaje: 'Error al validar el documento.' };
     }
-
     // Departamento y ciudad son obligatorios y se validan contra el DANE (helpers/clientes.js).
-    let ubicacionDane;
+    let dane;
     try {
-        ubicacionDane = await resolverUbicacionDane(idDepartamento, idMunicipio);
+        dane = await resolverUbicacionDane(form.idDepartamento, form.idMunicipio);
     } catch (e) {
-        console.error('saveCliente – ubicación:', e);
-        return res.status(500).json({ success: false, mensaje: 'Error al validar la ubicación.' });
+        console.error(`${contexto} – ubicación:`, e);
+        return { status: 500, mensaje: 'Error al validar la ubicación.' };
     }
-    if (!ubicacionDane.ok) return res.status(400).json({ success: false, mensaje: ubicacionDane.mensaje });
+    if (!dane.ok) return { status: 400, mensaje: dane.mensaje };
+    return {
+        ubicacion: {
+            idDepartamento:     dane.idDepartamento,
+            nombreDepartamento: dane.nombreDepartamento,
+            idMunicipio:        dane.idMunicipio,
+            nombreMunicipio:    dane.nombreMunicipio,
+            ...form.ubicacion
+        }
+    };
+};
+
+/** Sube los documentos del formulario (si vienen) dentro de la transacción; anota las rutas en `subidos`. */
+const guardarDocumentosCliente = async (req, idCliente, subidos, transaction) => {
+    const archivos = req.files?.documentos || [];
+    if (!archivos.length) return;
+    // Mismo filtro de todos los documentos (helpers/comprobantesMovimiento.js).
+    const { docs, subidos: rutas } = await subirComprobantes({
+        archivos, idPropietario: idCliente, pertenece: 'cliente',
+        prefijo: 'cli', carpeta: 'clientes', permitirOffice: true, anchoMaximo: 1500
+    });
+    subidos.push(...rutas);
+    await Documentacion.bulkCreate(docs, { transaction });
+};
+
+// ─── NUEVO CLIENTE — GUARDAR ──────────────────────────────────────────────────
+const saveCliente = async (req, res) => {
+    const form = leerFormularioCliente(req.body);
+    if (form.error) return res.status(400).json({ success: false, mensaje: form.error });
+    const revision = await revisarClienteEnBase(form, { contexto: 'saveCliente' });
+    if (revision.mensaje) return res.status(revision.status).json({ success: false, mensaje: revision.mensaje });
 
     let t = null;
     const uploadedKeys = [];
@@ -1497,47 +1562,10 @@ const saveCliente = async (req, res) => {
         // Las tres tablas del alta (cliente + tributario + ubicación) las escribe el helper
         // que comparte con la importación masiva — helpers/clientes.js.
         const idCliente = await crearClienteCompleto({
-            tipo_persona:     tipo_persona || 'N',
-            tipoDocumento:    esEmpresa ? 'NIT' : (tipoDocumento || 'CC'),
-            numero_doc:       numero_doc.trim(),
-            digito_verif:     esEmpresa ? (digito_verif?.trim() || null) : null,
-            razon_social:     esEmpresa ? toPascal(razon_social) : null,
-            primer_nombre:    !esEmpresa ? toPascal(primer_nombre) : null,
-            segundo_nombre:   !esEmpresa ? toPascal(segundo_nombre) : null,
-            primer_apellido:  !esEmpresa ? toPascal(primer_apellido) : null,
-            segundo_apellido: !esEmpresa ? toPascal(segundo_apellido) : null,
-            email:            email?.trim().toLowerCase() || null,
-            telefono:         telefono?.trim() || null,
-            genero:           !esEmpresa ? (genero || null) : null,
-            regimen_fiscal:     regimen_fiscal || '49',
-            gran_contribuyente: condicion_tributaria === 'gran_contribuyente',
-            autorretenedor:     condicion_tributaria === 'autorretenedor',
-            agente_retencion:   condicion_tributaria === 'agente_retencion',
-            obligado_aduanero:  condicion_tributaria === 'obligado_aduanero',
-            ciiu:               ciiu?.trim() || null,
-            descripcion_ciiu:   toPascal(descripcion_ciiu),
-            fecha_rut:          fecha_rut || null,
-            ubicacion: {
-                idDepartamento:     ubicacionDane.idDepartamento,
-                nombreDepartamento: ubicacionDane.nombreDepartamento,
-                idMunicipio:        ubicacionDane.idMunicipio,
-                nombreMunicipio:    ubicacionDane.nombreMunicipio,
-                direccion:     toPascal(direccion),
-                codigo_postal: codigo_postal?.trim() || null
-            }
+            ...form.cliente, ...form.tributario, ubicacion: revision.ubicacion
         }, t);
 
-        // 4. Documentos (solo si vienen archivos)
-        const archivos = req.files?.documentos || [];
-        if (archivos.length > 0) {
-            // Mismo filtro de todos los documentos (helpers/comprobantesMovimiento.js).
-            const { docs, subidos } = await subirComprobantes({
-                archivos, idPropietario: idCliente, pertenece: 'cliente',
-                prefijo: 'cli', carpeta: 'clientes', permitirOffice: true, anchoMaximo: 1500
-            });
-            uploadedKeys.push(...subidos);
-            await Documentacion.bulkCreate(docs, { transaction: t });
-        }
+        await guardarDocumentosCliente(req, idCliente, uploadedKeys, t);
 
         await t.commit();
         return res.json({ success: true, idCliente });
@@ -1597,41 +1625,10 @@ const editarClienteForm = async (req, res) => {
 // ─── EDITAR CLIENTE — GUARDAR ─────────────────────────────────────────────────
 const updateCliente = async (req, res) => {
     const { idCliente } = req.params;
-    const {
-        tipo_persona, tipoDocumento, numero_doc, digito_verif,
-        primer_nombre, segundo_nombre, primer_apellido, segundo_apellido,
-        razon_social, email, telefono, genero,
-        regimen_fiscal, condicion_tributaria,
-        ciiu, descripcion_ciiu, fecha_rut,
-        idDepartamento, idMunicipio, direccion, codigo_postal
-    } = req.body;
-
-    const esEmpresa = tipo_persona === 'J';
-    if (esEmpresa && !razon_social?.trim())
-        return res.status(400).json({ success: false, mensaje: 'La razón social es requerida.' });
-    if (!esEmpresa && !primer_nombre?.trim())
-        return res.status(400).json({ success: false, mensaje: 'El primer nombre es requerido.' });
-    if (!numero_doc?.trim())
-        return res.status(400).json({ success: false, mensaje: 'El número de documento es requerido.' });
-    if (!esEmpresa && tipoDocumento && !TIPOS_DOC_CLIENTE_NATURAL.includes(tipoDocumento))
-        return res.status(400).json({ success: false, mensaje: 'Tipo de documento inválido.' });
-
-    try {
-        const existe = await Clientes.findOne({ where: { numero_doc: numero_doc.trim(), idCliente: { [Op.ne]: idCliente } } });
-        if (existe) return res.status(400).json({ success: false, mensaje: `El documento ${numero_doc.trim()} ya está registrado para otro cliente.` });
-    } catch (e) {
-        console.error('updateCliente – check unicidad:', e);
-        return res.status(500).json({ success: false, mensaje: 'Error al validar el documento.' });
-    }
-
-    let ubicacionDane;
-    try {
-        ubicacionDane = await resolverUbicacionDane(idDepartamento, idMunicipio);
-    } catch (e) {
-        console.error('updateCliente – ubicación:', e);
-        return res.status(500).json({ success: false, mensaje: 'Error al validar la ubicación.' });
-    }
-    if (!ubicacionDane.ok) return res.status(400).json({ success: false, mensaje: ubicacionDane.mensaje });
+    const form = leerFormularioCliente(req.body);
+    if (form.error) return res.status(400).json({ success: false, mensaje: form.error });
+    const revision = await revisarClienteEnBase(form, { idClienteExcluido: idCliente, contexto: 'updateCliente' });
+    if (revision.mensaje) return res.status(revision.status).json({ success: false, mensaje: revision.mensaje });
 
     let t = null;
     const uploadedKeys = [];
@@ -1639,69 +1636,20 @@ const updateCliente = async (req, res) => {
     try {
         t = await db.transaction();
 
-        await Clientes.update({
-            tipo_persona:     tipo_persona || 'N',
-            tipoDocumento:   esEmpresa ? 'NIT' : (tipoDocumento || 'CC'),
-            numero_doc:       numero_doc.trim(),
-            digito_verif:     esEmpresa ? (digito_verif?.trim() || null) : null,
-            razon_social:     esEmpresa ? toPascal(razon_social) : null,
-            primer_nombre:    !esEmpresa ? toPascal(primer_nombre) : null,
-            segundo_nombre:   !esEmpresa ? toPascal(segundo_nombre) : null,
-            primer_apellido:  !esEmpresa ? toPascal(primer_apellido) : null,
-            segundo_apellido: !esEmpresa ? toPascal(segundo_apellido) : null,
-            email:            email?.trim().toLowerCase() || null,
-            telefono:         telefono?.trim() || null,
-            genero:           !esEmpresa ? (genero || null) : null
-        }, { where: { idCliente }, transaction: t });
+        await Clientes.update(form.cliente, { where: { idCliente }, transaction: t });
 
-        const trib = await ClientesTributario.findOne({ where: { idCliente } });
-        const tributarioData = {
-            idCliente,
-            regimen_fiscal:     regimen_fiscal || '49',
-            gran_contribuyente: condicion_tributaria === 'gran_contribuyente',
-            autorretenedor:     condicion_tributaria === 'autorretenedor',
-            agente_retencion:   condicion_tributaria === 'agente_retencion',
-            obligado_aduanero:  condicion_tributaria === 'obligado_aduanero',
-            ciiu:               ciiu?.trim() || null,
-            descripcion_ciiu:   toPascal(descripcion_ciiu),
-            fecha_rut:          fecha_rut || null
-        };
-        if (trib) {
-            await trib.update(tributarioData, { transaction: t });
-        } else {
-            await ClientesTributario.create(tributarioData, { transaction: t });
-        }
+        const tributarioData = { idCliente, ...form.tributario };
+        const trib = await ClientesTributario.findOne({ where: { idCliente }, transaction: t });
+        if (trib) await trib.update(tributarioData, { transaction: t });
+        else await ClientesTributario.create(tributarioData, { transaction: t });
 
-        // Ubicación ya validada contra el DANE arriba: siempre hay depto y ciudad.
-        {
-            const ubicData = {
-                idCliente,
-                idDepartamento:     ubicacionDane.idDepartamento,
-                nombreDepartamento: ubicacionDane.nombreDepartamento,
-                idMunicipio:        ubicacionDane.idMunicipio,
-                nombreMunicipio:    ubicacionDane.nombreMunicipio,
-                direccion:          toPascal(direccion),
-                codigo_postal:      codigo_postal?.trim() || null,
-                es_principal:       true
-            };
-            const ubic = await ClientesUbicacion.findOne({ where: { idCliente, es_principal: true }, transaction: t });
-            if (ubic) {
-                await ubic.update(ubicData, { transaction: t });
-            } else {
-                await ClientesUbicacion.create(ubicData, { transaction: t });
-            }
-        }
+        // Ubicación ya validada contra el DANE: siempre hay depto y ciudad.
+        const ubicData = { idCliente, ...revision.ubicacion, es_principal: true };
+        const ubic = await ClientesUbicacion.findOne({ where: { idCliente, es_principal: true }, transaction: t });
+        if (ubic) await ubic.update(ubicData, { transaction: t });
+        else await ClientesUbicacion.create(ubicData, { transaction: t });
 
-        const archivos = req.files?.documentos || [];
-        if (archivos.length > 0) {
-            // Mismo filtro de todos los documentos (helpers/comprobantesMovimiento.js).
-            const { docs, subidos } = await subirComprobantes({
-                archivos, idPropietario: idCliente, pertenece: 'cliente',
-                prefijo: 'cli', carpeta: 'clientes', permitirOffice: true, anchoMaximo: 1500
-            });
-            uploadedKeys.push(...subidos);
-            await Documentacion.bulkCreate(docs, { transaction: t });
-        }
+        await guardarDocumentosCliente(req, idCliente, uploadedKeys, t);
 
         await t.commit();
         return res.json({ success: true, idCliente });
@@ -1806,6 +1754,22 @@ const getClientesStats = async (req, res) => {
     }
 };
 
+// Dos datos que muestran el perfil del cliente y su página de crédito (una sola copia).
+/** Ubicación principal del cliente: [{ direccion, nombreMunicipio, nombreDepartamento }] o []. */
+const _ubicacionPrincipalCliente = (idCliente) => db.query(`
+    SELECT direccion, nombreMunicipio, nombreDepartamento
+    FROM CLIENTES_UBICACION WHERE idCliente = :idCliente AND es_principal = 1 LIMIT 1
+`, { replacements: { idCliente }, type: db.QueryTypes.SELECT });
+
+/** El vendedor de su última factura: [{ vendedor }] o []. */
+const _ultimoVendedorCliente = (idCliente) => db.query(`
+    SELECT TRIM(CONCAT(COALESCE(e.PrimerNombre,''), ' ', COALESCE(e.PrimerApellido,''))) AS vendedor
+    FROM FACTURA_CLIENTES fc
+    LEFT JOIN EMPLEADOS e ON e.idEmpleado = fc.idEmpleado
+    WHERE fc.idCliente = :idCliente AND fc.idEmpleado IS NOT NULL
+    ORDER BY fc.createdAt DESC LIMIT 1
+`, { replacements: { idCliente }, type: db.QueryTypes.SELECT });
+
 // ─── PERFIL CLIENTE ───────────────────────────────────────────────────────────
 const getClientePerfil = async (req, res) => {
     const { idCliente } = req.params;
@@ -1822,12 +1786,7 @@ const getClientePerfil = async (req, res) => {
                              'email','telefono','genero','activo','credito','createdAt']
             }),
 
-            db.query(`
-                SELECT direccion, nombreMunicipio, nombreDepartamento
-                FROM CLIENTES_UBICACION
-                WHERE idCliente = :idCliente AND es_principal = 1
-                LIMIT 1
-            `, { replacements: { idCliente }, type: db.QueryTypes.SELECT }),
+            _ubicacionPrincipalCliente(idCliente),
 
             db.query(`
                 SELECT MAX(fc.fechaEmision) AS ultimaCompra,
@@ -1840,13 +1799,7 @@ const getClientePerfil = async (req, res) => {
                 WHERE fc.idCliente = :idCliente
             `, { replacements: { idCliente }, type: db.QueryTypes.SELECT }),
 
-            db.query(`
-                SELECT TRIM(CONCAT(COALESCE(e.PrimerNombre,''), ' ', COALESCE(e.PrimerApellido,''))) AS vendedor
-                FROM FACTURA_CLIENTES fc
-                LEFT JOIN EMPLEADOS e ON e.idEmpleado = fc.idEmpleado
-                WHERE fc.idCliente = :idCliente AND fc.idEmpleado IS NOT NULL
-                ORDER BY fc.createdAt DESC LIMIT 1
-            `, { replacements: { idCliente }, type: db.QueryTypes.SELECT }),
+            _ultimoVendedorCliente(idCliente),
 
             db.query(`
                 SELECT COUNT(*) AS cnt FROM FACTURA_CLIENTES
@@ -2312,17 +2265,8 @@ const dashboardClienteCredito = async (req, res) => {
         if (!creditoDisponible) return res.redirect('/admin/clientes');
 
         const [ubicacionRows, vendedorRows, abonosRows] = await Promise.all([
-            db.query(`
-                SELECT direccion, nombreMunicipio, nombreDepartamento
-                FROM CLIENTES_UBICACION WHERE idCliente = :idCliente AND es_principal = 1 LIMIT 1
-            `, { replacements: { idCliente }, type: db.QueryTypes.SELECT }),
-            db.query(`
-                SELECT TRIM(CONCAT(COALESCE(e.PrimerNombre,''), ' ', COALESCE(e.PrimerApellido,''))) AS vendedor
-                FROM FACTURA_CLIENTES fc
-                LEFT JOIN EMPLEADOS e ON e.idEmpleado = fc.idEmpleado
-                WHERE fc.idCliente = :idCliente AND fc.idEmpleado IS NOT NULL
-                ORDER BY fc.createdAt DESC LIMIT 1
-            `, { replacements: { idCliente }, type: db.QueryTypes.SELECT }),
+            _ubicacionPrincipalCliente(idCliente),
+            _ultimoVendedorCliente(idCliente),
             db.query(`
                 SELECT createdAt FROM ABONO_CLIENTE_CREDITOS
                 WHERE idCliente = :idCliente ORDER BY createdAt ASC
@@ -2473,9 +2417,9 @@ const generarInformeCreditoPDF = async (req, res) => {
         const resumenY = doc.y;
         doc.font('Helvetica-Bold').fontSize(10).text('Resumen del crédito', MARGIN, resumenY);
         doc.font('Helvetica').fontSize(9);
-        doc.text(`Cupo total: ${_pesosCO(creditoDisponible.valorCreditoCliente)}`);
+        doc.text(`Cupo total: ${pesos(creditoDisponible.valorCreditoCliente)}`);
         const consumido = facturas.reduce((s, f) => s + (f.deudaActual > 0 ? f.deudaActual : 0), 0);
-        doc.text(`Consumido: ${_pesosCO(consumido)}`);
+        doc.text(`Consumido: ${pesos(consumido)}`);
         doc.text(`Plazo por desembolso: ${creditoDisponible.tiempoCredito != null ? creditoDisponible.tiempoCredito + ' días' : 'sin definir'}`);
 
         doc.moveDown(1);
@@ -2505,9 +2449,9 @@ const generarInformeCreditoPDF = async (req, res) => {
                 f.nroFactura,
                 new Date(f.fechaEmision).toLocaleDateString('es-CO'),
                 `${f.diasTranscurridos}d`,
-                `${_pesosCO(f.valorOriginal)}`,
-                `${_pesosCO(f.abonado)}`,
-                `${_pesosCO(f.deudaActual)} (${ETIQUETAS[f.estadoCalculado] || f.estadoCalculado})`
+                `${pesos(f.valorOriginal)}`,
+                `${pesos(f.abonado)}`,
+                `${pesos(f.deudaActual)} (${ETIQUETAS[f.estadoCalculado] || f.estadoCalculado})`
             ]);
             y += 14;
         }
@@ -2696,7 +2640,7 @@ const abonarFactura = async (req, res) => {
 
             if (valorAbono > facturaFIFO.deudaActual) {
                 await t.rollback();
-                return res.status(400).json({ success: false, mensaje: `El abono no puede superar la deuda actual (${_pesosCO(facturaFIFO.deudaActual)}).` });
+                return res.status(400).json({ success: false, mensaje: `El abono no puede superar la deuda actual (${pesos(facturaFIFO.deudaActual)}).` });
             }
 
             const { abonosCreados, movimientosCreados } = await aplicarAbonoFIFO({
@@ -2976,7 +2920,7 @@ const abonoGlobalCliente = async (req, res) => {
             }
             if (valorTotal > deudaTotal) {
                 await t.rollback();
-                return res.status(400).json({ success: false, mensaje: `El abono no puede superar la deuda total del cliente (${_pesosCO(deudaTotal)}).` });
+                return res.status(400).json({ success: false, mensaje: `El abono no puede superar la deuda total del cliente (${pesos(deudaTotal)}).` });
             }
 
             let movimientosCreados;
@@ -6252,7 +6196,6 @@ const listarMovimientosCuenta = async (idCajaBanco, { cursor = null, desde = nul
 // Rechazo de negocio: sale como 422 con un motivo legible, no como un 500.
 class ErrorDecision extends Error {}
 
-const _pesosCO = (n) => `$${Math.round(parseFloat(n) || 0).toLocaleString('es-CO')}`;
 
 // GET /admin/bankentities/empleado/validar/:codigo
 //
@@ -6413,15 +6356,15 @@ const decidirTrasladoEfectivo = async (req, res) => {
 
                 if (valorPedido > techoFisico) {
                     throw new ErrorDecision(
-                        `No se pudieron consignar ${_pesosCO(valorPedido)}: en ese turno el cajón llegó a tener ${_pesosCO(techoFisico)} contando la base y las ventas en efectivo. Si el comprobante dice más, esa plata no salió de esta caja y hay que registrarla aparte.`
+                        `No se pudieron consignar ${pesos(valorPedido)}: en ese turno el cajón llegó a tener ${pesos(techoFisico)} contando la base y las ventas en efectivo. Si el comprobante dice más, esa plata no salió de esta caja y hay que registrarla aparte.`
                     );
                 }
             }
 
             if (!rechaza && destinoEsCaja && valorPedido > despachado + baseTurno) {
                 throw new ErrorDecision(baseTurno > 0
-                    ? `No podés registrar más de ${_pesosCO(despachado + baseTurno)}: lo despachado (${_pesosCO(despachado)}) más la caja menor de ese turno (${_pesosCO(baseTurno)}). Un sobrante mayor no salió del cajón y hay que registrarlo aparte, no dentro de este traslado.`
-                    : `Esa caja abrió sin caja menor, así que no hay de dónde pudiera salir un sobrante: no podés registrar más de ${_pesosCO(despachado)}.`);
+                    ? `No podés registrar más de ${pesos(despachado + baseTurno)}: lo despachado (${pesos(despachado)}) más la caja menor de ese turno (${pesos(baseTurno)}). Un sobrante mayor no salió del cajón y hay que registrarlo aparte, no dentro de este traslado.`
+                    : `Esa caja abrió sin caja menor, así que no hay de dónde pudiera salir un sobrante: no podés registrar más de ${pesos(despachado)}.`);
             }
 
             // En un banco el traslado pasa a valer lo corregido y no hay parcial ni
@@ -6445,14 +6388,14 @@ const decidirTrasladoEfectivo = async (req, res) => {
             // tiene que decir lo mismo siempre, con los dos números a la vista.
             const notaCorreccion = corrige
                 ? (valorPedido > despachado
-                    ? `[Corrección] El punto de venta registró ${_pesosCO(despachado)} y realmente se consignaron ${_pesosCO(valorPedido)}. Se corrigió el traslado y su egreso al valor del comprobante: esos ${_pesosCO(valorPedido - despachado)} sí salieron del cajón y no estaban registrados. El monto original queda en el paso de salida de esta bitácora.`
-                    : `[Corrección] El punto de venta registró ${_pesosCO(despachado)} y realmente se consignaron ${_pesosCO(valorPedido)}. Se corrigió el traslado y su egreso al valor del comprobante: esos ${_pesosCO(despachado - valorPedido)} nunca salieron del cajón y siguen en la tienda. El monto original queda en el paso de salida de esta bitácora.`)
+                    ? `[Corrección] El punto de venta registró ${pesos(despachado)} y realmente se consignaron ${pesos(valorPedido)}. Se corrigió el traslado y su egreso al valor del comprobante: esos ${pesos(valorPedido - despachado)} sí salieron del cajón y no estaban registrados. El monto original queda en el paso de salida de esta bitácora.`
+                    : `[Corrección] El punto de venta registró ${pesos(despachado)} y realmente se consignaron ${pesos(valorPedido)}. Se corrigió el traslado y su egreso al valor del comprobante: esos ${pesos(despachado - valorPedido)} nunca salieron del cajón y siguen en la tienda. El monto original queda en el paso de salida de esta bitácora.`)
                 : null;
 
             const notaFinal = notaCorreccion || nota || (rechaza
                 ? `${empleado.nombre} rechazó en 100% la transacción proveniente del ${tienda} trasladado por ${quienEnvio}`
                 : parcial
-                    ? `${empleado.nombre} aceptó solo ${_pesosCO(aceptado)} de ${_pesosCO(despachado)} de la transacción proveniente del ${tienda} trasladado por ${quienEnvio}`
+                    ? `${empleado.nombre} aceptó solo ${pesos(aceptado)} de ${pesos(despachado)} de la transacción proveniente del ${tienda} trasladado por ${quienEnvio}`
                     : `${empleado.nombre} aceptó la transacción proveniente del ${tienda} trasladado por ${quienEnvio}`);
 
             // ── Movimiento en la cuenta destino ──────────────────────────────
@@ -6491,7 +6434,7 @@ const decidirTrasladoEfectivo = async (req, res) => {
                     valor:       excedente,
                     fecha:       new Date(),
                     referencia:  traslado.codigoTraslado,
-                    descripcion: `Excedente del traslado ${traslado.codigoTraslado}: se despacharon ${_pesosCO(despachado)} desde ${tienda} y se contaron ${_pesosCO(despachado + excedente)}. Los ${_pesosCO(excedente)} de diferencia salieron de la caja menor del punto de venta.`
+                    descripcion: `Excedente del traslado ${traslado.codigoTraslado}: se despacharon ${pesos(despachado)} desde ${tienda} y se contaron ${pesos(despachado + excedente)}. Los ${pesos(excedente)} de diferencia salieron de la caja menor del punto de venta.`
                 }, { transaction: t });
                 idMovimientoExcedente = movExcedente.idMovimiento;
             }
@@ -6543,7 +6486,7 @@ const decidirTrasladoEfectivo = async (req, res) => {
                     idEmpleado:          empleado.idEmpleado,
                     tipoTransaccion:     'Excedente',
                     valorTransaccion:    excedente,
-                    observacion:         `${empleado.nombre} contó ${_pesosCO(despachado + excedente)} sobre ${_pesosCO(despachado)} despachados desde ${tienda} por ${quienEnvio}. Los ${_pesosCO(excedente)} de más se asentaron en un movimiento aparte de la misma cuenta y se descontaron del cajón del punto de venta.`
+                    observacion:         `${empleado.nombre} contó ${pesos(despachado + excedente)} sobre ${pesos(despachado)} despachados desde ${tienda} por ${quienEnvio}. Los ${pesos(excedente)} de más se asentaron en un movimiento aparte de la misma cuenta y se descontaron del cajón del punto de venta.`
                 }, { transaction: t });
 
                 // ── El espejo en el punto de venta ───────────────────────────
@@ -6572,7 +6515,7 @@ const decidirTrasladoEfectivo = async (req, res) => {
                         // Sufijo y no la misma referencia: dos filas idénticas en el
                         // listado no se pueden distinguir al reclamar por una de ellas.
                         referencia:         `${refBase}-EXC`.slice(0, 50),
-                        descripcion:        `Excedente del traslado ${traslado.codigoTraslado}: salieron ${_pesosCO(despachado + excedente)} del cajón y el traslado registraba ${_pesosCO(despachado)}.`.slice(0, 255),
+                        descripcion:        `Excedente del traslado ${traslado.codigoTraslado}: salieron ${pesos(despachado + excedente)} del cajón y el traslado registraba ${pesos(despachado)}.`.slice(0, 255),
                         metodoPago:         'Efectivo',
                         idCajaBanco:        idDestino,
                         idTrasladoEfectivo: idTraslado,
@@ -6588,7 +6531,7 @@ const decidirTrasladoEfectivo = async (req, res) => {
                         idEmpleado:          empleado.idEmpleado,
                         tipoTransaccion:     'Controversia',
                         valorTransaccion:    excedente,
-                        observacion:         `Los ${_pesosCO(excedente)} de excedente no se descontaron del cajón de ${tienda}: el cuadre de ese turno ya estaba cerrado. Requiere ajuste manual.`
+                        observacion:         `Los ${pesos(excedente)} de excedente no se descontaron del cajón de ${tienda}: el cuadre de ese turno ya estaba cerrado. Requiere ajuste manual.`
                     }, { transaction: t });
                 }
             }
@@ -6619,7 +6562,7 @@ const decidirTrasladoEfectivo = async (req, res) => {
             // pesos que nunca salieron, ni faltan los que salieron sin registrarse.
             if (corrige) {
                 if (egresoDelTraslado && egresoDelTraslado.estado === 'pendiente') {
-                    const marca = `[Corregido: se registró ${_pesosCO(despachado)} y se consignaron ${_pesosCO(valorPedido)}]`;
+                    const marca = `[Corregido: se registró ${pesos(despachado)} y se consignaron ${pesos(valorPedido)}]`;
                     await egresoDelTraslado.update({
                         valorEgreso: valorPedido,
                         descripcion: `${egresoDelTraslado.descripcion ? egresoDelTraslado.descripcion + ' ' : ''}${marca}`.slice(0, 255)
@@ -6634,7 +6577,7 @@ const decidirTrasladoEfectivo = async (req, res) => {
                         idEmpleado:          empleado.idEmpleado,
                         tipoTransaccion:     'Controversia',
                         valorTransaccion:    Math.abs(valorPedido - despachado),
-                        observacion:         `El egreso de ${tienda} no se corrigió: el cuadre de ese turno ya estaba cerrado. Sigue figurando por ${_pesosCO(despachado)} cuando se consignaron ${_pesosCO(valorPedido)}. Requiere ajuste manual.`
+                        observacion:         `El egreso de ${tienda} no se corrigió: el cuadre de ese turno ya estaba cerrado. Sigue figurando por ${pesos(despachado)} cuando se consignaron ${pesos(valorPedido)}. Requiere ajuste manual.`
                     }, { transaction: t });
                 }
             }
@@ -6652,7 +6595,7 @@ const decidirTrasladoEfectivo = async (req, res) => {
                     // rechazo total lo deja en $0, y el cuadre lo lista con su motivo, que
                     // dice más que una línea que desapareció sin explicación.
                     const motivo = aceptado > 0
-                        ? `[Controversia: se recibieron ${_pesosCO(aceptado)} de ${_pesosCO(despachado)}; los ${_pesosCO(devuelto)} restantes quedan a cargo del punto de venta]`
+                        ? `[Controversia: se recibieron ${pesos(aceptado)} de ${pesos(despachado)}; los ${pesos(devuelto)} restantes quedan a cargo del punto de venta]`
                         : '[Traslado rechazado: el efectivo volvió al punto de venta]';
                     await egreso.update({
                         valorEgreso: aceptado,
@@ -6669,7 +6612,7 @@ const decidirTrasladoEfectivo = async (req, res) => {
                         idEmpleado:          empleado.idEmpleado,
                         tipoTransaccion:     'Controversia',
                         valorTransaccion:    devuelto,
-                        observacion:         `${_pesosCO(devuelto)} quedan a cargo de ${tienda}, pero el cuadre de ese turno ya está cerrado y no se modificó: esa plata figura como salida del punto de venta. Requiere ajuste manual en el cuadre.`
+                        observacion:         `${pesos(devuelto)} quedan a cargo de ${tienda}, pero el cuadre de ese turno ya está cerrado y no se modificó: esa plata figura como salida del punto de venta. Requiere ajuste manual en el cuadre.`
                     }, { transaction: t });
                 }
             }
@@ -7630,9 +7573,6 @@ const exportarMovimientosCuenta = async (req, res) => {
 // `createdAt` y por estado. Si se mezclaran los dos criterios, el informe mostraría un
 // total que no cuadra con las facturas que él mismo lista.
 
-// Un pago electrónico es el que no entró al cajón. `Entidad Crediticia` va aparte: es
-// venta a crédito, todavía no es plata recibida.
-const METODOS_ELECTRONICOS = ['Banco', 'Billetera Virtual', 'Tarjeta Credito'];
 
 const TANDA_FACTURAS = 300;
 
@@ -8469,45 +8409,8 @@ const getCajasCerradasAdmin = async (req, res) => {
 };
 
 // ── PDF cuadre de caja desde admin ───────────────────────────────────────────
-const getAdminCuadrePDF = async (req, res) => {
-    const { idPuntoDeVenta, idCajaTienda } = req.params;
-
-    try {
-        const caja = await CajaTienda.findOne({
-            where: { idCajaTienda, idPuntoDeVenta, estado: 'cerrado' },
-            include: [
-                { model: Empleados,    as: 'empleadoApertura', attributes: ['PrimerNombre', 'PrimerApellido'] },
-                { model: Empleados,    as: 'empleadoCierre',   attributes: ['PrimerNombre', 'PrimerApellido'] },
-                { model: PuntosDeVenta, as: 'puntoDeVenta',    attributes: ['nombreComercial', 'direccionPrincipal', 'ciudad'] }
-            ]
-        });
-        if (!caja) return res.status(404).send('Caja no encontrada.');
-
-        const [regimen, municipio, datos] = await Promise.all([
-            RegimenFacturacion.findOne({ where: { idPuntoDeVenta, activa: true } }),
-            caja.puntoDeVenta?.ciudad
-                ? Municipios.findOne({ where: { id: caja.puntoDeVenta.ciudad }, attributes: ['nombre'], raw: true })
-                : null,
-            _calcularTransaccionesCaja(idPuntoDeVenta, new Date(caja.fechaApertura), new Date(caja.fechaCierre), 'liquidada')
-        ]);
-
-        const buf = await _generarPDFCuadre({
-            caja, regimen, municipio,
-            sums:           { sEfectivo: datos.sEfectivo, sMedios: datos.sMedios, sCredito: datos.sCredito, sCreditoTienda: datos.sCreditoTienda, sEgresos: datos.sEgresos, sVentas: datos.sVentas, sEgresosEfectivo: datos.sEgresosEfectivo, sEgresosElectronicos: datos.sEgresosElectronicos },
-            txElectronicos: datos.txElectronicos,
-            txCredito:      datos.txCredito,
-            txCreditoTienda: datos.txCreditoTienda,
-            txEgresos:      datos.txEgresos
-        });
-        res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `inline; filename="cuadre-${new Date(caja.fechaCierre).toISOString().slice(0,10)}.pdf"`);
-        res.setHeader('Content-Length', buf.length);
-        return res.send(buf);
-    } catch (e) {
-        console.error('getAdminCuadrePDF:', e);
-        return res.status(500).send('Error al generar el PDF.');
-    }
-};
+const getAdminCuadrePDF = (req, res) =>
+    enviarPdfCuadre(res, req.params.idPuntoDeVenta, req.params.idCajaTienda, 'getAdminCuadrePDF');
 
 // ─── DASHBOARD: STOCK BAJO GLOBAL ────────────────────────────────────────────
 const getStockBajoGlobal = async (req, res) => {
@@ -8703,56 +8606,16 @@ const getTirillaAbonoProveedor = async (req, res) => {
         const totalFactura  = parseFloat(cuenta.totalFactura);
         const fecha         = new Date(cuenta.fechaAbono);
 
-        const fmtCOP = v => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', minimumFractionDigits: 0 }).format(v);
-        const fmtFecha = d => d.toLocaleDateString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' });
-        const fmtHora  = d => d.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
+        // Misma tirilla que los demás abonos (helpers/tirilla.js); la etiqueta ocupa el 58 % de la fila.
+        const alto = 480 + Math.max(0, todosLosAbonos.length - 1) * 13;
+        const { doc, CW, MARGEN: MARGIN, hr, hrDot, rowKV, cabecera, pieFirma } = crearTirilla({ alto, anchoEtiqueta: 0.58 });
 
-        const W      = 227;
-        const MARGIN = 10;
-        const CW     = W - MARGIN * 2;
+        // Cabeceras antes del pipe (§11: el PDF va en streaming).
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="abono-${cuenta.factura?.nroFactura || idCuentaPorPagar}.pdf"`);
+        doc.pipe(res);
 
-        const docHeight = 480 + Math.max(0, todosLosAbonos.length - 1) * 13;
-        const doc = new PDFDocument({
-            size: [W, docHeight],
-            margins: { top: MARGIN, bottom: MARGIN, left: MARGIN, right: MARGIN },
-            autoFirstPage: true
-        });
-        const chunks = [];
-        doc.on('data', c => chunks.push(c));
-        const pdfEnd = new Promise(r => doc.on('end', r));
-
-        const hr = () => {
-            doc.moveTo(MARGIN, doc.y).lineTo(MARGIN + CW, doc.y).strokeColor('#aaa').lineWidth(0.4).stroke();
-            doc.moveDown(0.35);
-        };
-        const hrDot = () => {
-            doc.moveTo(MARGIN, doc.y).lineTo(MARGIN + CW, doc.y).dash(2, { space: 2 }).strokeColor('#bbb').lineWidth(0.4).stroke().undash();
-            doc.moveDown(0.35);
-        };
-        const rowKV = (label, value, boldValue = false) => {
-            const y = doc.y;
-            doc.font('Helvetica').fontSize(7).text(label, MARGIN, y, { width: CW * 0.58 });
-            doc.font(boldValue ? 'Helvetica-Bold' : 'Helvetica').fontSize(7)
-               .text(value, MARGIN + CW * 0.58, y, { width: CW * 0.42, align: 'right' });
-            doc.y = y + 11;
-        };
-
-        // ── Cabecera ────────────────────────────────────────────
-        const LOGO_SIZE = 50;
-        const logoX = MARGIN + (CW - LOGO_SIZE) / 2;
-        try { doc.image(LOGO_PATH_ADMIN, logoX, MARGIN, { width: LOGO_SIZE, height: LOGO_SIZE }); } catch {}
-        doc.y = MARGIN + LOGO_SIZE + 4;
-
-        doc.font('Helvetica-Bold').fontSize(9).text(regimen?.razonSocial || 'EMPRESA', MARGIN, doc.y, { width: CW, align: 'center' });
-        if (regimen?.taxId) doc.font('Helvetica').fontSize(6.5).text(`NIT: ${regimen.taxId}${regimen.DV ? '-' + regimen.DV : ''}`, MARGIN, doc.y, { width: CW, align: 'center' });
-
-        doc.moveDown(0.4); hr();
-
-        // ── Título ──────────────────────────────────────────────
-        doc.font('Helvetica-Bold').fontSize(8.5).text('COMPROBANTE DE ABONO', MARGIN, doc.y, { width: CW, align: 'center' });
-        doc.font('Helvetica').fontSize(6.5).text(`${fmtFecha(fecha)}  ${fmtHora(fecha)}`, MARGIN, doc.y, { width: CW, align: 'center' });
-
-        doc.moveDown(0.4); hr();
+        cabecera({ regimen, titulo: 'COMPROBANTE DE ABONO', fecha });
 
         // ── Datos factura ───────────────────────────────────────
         rowKV('Factura No:', cuenta.factura?.nroFactura || '—');
@@ -8793,8 +8656,7 @@ const getTirillaAbonoProveedor = async (req, res) => {
             const font  = isActual ? 'Helvetica-Bold' : 'Helvetica';
             const yRow  = doc.y;
             doc.font(font).fontSize(6)
-                .text(new Date(a.fechaAbono).toLocaleDateString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' }),
-                      MARGIN, yRow, { width: colFecha })
+                .text(fmtFecha(a.fechaAbono), MARGIN, yRow, { width: colFecha })
                 .text(fmtCOP(parseFloat(a.valorAbono)),   MARGIN + colFecha,           yRow, { width: colAbono,  align: 'right' })
                 .text(fmtCOP(parseFloat(a.valorPorPagar)), MARGIN + colFecha + colAbono, yRow, { width: colSaldo, align: 'right' });
             doc.y = yRow + 11;
@@ -8802,25 +8664,12 @@ const getTirillaAbonoProveedor = async (req, res) => {
 
         doc.moveDown(0.4); hr();
 
-        // ── Firma ───────────────────────────────────────────────
-        doc.moveDown(0.4);
-        doc.font('Helvetica').fontSize(6.5).text('Recibe:', MARGIN, doc.y, { width: CW });
-        doc.moveDown(2.5);
-        doc.moveTo(MARGIN + 10, doc.y).lineTo(MARGIN + CW - 10, doc.y).strokeColor('#444').lineWidth(0.5).stroke();
-        doc.moveDown(0.3);
-        doc.font('Helvetica').fontSize(6).text('Firma y nombre de quien recibe', MARGIN, doc.y, { width: CW, align: 'center' });
-
+        pieFirma();
         doc.end();
-        await pdfEnd;
-
-        const pdfBuffer = Buffer.concat(chunks);
-        res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `inline; filename="abono-${cuenta.factura?.nroFactura || idCuentaPorPagar}.pdf"`);
-        res.setHeader('Content-Length', pdfBuffer.length);
-        return res.send(pdfBuffer);
 
     } catch (error) {
         console.error('getTirillaAbonoProveedor:', error);
+        if (res.headersSent) return res.end();
         return res.status(500).json({ success: false, mensaje: 'Error al generar la tirilla.' });
     }
 };

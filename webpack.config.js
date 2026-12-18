@@ -7,6 +7,8 @@ export default {
         textoLista: './src/js/textoLista.js',
         // Calendario de la marca en todo input[data-fecha] (lo carga views/layout/index.pug).
         fechasAuto: './src/js/fechasAuto.js',
+        // Lista de admin/tiendas/new en todo <select> (lo carga views/layout/index.pug).
+        selectsAuto: './src/js/selectsAuto.js',
         dataAsync: './src/js/dataAsync.js',
         dropdownBtn: './src/js/dropdownBtn',
         steepForms: './src/js/steepForms.js',

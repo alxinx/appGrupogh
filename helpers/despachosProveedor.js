@@ -386,21 +386,22 @@ const ETIQUETAS_DESPACHO_MAX = 300;
  * Los rollos declarados de una orden que ya tienen código (despachos enviados), para su
  * etiqueta: todos, o solo `ids` en ese orden. Una sola consulta (CLAUDE.md §7).
  */
-// Solo de rollos que YA llegaron (decidido con el dueño el 2026-12-01): la etiqueta se
-// imprime después de confirmar el rollo en "Recibir y verificar", cuando su código ya está
-// en bodega (INSUMOS_ROLLOS). Uno que no llegó no tiene etiqueta.
+// Desde que el proveedor envía su despacho (decidido con el dueño el 2026-12-17, para adelantar
+// trabajo): el rollo ya tiene su código R-N y su lote reservados, así que la etiqueta se
+// imprime antes de que llegue. Un rollo devuelto no tiene etiqueta. La fecha de la etiqueta es
+// la de entrada a bodega si ya llegó y, si no, la del envío del despacho.
 export async function datosEtiquetasDespacho(idOrdenCompra, ids = []) {
     const filtro = [...new Set(ids.map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, ETIQUETAS_DESPACHO_MAX);
     const filas = await db.query(`
-        SELECT r.idRolloDeclarado, r.codigoRollo, r.consecutivo, r.pesoKg, d.numero numeroDespacho, i.createdAt, COALESCE(i.lote, r.lote) lote,
+        SELECT r.idRolloDeclarado, r.codigoRollo, r.consecutivo, r.pesoKg, d.numero numeroDespacho, COALESCE(i.createdAt, d.enviadoEn) createdAt, COALESCE(i.lote, r.lote) lote,
                l.nombreMaterial material, a.valor color, o.numeroOrden
         FROM DESPACHOS_PROVEEDOR_ROLLOS r
         JOIN DESPACHOS_PROVEEDOR d ON d.idDespacho = r.idDespacho
         JOIN DETALLES_ORDEN_COMPRA l ON l.idDetalleOrdenCompra = r.idDetalleOrdenCompra
         JOIN ORDENES_COMPRA o ON o.idOrdenCompra = d.idOrdenCompra
-        JOIN INSUMOS_ROLLOS i ON i.codigoRollo = r.codigoRollo
+        LEFT JOIN INSUMOS_ROLLOS i ON i.codigoRollo = r.codigoRollo
         LEFT JOIN ATRIBUTOS a ON a.idAtributo = l.idAtributoColor
-        WHERE d.idOrdenCompra = :idOrdenCompra AND d.estado = 'enviado' AND r.codigoRollo IS NOT NULL
+        WHERE d.idOrdenCompra = :idOrdenCompra AND d.estado = 'enviado' AND r.codigoRollo IS NOT NULL AND r.devueltoEn IS NULL
               ${filtro.length ? 'AND r.idRolloDeclarado IN (:ids)' : ''}
         ORDER BY d.numero, r.idDetalleOrdenCompra, r.consecutivo
         LIMIT ${ETIQUETAS_DESPACHO_MAX}`,

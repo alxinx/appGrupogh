@@ -41,7 +41,7 @@ export function filaColumnas(doc, cols, startY) {
  * `alto` lo calcula cada comprobante según su contenido: la tirilla se imprime en rollo
  * continuo y cada punto de más es papel desperdiciado.
  */
-export function crearTirilla({ alto }) {
+export function crearTirilla({ alto, anchoEtiqueta = 0.5 }) {
     const doc = new PDFDocument({
         size: [ANCHO_TIRILLA, alto],
         margins: { top: MARGEN, bottom: MARGEN, left: MARGEN, right: MARGEN },
@@ -62,12 +62,12 @@ export function crearTirilla({ alto }) {
         doc.moveDown(0.35);
     };
 
-    /** Fila etiqueta → valor, con el valor alineado a la derecha. */
+    /** Fila etiqueta → valor, con el valor alineado a la derecha. `anchoEtiqueta` = la parte del ancho para la etiqueta. */
     const rowKV = (etiqueta, valor, negrita = false) => {
         const y = doc.y;
-        doc.font('Helvetica').fontSize(7).text(etiqueta, MARGEN, y, { width: CW * 0.5 });
+        doc.font('Helvetica').fontSize(7).text(etiqueta, MARGEN, y, { width: CW * anchoEtiqueta });
         doc.font(negrita ? 'Helvetica-Bold' : 'Helvetica').fontSize(7)
-           .text(String(valor), MARGEN + CW * 0.5, y, { width: CW * 0.5, align: 'right' });
+           .text(String(valor), MARGEN + CW * anchoEtiqueta, y, { width: CW * (1 - anchoEtiqueta), align: 'right' });
         doc.y = y + 11;
     };
 

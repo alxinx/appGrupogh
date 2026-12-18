@@ -11,7 +11,7 @@ block contenedor
     - var pesos = function (v) { return v === null || v === undefined ? '—' : `$${Number(v).toLocaleString('es-CO', { maximumFractionDigits: 0 })}`; }
     - var fechaLarga = function (f) { return new Date(`${f}T12:00:00-05:00`).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'America/Bogota' }); }
     - var fechaHora = function (f) { return new Date(f).toLocaleString('es-CO', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'America/Bogota' }); }
-    - var etiquetaAccion = { creada: 'Creada', cortada: 'Corte registrado', cancelada: 'Cancelada' }
+    - var etiquetaAccion = { creada: 'Creada', cortada: 'Corte registrado', cancelada: 'Cancelada', rollos_asignados: 'Rollos asignados', piezas_registradas: 'Piezas del rollo' }
 
     body(class="bg-gray-100 min-h-screen")
         main(class="flex-1 overflow-y-auto")
@@ -54,7 +54,7 @@ block contenedor
                                             i(class="fi fi-rr-ban text-xs")
                                             | Cancelar
                                     if corte.estado === 'borrador' && puedeAdmin('Procesos', 'EDIT')
-                                        button#btn-registrar-corte(type="button" class="btn btn-danger btn-sm text-xs whitespace-nowrap" disabled=conProblema)
+                                        button#btn-registrar-corte(type="button" class="btn btn-danger btn-sm text-xs whitespace-nowrap" disabled=(conProblema || sinTela) title=(sinTela ? 'Primero elige los rollos del corte' : undefined))
                                             i(class="fi fi-rr-scissors text-xs")
                                             | Registrar corte
 
@@ -62,6 +62,59 @@ block contenedor
                                 div(class="col-span-12 rounded-2xl bg-rose-50 border border-rose-100 px-5 py-4 text-sm text-rose-700")
                                     i(class="fi fi-rr-triangle-warning mr-1.5")
                                     | Algún rollo de este corte ya no sirve (ver abajo). Cancela este corte y vuelve a subir el trazo con otros rollos.
+
+                            //- Guardado sin tela (2026-12-11): se le eligen los rollos aquí, con la
+                            //- misma tabla del corte nuevo (src/js/selectorRollosCorte.js).
+                            if sinTela
+                                if puedeAdmin('Procesos', 'CREATE')
+                                    section(class="col-span-12 bg-white rounded-2xl shadow-sm border border-amber-200 p-5 md:p-6")
+                                        div(class="rounded-xl bg-amber-50 border border-amber-100 px-4 py-3 mb-5 text-sm text-amber-800 flex items-start gap-2")
+                                            i(class="fi fi-rr-hourglass-end mt-0.5" aria-hidden="true")
+                                            div
+                                                p(class="font-semibold") Este corte se guardó sin tela.
+                                                p(class="text-xs text-amber-700 mt-0.5") Elige los rollos listos de #{corte.material ? corte.material.nombre : 'la tela'} y sus capas; después registras el corte.
+                                        div#elegir-rollos-corte(
+                                            data-id-corte=corte.idOrdenCorte
+                                            data-id-tela=corte.material ? corte.material.idMaterial : ''
+                                            data-tela=corte.material ? corte.material.nombre : ''
+                                            data-largo=Number(corte.largoCm)
+                                            data-ancho=Number(corte.anchoCm)
+                                            data-capas-max=limites.capasMax)
+                                            p(class="text-sm text-slate-400") Cargando los rollos…
+                                        div(class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3 mt-5")
+                                            p#falta-rollos(class="text-xs font-semibold text-amber-700 sm:text-right" aria-live="polite")
+                                            button#btn-guardar-rollos(type="button" class="btn btn-danger flex items-center justify-center gap-2 flex-shrink-0" disabled aria-describedby="falta-rollos")
+                                                i(class="fi fi-rr-disk" aria-hidden="true")
+                                                | Guardar rollos
+                                else
+                                    div(class="col-span-12 rounded-2xl bg-amber-50 border border-amber-100 px-5 py-4 text-sm text-amber-800")
+                                        i(class="fi fi-rr-hourglass-end mr-1.5")
+                                        | Este corte se guardó sin tela: falta elegir sus rollos. Lo hace quien pueda crear cortes.
+
+                            //- Un borrador con tela puede recibir más rollos mientras no se registre (2026-12-17).
+                            if corte.estado === 'borrador' && !sinTela && !conProblema && puedeAdmin('Procesos', 'CREATE')
+                                details(class="col-span-12 rounded-2xl border border-slate-100 bg-white shadow-sm")
+                                    summary(class="flex cursor-pointer select-none items-center justify-between gap-3 p-5 text-sm font-bold text-slate-800")
+                                        span(class="inline-flex items-center gap-2")
+                                            i(class="fi fi-rr-plus text-xs" aria-hidden="true")
+                                            | Agregar más rollos a este corte
+                                        span(class="text-xs font-semibold text-slate-600") Hasta que lo registres
+                                    div(class="border-t border-slate-100 p-5 md:p-6")
+                                        p(class="mb-4 text-xs text-slate-600") Suma rollos listos de #{corte.material ? corte.material.nombre : 'la tela'} y sus capas. Los que el corte ya lleva no se tocan; la tela sale de todos al registrar el corte.
+                                        div#elegir-rollos-corte(
+                                            data-agregar="1"
+                                            data-id-corte=corte.idOrdenCorte
+                                            data-id-tela=corte.material ? corte.material.idMaterial : ''
+                                            data-tela=corte.material ? corte.material.nombre : ''
+                                            data-largo=Number(corte.largoCm)
+                                            data-ancho=Number(corte.anchoCm)
+                                            data-capas-max=limites.capasMax)
+                                            p(class="text-sm text-slate-600") Cargando los rollos…
+                                        div(class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3 mt-5")
+                                            p#falta-rollos(class="text-xs font-semibold text-amber-700 sm:text-right" aria-live="polite")
+                                            button#btn-guardar-rollos(type="button" class="btn btn-danger flex items-center justify-center gap-2 flex-shrink-0" disabled aria-describedby="falta-rollos")
+                                                i(class="fi fi-rr-plus" aria-hidden="true")
+                                                | Agregar rollos
 
                             if fichasPorTerminar.length
                                 div(class="col-span-12 rounded-2xl bg-amber-50 border border-amber-100 px-5 py-4 text-sm text-amber-800")
@@ -101,76 +154,104 @@ block contenedor
                                                 p(class="text-sm text-slate-700 whitespace-pre-line")= corte.notas
 
                                     //- ── Referencias ───────────────────────────────────────
-                                    each r in referencias
-                                        div(class=`bg-white rounded-2xl shadow-sm border border-slate-100 p-5 ${r.excluida ? 'opacity-60' : ''}`)
-                                            div(class="flex flex-wrap items-start justify-between gap-2 mb-3")
-                                                div
-                                                    p(class="text-sm font-black text-slate-800")= r.ficha ? r.ficha.referencia : r.estilo
-                                                    p(class="text-xs text-slate-400")= r.tipoPrenda ? `${r.tipoPrenda} · ${r.estilo}` : r.estilo
-                                                div(class="flex flex-wrap gap-1.5")
-                                                    if r.fichaCreadaEnCorte
-                                                        span(class="table-badge table-badge-pending")
-                                                            span(class="table-badge-dot")
-                                                            | Ficha creada en este corte
-                                                    if r.excluida
-                                                        span(class="table-badge table-badge-low")
-                                                            span(class="table-badge-dot")
-                                                            | No se corta
-                                                    else if r.pendientes
-                                                        span(class="table-badge table-badge-pending")
-                                                            span(class="table-badge-dot")
-                                                            | Con piezas pendientes
+                                    div(class="grid grid-cols-[repeat(auto-fill,minmax(22rem,1fr))] items-start gap-3")
+                                        each r in referencias
+                                            - var tituloRef = r.ficha ? r.ficha.referencia : r.estilo
+                                            - var subtituloRef = r.tipoPrenda ? `${r.tipoPrenda} · ${r.estilo}` : r.estilo
+                                            - var variasTallas = r.tallas.length > 1
+                                            article(class=`flex flex-col gap-3 rounded-2xl border border-slate-100 bg-white p-4 shadow-sm ${r.excluida ? 'opacity-60' : ''}`)
+                                                header(class="flex items-start justify-between gap-3")
+                                                    div(class="min-w-0")
+                                                        p(class="truncate text-sm font-black text-slate-800" title=tituloRef)= tituloRef
+                                                        if subtituloRef !== tituloRef
+                                                            p(class="truncate text-xs text-slate-600" title=subtituloRef)= subtituloRef
                                                     if r.ficha
-                                                        a(href=`/admin/procesos/fichas-confeccion/${r.ficha.idFicha}` class="text-xs font-bold text-gh-primaryHover hover:underline") Ver ficha
-                                            if !r.excluida && r.prendas
-                                                div(class="overflow-x-auto")
-                                                    table(class="w-full text-sm")
-                                                        thead
-                                                            tr(class="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200")
-                                                                th(class="py-2 pr-3") Color
-                                                                each t in r.tallas
-                                                                    th(class="py-2 px-2 text-center")= `${t.etiqueta} (${t.porCapa}/capa)`
-                                                        tbody
-                                                            each f in r.grilla
-                                                                tr(class="border-b border-slate-100 last:border-0")
-                                                                    td(class="py-2 pr-3")
-                                                                        span(class="inline-flex items-center gap-2 font-semibold text-slate-700")
-                                                                            span(class="w-3 h-3 rounded-full flex-shrink-0 ring-1 ring-black/10" style=`background:${f.color.hex || '#ccc'}`)
-                                                                            = f.color.valor
+                                                        a(href=`/admin/procesos/fichas-confeccion/${r.ficha.idFicha}` class="flex-shrink-0 text-xs font-bold text-gh-primaryHover hover:underline") Ver ficha
+                                                if r.fichaCreadaEnCorte || r.excluida || r.pendientes
+                                                    div(class="flex flex-wrap gap-1.5")
+                                                        if r.fichaCreadaEnCorte
+                                                            span(class="table-badge table-badge-pending")
+                                                                span(class="table-badge-dot")
+                                                                | Ficha creada en este corte
+                                                        if r.excluida
+                                                            span(class="table-badge table-badge-low")
+                                                                span(class="table-badge-dot")
+                                                                | No se corta
+                                                        else if r.pendientes
+                                                            span(class="table-badge table-badge-pending")
+                                                                span(class="table-badge-dot")
+                                                                | Con piezas pendientes
+                                                if !r.excluida && r.prendas
+                                                    p(class="flex items-baseline gap-1.5")
+                                                        span(class="text-3xl font-black leading-none text-slate-800")= r.prendas.toLocaleString('es-CO')
+                                                        span(class="text-xs font-semibold text-slate-600") prendas completas
+                                                    ul(class="flex flex-col gap-1.5")
+                                                        each f in r.grilla
+                                                            li(class="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2")
+                                                                span(class="inline-flex min-w-0 items-center gap-2 text-sm font-semibold text-slate-700")
+                                                                    span(class="h-3 w-3 flex-shrink-0 rounded-full ring-1 ring-black/10" style=`background:${f.color.hex || '#ccc'}`)
+                                                                    span(class="truncate")= f.color.valor
+                                                                span(class="flex flex-wrap justify-end gap-1.5")
                                                                     each t in r.tallas
-                                                                        td(class="py-2 px-2 text-center text-slate-700")= f.porTalla[t.codigo] ? f.porTalla[t.codigo].toLocaleString('es-CO') : '—'
-                                                p(class="text-xs text-slate-500 mt-2")= `${r.prendas.toLocaleString('es-CO')} prendas completas`
-                                            else if !r.excluida
-                                                p(class="text-sm text-rose-600 font-semibold") No da prendas completas: sus piezas quedan pendientes.
-                                            details(class="mt-3 group")
-                                                summary(class="text-xs font-bold text-slate-500 cursor-pointer select-none") Piezas
-                                                table(class="w-full text-xs mt-2")
-                                                    thead
-                                                        tr(class="text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200")
-                                                            th(class="py-1.5 pr-3") Pieza
-                                                            th(class="py-1.5 pr-3") Talla
-                                                            th(class="py-1.5 pr-3 text-right") Por capa
-                                                            th(class="py-1.5 pr-3 text-right") Por prenda
-                                                            th(class="py-1.5 text-right") En el corte
-                                                    tbody
-                                                        each p in r.piezas
-                                                            tr(class="border-b border-slate-100 last:border-0")
-                                                                td(class="py-1.5 pr-3 font-semibold text-slate-700")= p.nombre
-                                                                td(class="py-1.5 pr-3")= p.talla
-                                                                td(class="py-1.5 pr-3 text-right")= p.porCapa
-                                                                td(class="py-1.5 pr-3 text-right")= p.porPrenda
-                                                                td(class="py-1.5 text-right font-semibold")= p.total
-                                            if r.sueltas.length
-                                                p(class="mt-2 text-xs text-amber-700")
-                                                    i(class="fi fi-rr-puzzle-alt mr-1")
-                                                    | Piezas sueltas pendientes: #{r.sueltas.map(s => `${s.total} ${s.nombre} (${s.talla})`).join(', ')}
-                                            if r.costoTela !== null
-                                                p(class="mt-2 text-xs text-slate-500")= `Su parte de la tela: ${num(Number(r.cmTela) / 100)} m · ${pesos(r.costoTela)}`
+                                                                        if f.porTalla[t.codigo] || !variasTallas
+                                                                            span(class="inline-flex items-baseline gap-1 rounded-lg bg-white px-2 py-0.5 ring-1 ring-slate-200")
+                                                                                if variasTallas
+                                                                                    span(class="text-[10px] font-bold uppercase text-slate-600")= t.etiqueta
+                                                                                span(class="text-sm font-black text-slate-800")= f.porTalla[t.codigo] ? f.porTalla[t.codigo].toLocaleString('es-CO') : '—'
+                                                    p(class="text-xs text-slate-600")= `Por capa: ${r.tallas.filter(t => t.porCapa).map(t => variasTallas ? `${t.etiqueta} ${t.porCapa}` : `${t.porCapa}`).join(' · ') || '—'}`
+                                                else if !r.excluida && sinTela
+                                                    p(class="text-sm text-slate-600")
+                                                        | Prendas por capa: #{r.tallas.filter(t => t.porCapa).map(t => `${t.etiqueta} ${t.porCapa}`).join(' · ') || '—'}. Las cantidades salen al elegir los rollos.
+                                                else if !r.excluida
+                                                    p(class="text-sm font-semibold text-rose-600") No da prendas completas: sus piezas quedan pendientes.
+                                                details(class="group border-t border-slate-100 pt-2")
+                                                    summary(class="cursor-pointer select-none text-xs font-bold text-slate-600") Piezas
+                                                    table(class="mt-2 w-full text-xs")
+                                                        thead
+                                                            tr(class="border-b border-slate-200 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-600")
+                                                                th(class="py-1.5 pr-3") Pieza
+                                                                th(class="py-1.5 pr-3") Talla
+                                                                th(class="py-1.5 pr-3 text-right") Por capa
+                                                                th(class="py-1.5 pr-3 text-right") Por prenda
+                                                                th(class="py-1.5 text-right") En el corte
+                                                        tbody
+                                                            each p in r.piezas
+                                                                tr(class="border-b border-slate-100 last:border-0")
+                                                                    td(class="py-1.5 pr-3 font-semibold text-slate-700")= p.nombre
+                                                                    td(class="py-1.5 pr-3")= p.talla
+                                                                    td(class="py-1.5 pr-3 text-right")= p.porCapa
+                                                                    td(class="py-1.5 pr-3 text-right")= p.porPrenda
+                                                                    td(class="py-1.5 text-right font-semibold")= p.total
+                                                if r.sueltas.length
+                                                    p(class="text-xs text-amber-700")
+                                                        i(class="fi fi-rr-puzzle-alt mr-1")
+                                                        | Piezas sueltas pendientes: #{r.sueltas.map(s => `${s.total} ${s.nombre} (${s.talla})`).join(', ')}
+                                                if r.costoTela !== null
+                                                    p(class="text-xs text-slate-600")= `Su parte de la tela: ${num(Number(r.cmTela) / 100)} m · ${pesos(r.costoTela)}`
 
                                 div(class="flex flex-col gap-4")
                                     //- ── Tendido ───────────────────────────────────────────
                                     div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5")
                                         p(class="text-[11px] font-bold uppercase tracking-wide text-slate-400 mb-3") Rollos del tendido
+                                        if !rollos.length && separados.length
+                                            //- Apartados para este corte sin tela (portal del operador o aquí).
+                                            p(class="text-xs text-slate-500 mb-2")= `Sin tela asignada todavía. ${separados.length === 1 ? 'Hay 1 rollo separado' : `Hay ${separados.length} rollos separados`} para ${corte.numeroCorte}:`
+                                            div(class="flex flex-col gap-2 mb-1")
+                                                each s in separados
+                                                    div(class="rounded-xl border border-gh-primary/40 bg-gh-primarySoft/60 px-3 py-2")
+                                                        div(class="flex items-center justify-between gap-2")
+                                                            span(class="inline-flex items-center gap-2 text-sm font-bold text-slate-800 whitespace-nowrap")
+                                                                span(class="w-3 h-3 rounded-full ring-1 ring-black/10" style=`background:${s.colorHex || '#ccc'}`)
+                                                                = s.codigo
+                                                            span(class="text-[10px] font-bold uppercase tracking-wide text-gh-primaryHover bg-white rounded-full px-1.5 py-0.5") Separado
+                                                        div(class="flex items-center justify-between gap-2 mt-0.5 text-[11px] text-slate-500")
+                                                            span= s.anchoCm !== null ? `${s.color} · ancho ${num(s.anchoCm / 100)} m` : s.color
+                                                            if s.listo
+                                                                span(class="font-semibold text-emerald-700") Listo para cortar
+                                                            else
+                                                                span= `Listo ${fechaHora(s.listoDesde)}`
+                                        else if !rollos.length
+                                            p(class="text-sm text-slate-400")= corte.estado === 'borrador' ? 'Sin tela asignada todavía.' : 'Sin rollos.'
                                         div(class="flex flex-col gap-2")
                                             each r in rollos
                                                 div(class="rounded-xl border border-slate-100 px-3 py-2")

@@ -3,20 +3,24 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { prepararBaseDePrueba, cerrarBase, crearEmpleadoConUsuario } from './bdPrueba.js';
+import { Op } from 'sequelize';
 import db from '../config/bd.js';
 import {
     Material, Atributos, Familia, FichaConfeccion, FichaConfeccionDxf, FichaConfeccionDxfPieza, FichaConfeccionMolde,
-    FichaConfeccionInsumo, FichaConfeccionVideo, InsumoRollo, InsumoCapa, OrdenCorte, OrdenCorteEstado, OrdenProduccion, OrdenProduccionCantidad
+    FichaConfeccionInsumo, FichaConfeccionVideo, InsumoRollo, InsumoCapa, OrdenCorte, OrdenCorteRollo, OrdenCorteEstado, OrdenProduccion, OrdenProduccionCantidad,
+    InsumoRolloEstado, InsumoMovimiento
 } from '../models/index.js';
 import { registrarEntrada } from '../helpers/inventarioInsumos.js';
-import { crearRollos, crearRollosSinMedir, tenderRollos, metrajesDesdeMetros } from '../helpers/rollosTela.js';
+import { crearRollos, crearRollosSinMedir, tenderRollos, metrajesDesdeMetros, devolverRollosEnBodega } from '../helpers/rollosTela.js';
 import { dec } from '../helpers/unidadesInsumo.js';
 import { fechaHoyBogota } from '../helpers/fechas.js';
 import {
     leerTrazo, referenciasDeTrazo, preguntasEspejo, aplicarEspejos, resultadoReferencia, recetaDeDxf, dxfDeReferencia, prendasPorCapa, recetaDeTela
 } from '../helpers/trazo.js';
 import {
-    analizarTrazo, validarCorte, crearOrdenCorte, registrarCorte, cantidadesDeCorte, repartirPorPeso, promoverFichaSiCompleta
+    analizarTrazo, validarCorte, crearOrdenCorte, registrarCorte, cantidadesDeCorte, repartirPorPeso, promoverFichaSiCompleta, asignarRollosCorte,
+    separarRollosParaCorte, soltarRollosDeCorte, cancelarCorte, rollosParaCorte, leerCorreccionAncho, corregirAnchoRollo,
+    leerLargosRollos, pasarACortarSeparados, capasQueCaben, leerAsignacionRollo, asignarRolloListo, mensajeAsignado, leerPiezasRollo, registrarPiezasRollo, clavePieza, leerCorreccionLargo, corregirLargoRollo, mensajeLargoCorregido, quitarRolloDeCorte, moverRolloDeCorte, leerMoverRollo, mensajeQuitado, mensajeMovido
 } from '../helpers/ordenesCorte.js';
 import { pdfOrdenCorte } from '../helpers/ordenCortePdf.js';
 import { tableroCorte } from '../helpers/tableroCorte.js';
@@ -24,6 +28,9 @@ import { PassThrough } from 'stream';
 import { migrarRollosTela } from '../seed/migracionRollosTela.js';
 import { migrarOrdenesProduccion } from '../seed/migracionOrdenesProduccion.js';
 import { migrarOrdenesCorte } from '../seed/migracionOrdenesCorte.js';
+import { migrarCorteSinTela } from '../seed/migracionCorteSinTela.js';
+import { migrarRolloSeparado } from '../seed/migracionRolloSeparado.js';
+import { migrarPiezasRollo } from '../seed/migracionPiezasRollo.js';
 
 // Orden de corte desde el trazo (decidido con el dueño el 2026-11-21). El trazo real de
 // prueba (tests/fixtures/trazo-tres-referencias.dxf, "alejo emvoar.dxf") trae tres
@@ -162,6 +169,9 @@ before(async () => {
     await migrarRollosTela();
     await migrarOrdenesProduccion();
     await migrarOrdenesCorte();
+    await migrarCorteSinTela();
+    await migrarRolloSeparado();
+    await migrarPiezasRollo();
     usuario = await crearEmpleadoConUsuario({ conEmpleado: false });
     tela = await Material.create({ codigoMaterial: '1', nombre: 'Mallatex', tipo: 'materia_prima', unidadCompra: 'rollo', unidadConsumo: 'cm' });
     [negro, blanco] = await Promise.all([
@@ -435,4 +445,508 @@ test('los rollos en reposo salen aparte con cuándo quedan listos', async () => 
     assert.ok(enReposo, 'sale en la lista de reposo');
     assert.ok(new Date(enReposo.listoDesde) > new Date(), 'con la hora en que queda listo');
     assert.equal(enReposo.color, negro.valor);
+});
+
+test('sin tela lista, el corte se guarda en borrador sin rollos y se le eligen después', async () => {
+    // Decidido con el dueño el 2026-12-11: subir el trazo aunque no haya rollos listos.
+    const a = await analizarTrazo(TRAZO);
+    assert.equal(a.hayTela, true, 'hay rollos listos de Mallatex en la prueba');
+    const soloRoma = {
+        referencias: { [SEUL]: { modo: 'despues', faltanPiezas: true, piezasSueltas: 'excluir' }, [AGATA]: { modo: 'despues', piezasSueltas: null } }
+    };
+    // Con tela lista no se guarda sin ella: el servidor lo revisa, no el navegador.
+    // Con tela lista también se puede guardar sin rollos (2026-12-16): se esperan los que reposan.
+    assert.equal((await validarCorte(respuestas({ ...soloRoma, sinTela: true, rollos: [] }), a, usuario.idUsuario)).error, undefined);
+
+    const sinTela = { ...a, hayTela: false, rollos: [] };
+    assert.match((await validarCorte(respuestas({ ...soloRoma, rollos: [] }), sinTela, usuario.idUsuario)).error, /al menos un rollo/);
+    assert.match((await validarCorte(respuestas({ ...soloRoma, sinTela: true }), sinTela, usuario.idUsuario)).error, /no lleva rollos/);
+    const { datos, error } = await validarCorte(respuestas({ ...soloRoma, sinTela: true, rollos: [] }), sinTela, usuario.idUsuario);
+    assert.equal(error, undefined);
+    const { orden } = await crearOrdenCorte({ buffer: TRAZO, nombreArchivo: 'sin-tela.dxf', analisis: sinTela, datos, idUsuario: usuario.idUsuario, actor: ACTOR, subir: sinSubir });
+
+    // El portal lo ve sin tela, y no se registra sin rollos.
+    const enPortal = (await tableroCorte()).cortes.find(c => c.numero === orden.numeroCorte);
+    assert.equal(enPortal.sinTela, true);
+    assert.equal(enPortal.capas, 0);
+    await assert.rejects(() => db.transaction(t => registrarCorte({ idOrdenCorte: orden.idOrdenCorte, actor: ACTOR, idUsuario: usuario.idUsuario, transaction: t })), /todavía no tiene tela/);
+
+    // Llega la tela: un rollo de 10 m, tendido y ya listo.
+    const nuevo = await db.transaction(async (transaction) => {
+        const capa = await registrarEntrada({ idMaterial: tela.idMaterial, idAtributoColor: negro.idAtributo, cantidad: dec(1000), costoUnitario: 50, actor: ACTOR, transaction });
+        const [rollo] = await crearRollos({ capa, metrajesCm: metrajesDesdeMetros(['10']), actor: ACTOR, transaction });
+        await tenderRollos({ idMaterial: tela.idMaterial, idsRollo: [rollo.idRollo], actor: ACTOR, transaction, ahora: new Date(Date.now() - 72 * HORA) });
+        return rollo;
+    });
+
+    // Elegir los rollos: mismas reglas que al crear.
+    const asignar = (rollosPedidos) => db.transaction(t => asignarRollosCorte({ idOrdenCorte: orden.idOrdenCorte, rollosPedidos, actor: ACTOR, transaction: t }));
+    await assert.rejects(() => asignar([]), /al menos un rollo/);
+    await assert.rejects(() => asignar([{ idRollo: nuevo.idRollo, capas: 99 }]), /le caben/);
+    await assert.rejects(() => asignar([{ idRollo: randomUUID(), capas: 1 }]), /ya no está listo/);
+    const r = await asignar([{ idRollo: nuevo.idRollo, capas: 1 }]);
+    assert.equal(r.capas, 1);
+    const bitacora = await OrdenCorteEstado.findAll({ where: { idOrdenCorte: orden.idOrdenCorte, accion: 'rollos_asignados' }, raw: true });
+    assert.equal(bitacora.length, 1);
+    assert.match(bitacora[0].motivo, new RegExp(nuevo.codigoRollo));
+    // Ya lo lleva: no se repite. Pero se le pueden agregar más mientras sea borrador (2026-12-17).
+    await assert.rejects(() => asignar([{ idRollo: nuevo.idRollo, capas: 1 }]), /ya está en este corte/);
+    assert.equal((await tableroCorte()).cortes.find(c => c.numero === orden.numeroCorte).sinTela, false);
+    const otro = await db.transaction(async (transaction) => {
+        const capa = await registrarEntrada({ idMaterial: tela.idMaterial, idAtributoColor: negro.idAtributo, cantidad: dec(1000), costoUnitario: 50, actor: ACTOR, transaction });
+        const [rollo] = await crearRollos({ capa, metrajesCm: metrajesDesdeMetros(['10']), actor: ACTOR, transaction });
+        await tenderRollos({ idMaterial: tela.idMaterial, idsRollo: [rollo.idRollo], actor: ACTOR, transaction, ahora: new Date(Date.now() - 72 * HORA) });
+        return rollo;
+    });
+    // Los que ya lleva no salen para elegir otra vez; el nuevo sí.
+    const paraAgregar = await rollosParaCorte(tela.idMaterial, Number(orden.largoCm), Number(orden.anchoCm), orden.idOrdenCorte);
+    assert.ok(!paraAgregar.rollos.some(x => x.idRollo === nuevo.idRollo), 'el que ya lleva no se ofrece');
+    assert.ok(paraAgregar.rollos.some(x => x.idRollo === otro.idRollo), 'el nuevo sí');
+    const mas = await asignar([{ idRollo: otro.idRollo, capas: 1 }]);
+    assert.equal(mas.agregados, true);
+    assert.equal(await OrdenCorteRollo.count({ where: { idOrdenCorte: orden.idOrdenCorte } }), 2);
+    const bitacora2 = await OrdenCorteEstado.findAll({ where: { idOrdenCorte: orden.idOrdenCorte, accion: 'rollos_asignados' }, order: [['createdAt', 'ASC'], ['idRegistro', 'ASC']], raw: true });
+    assert.equal(bitacora2.length, 2);
+    assert.match(bitacora2[1].motivo, /^Se agregaron 1 rollo\(s\), 1 capa\(s\)/);
+
+    // Ya con tela, se registra como cualquier corte.
+    await db.transaction(t => registrarCorte({ idOrdenCorte: orden.idOrdenCorte, actor: ACTOR, idUsuario: usuario.idUsuario, transaction: t }));
+    assert.equal((await OrdenCorte.findByPk(orden.idOrdenCorte)).estado, 'cortada');
+});
+
+test('al crear un corte sin rollos se separan los en reposo que sirven (2026-12-16)', async () => {
+    const soloRoma = { sinTela: true, rollos: [], referencias: { [SEUL]: { modo: 'despues', faltanPiezas: true, piezasSueltas: 'excluir' }, [AGATA]: { modo: 'despues', piezasSueltas: null } } };
+    const antes = await analizarTrazo(TRAZO);
+    const trazoCm = antes.trazo.anchoCm;
+    const [ancho, angosto] = await db.transaction(async (transaction) => {
+        const capa = await registrarEntrada({ idMaterial: tela.idMaterial, idAtributoColor: negro.idAtributo, cantidad: dec(2000), costoUnitario: 50, actor: ACTOR, transaction });
+        const rollos = await crearRollos({ capa, metrajesCm: metrajesDesdeMetros(['10', '10']), actor: ACTOR, transaction });
+        await tenderRollos({ idMaterial: tela.idMaterial, idsRollo: rollos.map(r => r.idRollo), actor: ACTOR, transaction });
+        return rollos;
+    });
+    await InsumoRollo.update({ anchoCm: (trazoCm + 2).toFixed(2) }, { where: { idRollo: ancho.idRollo } });
+    await InsumoRollo.update({ anchoCm: (trazoCm - 1).toFixed(2) }, { where: { idRollo: angosto.idRollo } });
+
+    // El análisis del corte nuevo ya dice cuáles se pueden separar (misma regla que al separar).
+    const a = await analizarTrazo(TRAZO);
+    const enReposo = (c) => a.enReposo.find(r => r.codigo === c);
+    assert.equal(enReposo(ancho.codigoRollo).separable, true);
+    assert.equal(enReposo(angosto.codigoRollo).separable, false);
+
+    // Solo sin rollos, solo los que sirven, sin repetir.
+    assert.match((await validarCorte(respuestas({ ...soloRoma, separar: [angosto.codigoRollo] }), a, usuario.idUsuario)).error, /ya no se puede separar/);
+    assert.match((await validarCorte(respuestas({ ...soloRoma, separar: [ancho.codigoRollo, ancho.codigoRollo] }), a, usuario.idUsuario)).error, /no son válidos/);
+    assert.match((await validarCorte(respuestas({ ...soloRoma, sinTela: undefined, rollos: [{ idRollo: randomUUID(), capas: 1 }], separar: [ancho.codigoRollo] }), a, usuario.idUsuario)).error, /no separa rollos en reposo/);
+
+    const { datos, error } = await validarCorte(respuestas({ ...soloRoma, separar: [ancho.codigoRollo] }), a, usuario.idUsuario);
+    assert.equal(error, undefined);
+    const { orden } = await crearOrdenCorte({ buffer: TRAZO, nombreArchivo: 'separar-al-crear.dxf', analisis: a, datos, idUsuario: usuario.idUsuario, actor: ACTOR, subir: sinSubir });
+    const fila = await InsumoRollo.findByPk(ancho.idRollo);
+    assert.equal(fila.idOrdenCorteSeparado, orden.idOrdenCorte);
+    assert.equal(await InsumoRolloEstado.count({ where: { idRollo: ancho.idRollo, accion: 'separado' } }), 1);
+    // Otro corte nuevo ya no lo ve para separar.
+    assert.equal((await analizarTrazo(TRAZO)).enReposo.find(r => r.codigo === ancho.codigoRollo), undefined);
+    // Se suelta al cancelar, para no dejarlo apartado en otras pruebas.
+    await db.transaction(t => soltarRollosDeCorte({ numeroCorte: orden.numeroCorte, codigos: null, actor: ACTOR, transaction: t }));
+});
+
+test('corregir el ancho de un rollo tendido: con motivo, nunca en una orden, y se suelta si ya no cabe (2026-12-16)', async () => {
+    assert.match(leerCorreccionAncho({ anchoM: '9', motivo: 'Se midió mal' }).error, /ancho en metros/);
+    assert.match(leerCorreccionAncho({ anchoM: '1,6', motivo: 'no' }).error, /por qué/);
+    const { anchoCm, motivo } = leerCorreccionAncho({ anchoM: '1,6', motivo: 'Se midió mal' });
+    assert.equal(anchoCm.toNumber(), 160);
+
+    const soloRoma = { sinTela: true, rollos: [], referencias: { [SEUL]: { modo: 'despues', faltanPiezas: true, piezasSueltas: 'excluir' }, [AGATA]: { modo: 'despues', piezasSueltas: null } } };
+    const a = await analizarTrazo(TRAZO);
+    const sinTela = { ...a, hayTela: false, rollos: [] };
+    const { datos } = await validarCorte(respuestas(soloRoma), sinTela, usuario.idUsuario);
+    const { orden } = await crearOrdenCorte({ buffer: TRAZO, nombreArchivo: 'ancho.dxf', analisis: sinTela, datos, idUsuario: usuario.idUsuario, actor: ACTOR, subir: sinSubir });
+    const trazoCm = Number(orden.anchoCm);
+    const [rollo] = await db.transaction(async (transaction) => {
+        const capa = await registrarEntrada({ idMaterial: tela.idMaterial, idAtributoColor: negro.idAtributo, cantidad: dec(1000), costoUnitario: 50, actor: ACTOR, transaction });
+        const rollos = await crearRollos({ capa, metrajesCm: metrajesDesdeMetros(['10']), actor: ACTOR, transaction });
+        await tenderRollos({ idMaterial: tela.idMaterial, idsRollo: rollos.map(r => r.idRollo), actor: ACTOR, transaction });
+        return rollos;
+    });
+    await InsumoRollo.update({ anchoCm: (trazoCm - 10).toFixed(2) }, { where: { idRollo: rollo.idRollo } });
+    const corregir = (cm) => db.transaction(t => corregirAnchoRollo({ codigo: rollo.codigoRollo, anchoCm: dec(cm), motivo, actor: ACTOR, transaction: t }));
+
+    // Más angosto que el trazo no se separa; corregido, sí.
+    await assert.rejects(() => db.transaction(t => separarRollosParaCorte({ numeroCorte: orden.numeroCorte, codigos: [rollo.codigoRollo], actor: ACTOR, transaction: t })), /más angosto/);
+    const r1 = await corregir(trazoCm + 2);
+    assert.equal(r1.soltadoDe, null);
+    await assert.rejects(() => corregir(trazoCm + 2), /ya tiene/);
+    assert.match((await InsumoRolloEstado.findOne({ where: { idRollo: rollo.idRollo, accion: 'medido' }, order: [['createdAt', 'DESC']] })).motivo, /Ancho corregido .* Se midió mal/);
+    await db.transaction(t => separarRollosParaCorte({ numeroCorte: orden.numeroCorte, codigos: [rollo.codigoRollo], actor: ACTOR, transaction: t }));
+
+    // Separado y corregido a uno que ya no cabe: se suelta de esa orden.
+    const r2 = await corregir(trazoCm - 5);
+    assert.equal(r2.soltadoDe, orden.numeroCorte);
+    assert.equal((await InsumoRollo.findByPk(rollo.idRollo)).idOrdenCorteSeparado, null);
+    await db.transaction(t => cancelarCorte({ idOrdenCorte: orden.idOrdenCorte, motivo: 'Prueba del ancho corregido', actor: ACTOR, idUsuario: usuario.idUsuario, transaction: t })).catch(() => {});
+});
+
+test('separar un rollo en reposo para un corte sin tela: nadie más lo toma y llega elegido al quedar listo', async () => {
+    // Decidido con el dueño el 2026-12-11: solo cortes sin tela, solo rollos en reposo con el
+    // ancho medido que alcance el trazo; con código de empleado (en la ruta).
+    const a = await analizarTrazo(TRAZO);
+    const soloRoma = { sinTela: true, rollos: [], referencias: { [SEUL]: { modo: 'despues', faltanPiezas: true, piezasSueltas: 'excluir' }, [AGATA]: { modo: 'despues', piezasSueltas: null } } };
+    const sinTela = { ...a, hayTela: false, rollos: [] };
+    const nuevaOrden = async () => {
+        const { datos } = await validarCorte(respuestas(soloRoma), sinTela, usuario.idUsuario);
+        return (await crearOrdenCorte({ buffer: TRAZO, nombreArchivo: 'separar.dxf', analisis: sinTela, datos, idUsuario: usuario.idUsuario, actor: ACTOR, subir: sinSubir })).orden;
+    };
+    const orden = await nuevaOrden();
+    const otra = await nuevaOrden();
+    const trazoCm = Number(orden.anchoCm);
+    // Tres rollos tendidos ahora (en reposo): uno ancho, uno angosto y uno sin ancho medido.
+    const [ancho, angosto, sinMedir] = await db.transaction(async (transaction) => {
+        const capa = await registrarEntrada({ idMaterial: tela.idMaterial, idAtributoColor: negro.idAtributo, cantidad: dec(3000), costoUnitario: 50, actor: ACTOR, transaction });
+        const rollos = await crearRollos({ capa, metrajesCm: metrajesDesdeMetros(['10', '10', '10']), actor: ACTOR, transaction });
+        await tenderRollos({ idMaterial: tela.idMaterial, idsRollo: rollos.map(r => r.idRollo), actor: ACTOR, transaction });
+        return rollos;
+    });
+    await InsumoRollo.update({ anchoCm: (trazoCm + 2).toFixed(2) }, { where: { idRollo: ancho.idRollo } });
+    await InsumoRollo.update({ anchoCm: (trazoCm - 1).toFixed(2) }, { where: { idRollo: angosto.idRollo } });
+
+    const separar = (numeroCorte, codigos) => db.transaction(t => separarRollosParaCorte({ numeroCorte, codigos, actor: ACTOR, transaction: t }));
+    const soltar = (numeroCorte, codigos) => db.transaction(t => soltarRollosDeCorte({ numeroCorte, codigos, actor: ACTOR, transaction: t }));
+    await assert.rejects(() => separar(orden.numeroCorte, [angosto.codigoRollo]), /más angosto que el trazo/);
+    await assert.rejects(() => separar(orden.numeroCorte, [sinMedir.codigoRollo]), /ancho medido/);
+
+    // El tablero lo ofrece a los dos cortes sin tela; separado, solo dice para cuál.
+    const enTablero = async () => (await tableroCorte()).extendidos.flatMap(l => l.rollos).find(r => r.codigo === ancho.codigoRollo);
+    assert.deepEqual((await enTablero()).aptoPara.filter(n => [orden.numeroCorte, otra.numeroCorte].includes(n)).sort(), [orden.numeroCorte, otra.numeroCorte].sort());
+    // El detalle del corte en el panel ofrece lo mismo: solo el que cabe en el ancho.
+    const enReposoDe = async (o) => Object.fromEntries((await rollosParaCorte(tela.idMaterial, Number(o.largoCm), trazoCm, o.idOrdenCorte)).enReposo
+        .filter(r => [ancho, angosto, sinMedir].some(x => x.codigoRollo === r.codigo)).map(r => [r.codigo, [r.separable, r.separado]]));
+    assert.deepEqual(await enReposoDe(orden), { [ancho.codigoRollo]: [true, false], [angosto.codigoRollo]: [false, false], [sinMedir.codigoRollo]: [false, false] });
+    await separar(orden.numeroCorte, [ancho.codigoRollo]);
+    assert.deepEqual([(await enTablero()).separadoPara, (await enTablero()).aptoPara], [orden.numeroCorte, []]);
+    await assert.rejects(() => separar(otra.numeroCorte, [ancho.codigoRollo]), /separado para otro corte/);
+    await assert.rejects(() => separar(orden.numeroCorte, [ancho.codigoRollo]), /ya está separado/);
+    assert.deepEqual((await enReposoDe(orden))[ancho.codigoRollo], [false, true]);
+    assert.equal((await enReposoDe(otra))[ancho.codigoRollo], undefined);
+
+    // Termina el reposo: el corte suyo lo ve elegido; los demás (y un corte nuevo) no lo ven.
+    await InsumoRollo.update({ listoDesde: new Date(Date.now() - HORA) }, { where: { idRollo: ancho.idRollo } });
+    const largo = Number(orden.largoCm);
+    const suyo = (await rollosParaCorte(tela.idMaterial, largo, trazoCm, orden.idOrdenCorte)).rollos.find(r => r.idRollo === ancho.idRollo);
+    assert.equal(suyo?.separado, true);
+    assert.ok(!(await rollosParaCorte(tela.idMaterial, largo, trazoCm, otra.idOrdenCorte)).rollos.some(r => r.idRollo === ancho.idRollo));
+    assert.ok(!(await analizarTrazo(TRAZO)).rollos.some(r => r.idRollo === ancho.idRollo), 'un corte nuevo no lo ve');
+    const asignarOtra = () => db.transaction(t => asignarRollosCorte({ idOrdenCorte: otra.idOrdenCorte, rollosPedidos: [{ idRollo: ancho.idRollo, capas: 1 }], actor: ACTOR, transaction: t }));
+    await assert.rejects(asignarOtra, /ya no está listo/, 'el servidor tampoco deja que otro corte lo use');
+
+    // Soltar lo deja libre; separar otra vez y cancelar el corte también lo suelta.
+    await InsumoRollo.update({ listoDesde: new Date(Date.now() + 10 * HORA) }, { where: { idRollo: ancho.idRollo } });
+    await soltar(orden.numeroCorte, [ancho.codigoRollo]);
+    assert.equal((await InsumoRollo.findByPk(ancho.idRollo)).idOrdenCorteSeparado, null);
+    await separar(otra.numeroCorte, [ancho.codigoRollo]);
+    await db.transaction(t => cancelarCorte({ idOrdenCorte: otra.idOrdenCorte, motivo: 'prueba', actor: ACTOR, transaction: t }));
+    assert.equal((await InsumoRollo.findByPk(ancho.idRollo)).idOrdenCorteSeparado, null);
+    const bitacora = (await InsumoRolloEstado.findAll({ where: { idRollo: ancho.idRollo }, order: [['idRegistro', 'ASC']], raw: true }))
+        .filter(e => e.accion.startsWith('separado')).map(e => [e.accion, e.motivo]);
+    assert.deepEqual(bitacora, [
+        ['separado', `Separado para ${orden.numeroCorte}`], ['separado_soltado', `Soltado de ${orden.numeroCorte}`],
+        ['separado', `Separado para ${otra.numeroCorte}`], ['separado_soltado', `${otra.numeroCorte} se canceló`]
+    ]);
+
+    // Un corte que ya tiene tela no recibe rollos separados.
+    await db.transaction(t => cancelarCorte({ idOrdenCorte: orden.idOrdenCorte, motivo: 'prueba', actor: ACTOR, transaction: t }));
+    await assert.rejects(() => separar(orden.numeroCorte, [ancho.codigoRollo]), /ya se cortó o se canceló/);
+});
+
+test('el cortador escribe el largo de los rollos separados ya listos y pasa el corte a cortar; ya no se devuelven', async () => {
+    // Decidido con el dueño el 2026-12-12: en "Órdenes de corte" del portal, el largo de cada
+    // rollo separado que terminó su reposo; la orden los toma con todas las capas que les caben.
+    const a = await analizarTrazo(TRAZO);
+    const sinTela = { ...a, hayTela: false, rollos: [] };
+    const { datos } = await validarCorte(respuestas({ sinTela: true, rollos: [], referencias: { [SEUL]: { modo: 'despues', faltanPiezas: true, piezasSueltas: 'excluir' }, [AGATA]: { modo: 'despues', piezasSueltas: null } } }), sinTela, usuario.idUsuario);
+    const { orden } = await crearOrdenCorte({ buffer: TRAZO, nombreArchivo: 'largo.dxf', analisis: sinTela, datos, idUsuario: usuario.idUsuario, actor: ACTOR, subir: sinSubir });
+    const trazoCm = Number(orden.anchoCm);
+    const largoTrazo = Number(orden.largoCm);
+
+    // Dos rollos pedidos por rollo (sin medir), tendidos, con el ancho del trazo y separados.
+    const [r, otro] = await db.transaction(t => crearRollosSinMedir({
+        detalle: { idMaterial: tela.idMaterial, idAtributoColor: negro.idAtributo, idDetalleOrdenCompra: null },
+        rollos: [{ codigo: null, pesoKg: '20' }, { codigo: null, pesoKg: '21' }], costoRollo: dec(100000), ivaRollo: dec(0), actor: ACTOR, transaction: t
+    }));
+    await db.transaction(t => tenderRollos({ idMaterial: tela.idMaterial, idsRollo: [r.idRollo, otro.idRollo], actor: ACTOR, transaction: t }));
+    await InsumoRollo.update({ anchoCm: (trazoCm + 1).toFixed(2) }, { where: { idRollo: [r.idRollo, otro.idRollo] } });
+    await db.transaction(t => separarRollosParaCorte({ numeroCorte: orden.numeroCorte, codigos: [r.codigoRollo, otro.codigoRollo], actor: ACTOR, transaction: t }));
+
+    assert.match(leerLargosRollos({ rollos: [{ codigo: r.codigoRollo, metros: '0' }] }).error, /largo de/);
+    assert.match(leerLargosRollos({ rollos: [{ codigo: 'X', metros: '5' }] }).error, /no es válido/);
+    const pasar = (rollos) => db.transaction(t => pasarACortarSeparados({ numeroCorte: orden.numeroCorte, rollos: leerLargosRollos({ rollos }).rollos, actor: ACTOR, transaction: t }));
+    const metros = ((largoTrazo * 3 + 40) / 100).toFixed(2);
+
+    await assert.rejects(() => pasar([{ codigo: r.codigoRollo, metros }]), /todavía está en reposo/, 'en reposo no se mide desde la orden');
+    await InsumoRollo.update({ listoDesde: new Date(Date.now() - HORA) }, { where: { idRollo: r.idRollo } });
+    await assert.rejects(() => pasar([{ codigo: r.codigoRollo }]), /Escribe el largo/);
+    await assert.rejects(() => pasar([{ codigo: r.codigoRollo, metros: ((largoTrazo - 10) / 100).toFixed(2) }]), /ni una capa/);
+
+    const { rollos, capas } = await pasar([{ codigo: r.codigoRollo, metros }]);
+    assert.deepEqual([rollos, capas], [[{ codigo: r.codigoRollo, metros: Number(metros), capas: 3 }], 3]);
+    assert.equal(capasQueCaben(largoTrazo * 3 + 40, largoTrazo), 3);
+    const medido = await InsumoRollo.findByPk(r.idRollo);
+    assert.equal(Number(medido.metrajeInicialCm), Math.round(Number(metros) * 100));
+    // La orden tiene su tela (como si se eligiera en el panel) y el otro separado, en reposo, se soltó.
+    const enOrden = await OrdenCorteRollo.findAll({ where: { idOrdenCorte: orden.idOrdenCorte }, raw: true });
+    assert.deepEqual(enOrden.map(x => [x.idRollo, x.capas, Number(x.cmUsados)]), [[r.idRollo, 3, largoTrazo * 3]]);
+    assert.equal((await InsumoRollo.findByPk(otro.idRollo)).idOrdenCorteSeparado, null);
+    await assert.rejects(() => pasar([{ codigo: r.codigoRollo }]), /no está separado/, 'no se pasa dos veces');
+
+    // El portal lo ve en su orden (no "Sin tela") y el rollo ya no se devuelve.
+    const tablero = await tableroCorte();
+    const corte = tablero.cortes.find(x => x.numero === orden.numeroCorte);
+    assert.deepEqual([corte.sinTela, corte.capas, corte.rollos.map(x => x.codigo)], [false, 3, [r.codigoRollo]]);
+    assert.equal(tablero.extendidos.flatMap(l => l.rollos).find(x => x.codigo === r.codigoRollo).enCorte, orden.numeroCorte);
+    await assert.rejects(() => db.transaction(t => devolverRollosEnBodega({ lote: medido.lote, codigos: [r.codigoRollo], motivo: 'Manchado', actor: ACTOR, transaction: t })),
+        new RegExp(`ya está en la orden de corte ${orden.numeroCorte}`));
+
+    await db.transaction(t => cancelarCorte({ idOrdenCorte: orden.idOrdenCorte, motivo: 'prueba', actor: ACTOR, transaction: t }));
+});
+
+test('desde la tarjeta de un rollo listo: se escribe su largo y se asigna a un corte sin tela de su tela', async () => {
+    // Decidido con el dueño el 2026-12-15: tocar un rollo listo pide su largo y el corte al que va.
+    const a = await analizarTrazo(TRAZO);
+    const sinTela = { ...a, hayTela: false, rollos: [] };
+    const { datos } = await validarCorte(respuestas({ sinTela: true, rollos: [], referencias: { [SEUL]: { modo: 'despues', faltanPiezas: true, piezasSueltas: 'excluir' }, [AGATA]: { modo: 'despues', piezasSueltas: null } } }), sinTela, usuario.idUsuario);
+    const { orden } = await crearOrdenCorte({ buffer: TRAZO, nombreArchivo: 'asignar.dxf', analisis: sinTela, datos, idUsuario: usuario.idUsuario, actor: ACTOR, subir: sinSubir });
+    const largoTrazo = Number(orden.largoCm);
+    const [r, angosto] = await db.transaction(t => crearRollosSinMedir({
+        detalle: { idMaterial: tela.idMaterial, idAtributoColor: negro.idAtributo, idDetalleOrdenCompra: null },
+        rollos: [{ codigo: null, pesoKg: '20' }, { codigo: null, pesoKg: '21' }], costoRollo: dec(100000), ivaRollo: dec(0), actor: ACTOR, transaction: t
+    }));
+    await db.transaction(t => tenderRollos({ idMaterial: tela.idMaterial, idsRollo: [r.idRollo, angosto.idRollo], actor: ACTOR, transaction: t }));
+    await InsumoRollo.update({ anchoCm: (Number(orden.anchoCm) + 1).toFixed(2) }, { where: { idRollo: r.idRollo } });
+    await InsumoRollo.update({ anchoCm: (Number(orden.anchoCm) - 5).toFixed(2) }, { where: { idRollo: angosto.idRollo } });
+
+    assert.match(leerAsignacionRollo({}).error, /largo o elige un corte/);
+    assert.match(leerAsignacionRollo({ metros: '0' }).error, /largo en metros/);
+    assert.match(leerAsignacionRollo({ corte: 'X-1' }).error, /no es válido/);
+    const asignar = (codigo, body) => db.transaction(t => asignarRolloListo({ codigo, ...leerAsignacionRollo(body), actor: ACTOR, transaction: t }));
+    const metros = ((largoTrazo * 2 + 30) / 100).toFixed(2);
+
+    await assert.rejects(() => asignar(r.codigoRollo, { metros }), /todavía está en reposo/);
+    await InsumoRollo.update({ listoDesde: new Date(Date.now() - HORA) }, { where: { idRollo: [r.idRollo, angosto.idRollo] } });
+
+    // El tablero ya se lo ofrece (listo y de su tela); el angosto, no.
+    const enTablero = async (c) => (await tableroCorte()).extendidos.flatMap(l => l.rollos).find(x => x.codigo === c);
+    assert.ok((await enTablero(r.codigoRollo)).aptoPara.includes(orden.numeroCorte));
+    assert.ok(!(await enTablero(angosto.codigoRollo)).aptoPara.includes(orden.numeroCorte));
+
+    await assert.rejects(() => asignar(r.codigoRollo, { corte: orden.numeroCorte }), /Escribe el largo/);
+    await assert.rejects(() => asignar(r.codigoRollo, { metros: ((largoTrazo - 10) / 100).toFixed(2), corte: orden.numeroCorte }), /ni una capa/);
+    assert.equal((await InsumoRollo.findByPk(r.idRollo)).metrajeInicialCm, null, 'un error no deja el rollo medido');
+
+    // Solo el largo: queda medido y libre.
+    assert.deepEqual(await asignar(r.codigoRollo, { metros }), { codigo: r.codigoRollo, metros: Number(metros), corte: null, capas: null });
+    assert.equal(Number((await InsumoRollo.findByPk(r.idRollo)).metrajeInicialCm), Math.round(Number(metros) * 100));
+    await assert.rejects(() => asignar(r.codigoRollo, { metros }), /ya tiene su largo/);
+    // Luego el corte: queda separado con sus capas y la orden lo pasa a cortar sin pedir largo.
+    assert.deepEqual(await asignar(r.codigoRollo, { corte: orden.numeroCorte }), { codigo: r.codigoRollo, metros: Number(metros), corte: orden.numeroCorte, capas: 2 });
+    assert.equal((await InsumoRollo.findByPk(r.idRollo)).idOrdenCorteSeparado, orden.idOrdenCorte);
+    await assert.rejects(() => asignar(angosto.codigoRollo, { metros, corte: orden.numeroCorte }), /más angosto que el trazo/);
+    const { capas } = await db.transaction(t => pasarACortarSeparados({ numeroCorte: orden.numeroCorte, rollos: [{ codigo: r.codigoRollo, cm: null }], actor: ACTOR, transaction: t }));
+    assert.equal(capas, 2);
+    await assert.rejects(() => asignar(r.codigoRollo, { corte: orden.numeroCorte }), /ya tiene sus rollos|ya está en/);
+
+    // Con la orden ya con tela (2026-12-18): otro rollo listo se suma de una vez; uno en reposo no se le separa.
+    const [extra, reposando] = await db.transaction(t => crearRollosSinMedir({
+        detalle: { idMaterial: tela.idMaterial, idAtributoColor: negro.idAtributo, idDetalleOrdenCompra: null },
+        rollos: [{ codigo: null, pesoKg: '22' }, { codigo: null, pesoKg: '23' }], costoRollo: dec(100000), ivaRollo: dec(0), actor: ACTOR, transaction: t
+    }));
+    await db.transaction(t => tenderRollos({ idMaterial: tela.idMaterial, idsRollo: [extra.idRollo, reposando.idRollo], actor: ACTOR, transaction: t }));
+    await InsumoRollo.update({ anchoCm: (Number(orden.anchoCm) + 1).toFixed(2) }, { where: { idRollo: [extra.idRollo, reposando.idRollo] } });
+    await InsumoRollo.update({ listoDesde: new Date(Date.now() - HORA) }, { where: { idRollo: extra.idRollo } });
+    assert.ok((await enTablero(extra.codigoRollo)).aptoPara.includes(orden.numeroCorte), 'el listo se ofrece al corte que ya lleva rollos');
+    assert.ok(!(await enTablero(reposando.codigoRollo)).aptoPara.includes(orden.numeroCorte), 'el que reposa no se separa para un corte con tela');
+    const metrosExtra = ((largoTrazo * 3 + 20) / 100).toFixed(2);
+    const hecho = await asignar(extra.codigoRollo, { metros: metrosExtra, corte: orden.numeroCorte });
+    assert.deepEqual(hecho, { codigo: extra.codigoRollo, metros: Number(metrosExtra), corte: orden.numeroCorte, capas: 3, agregado: true });
+    assert.equal(await OrdenCorteRollo.count({ where: { idOrdenCorte: orden.idOrdenCorte } }), 2, 'se suma al corte');
+    assert.equal((await InsumoRollo.findByPk(extra.idRollo)).idOrdenCorteSeparado, null, 'se suma directo: no queda apartado');
+    assert.match(mensajeAsignado(hecho), /Se sumó a CT-\d+ \(3 capas\)/);
+
+    await db.transaction(t => cancelarCorte({ idOrdenCorte: orden.idOrdenCorte, motivo: 'prueba', actor: ACTOR, transaction: t }));
+});
+
+test('corregir el largo de un rollo medido: recalcula su capa y se cierra al confirmar el despiece', async () => {
+    // Decidido con el dueño el 2026-12-18: mientras no se confirme el despiece del rollo ni se registre el corte.
+    const a = await analizarTrazo(TRAZO);
+    const sinTela = { ...a, hayTela: false, rollos: [] };
+    const { datos } = await validarCorte(respuestas({ sinTela: true, rollos: [], referencias: { [SEUL]: { modo: 'despues', faltanPiezas: true, piezasSueltas: 'excluir' }, [AGATA]: { modo: 'despues', piezasSueltas: null } } }), sinTela, usuario.idUsuario);
+    const { orden } = await crearOrdenCorte({ buffer: TRAZO, nombreArchivo: 'largo.dxf', analisis: sinTela, datos, idUsuario: usuario.idUsuario, actor: ACTOR, subir: sinSubir });
+    const largoTrazo = Number(orden.largoCm);
+    const [r] = await db.transaction(t => crearRollosSinMedir({
+        detalle: { idMaterial: tela.idMaterial, idAtributoColor: negro.idAtributo, idDetalleOrdenCompra: null },
+        rollos: [{ codigo: null, pesoKg: '20' }], costoRollo: dec(100000), ivaRollo: dec(0), actor: ACTOR, transaction: t
+    }));
+    await db.transaction(t => tenderRollos({ idMaterial: tela.idMaterial, idsRollo: [r.idRollo], actor: ACTOR, transaction: t }));
+    await InsumoRollo.update({ anchoCm: (Number(orden.anchoCm) + 1).toFixed(2), listoDesde: new Date(Date.now() - HORA) }, { where: { idRollo: r.idRollo } });
+    const corregir = (body) => db.transaction(t => corregirLargoRollo({ codigo: r.codigoRollo, ...leerCorreccionLargo(body), actor: ACTOR, transaction: t }));
+    const asignar = (body) => db.transaction(t => asignarRolloListo({ codigo: r.codigoRollo, ...leerAsignacionRollo(body), actor: ACTOR, transaction: t }));
+
+    assert.match(leerCorreccionLargo({}).error, /largo en metros/);
+    assert.match(leerCorreccionLargo({ metros: '10' }).error, /por qué/);
+    await assert.rejects(() => corregir({ metros: '10', motivo: 'sin medir aún' }), /todavía no tiene largo/);
+
+    const m1 = ((largoTrazo * 2 + 30) / 100).toFixed(2);
+    await asignar({ metros: m1 });
+    await assert.rejects(() => corregir({ metros: m1, motivo: 'el mismo largo' }), /ya mide/);
+
+    // Corrige con la capa intacta: la capa, su costo por cm, el rollo y el libro quedan con el largo nuevo.
+    const m2 = ((largoTrazo * 3 + 10) / 100).toFixed(2);
+    const cm2 = Math.round(Number(m2) * 100);
+    const hecho = await corregir({ metros: m2, motivo: 'Se midió mal' });
+    assert.deepEqual([hecho.antes, hecho.ahora, hecho.corte], [Number(m1), Number(m2), null]);
+    assert.match(mensajeLargoCorregido(hecho), /largo corregido a/);
+    const rollo = await InsumoRollo.findByPk(r.idRollo);
+    assert.equal(Number(rollo.metrajeInicialCm), cm2);
+    assert.equal(Number(rollo.metrajeActualCm), cm2);
+    const capa = await InsumoCapa.findByPk(rollo.idCapa);
+    assert.equal(Number(capa.cantidadInicial), cm2);
+    assert.equal(Number(capa.cantidadDisponible), cm2);
+    assert.equal(Number(capa.costoUnitario), Number((100000 / cm2).toFixed(4)), 'el costo del rollo se reparte en el largo nuevo');
+    const ajuste = await InsumoMovimiento.findOne({ where: { idCapa: capa.idCapa, tipo: 'ajuste_entrada' } });
+    assert.equal(Number(ajuste.cantidad), cm2 - Math.round(Number(m1) * 100));
+    assert.match(ajuste.motivo, /largo corregido de .* a .*Se midió mal/);
+    assert.ok(await InsumoRolloEstado.findOne({ where: { idRollo: r.idRollo, accion: 'medido', motivo: { [Op.like]: 'Largo corregido%' } } }), 'queda en la bitácora del rollo');
+
+    // Ya en la orden (por cortar): las capas que lleva tienen que seguir cabiendo.
+    await asignar({ corte: orden.numeroCorte });
+    await db.transaction(t => pasarACortarSeparados({ numeroCorte: orden.numeroCorte, rollos: [{ codigo: r.codigoRollo, cm: null }], actor: ACTOR, transaction: t }));
+    await assert.rejects(() => corregir({ metros: ((largoTrazo * 2 + 10) / 100).toFixed(2), motivo: 'quedó corto' }), /solo caben 2 capas.*lleva 3/);
+    const dentro = await corregir({ metros: ((largoTrazo * 3 + 50) / 100).toFixed(2), motivo: 'Se midió otra vez' });
+    assert.deepEqual([dentro.corte, dentro.capas], [orden.numeroCorte, 3]);
+
+    // Confirmado el despiece del rollo: ya no se corrige.
+    const corte = (await tableroCorte()).cortes.find(c => c.numero === orden.numeroCorte);
+    await db.transaction(t => registrarPiezasRollo({ numeroCorte: orden.numeroCorte, codigo: r.codigoRollo,
+        ...leerPiezasRollo({ piezas: corte.piezas.map(p => ({ clave: p.clave, sacadas: p.porCapa * 3 })) }), actor: ACTOR, transaction: t }));
+    await assert.rejects(() => corregir({ metros: m2, motivo: 'tarde' }), /ya se despiezó/);
+
+    await db.transaction(t => cancelarCorte({ idOrdenCorte: orden.idOrdenCorte, motivo: 'prueba', actor: ACTOR, transaction: t }));
+});
+
+test('un rollo en una orden por cortar vuelve a listo o pasa a otro corte, hasta confirmar su despiece', async () => {
+    // Decidido con el dueño el 2026-12-18.
+    const a = await analizarTrazo(TRAZO);
+    const sinTela = { ...a, hayTela: false, rollos: [] };
+    const nuevaOrden = async (nombre) => {
+        const { datos } = await validarCorte(respuestas({ sinTela: true, rollos: [], referencias: { [SEUL]: { modo: 'despues', faltanPiezas: true, piezasSueltas: 'excluir' }, [AGATA]: { modo: 'despues', piezasSueltas: null } } }), sinTela, usuario.idUsuario);
+        return (await crearOrdenCorte({ buffer: TRAZO, nombreArchivo: nombre, analisis: sinTela, datos, idUsuario: usuario.idUsuario, actor: ACTOR, subir: sinSubir })).orden;
+    };
+    const A = await nuevaOrden('mover-a.dxf');
+    const B = await nuevaOrden('mover-b.dxf');
+    const largoTrazo = Number(A.largoCm);
+    const [r] = await db.transaction(t => crearRollosSinMedir({
+        detalle: { idMaterial: tela.idMaterial, idAtributoColor: negro.idAtributo, idDetalleOrdenCompra: null },
+        rollos: [{ codigo: null, pesoKg: '20' }], costoRollo: dec(100000), ivaRollo: dec(0), actor: ACTOR, transaction: t
+    }));
+    await db.transaction(t => tenderRollos({ idMaterial: tela.idMaterial, idsRollo: [r.idRollo], actor: ACTOR, transaction: t }));
+    await InsumoRollo.update({ anchoCm: (Number(A.anchoCm) + 1).toFixed(2), listoDesde: new Date(Date.now() - HORA) }, { where: { idRollo: r.idRollo } });
+    const metros = ((largoTrazo * 2 + 30) / 100).toFixed(2);
+    const tx = (fn) => db.transaction(t => fn(t));
+    const aCortar = (orden) => tx(t => pasarACortarSeparados({ numeroCorte: orden.numeroCorte, rollos: [{ codigo: r.codigoRollo, cm: null }], actor: ACTOR, transaction: t }));
+    const asignar = (orden, body = {}) => tx(t => asignarRolloListo({ codigo: r.codigoRollo, ...leerAsignacionRollo({ ...body, corte: orden.numeroCorte }), actor: ACTOR, transaction: t }));
+    const enCorte = (orden) => OrdenCorteRollo.count({ where: { idOrdenCorte: orden.idOrdenCorte, idRollo: r.idRollo } });
+    const quitar = (orden) => tx(t => quitarRolloDeCorte({ numeroCorte: orden.numeroCorte, codigo: r.codigoRollo, actor: ACTOR, transaction: t }));
+    const mover = (desde, hacia) => tx(t => moverRolloDeCorte({ desde: desde.numeroCorte, hacia: hacia.numeroCorte, codigo: r.codigoRollo, actor: ACTOR, transaction: t }));
+
+    assert.match(leerMoverRollo({}).error, /Elige el corte/);
+    assert.deepEqual(leerMoverRollo({ corte: 'CT-9' }), { numeroCorte: 'CT-9' });
+    await asignar(A, { metros });
+    await aCortar(A);
+    assert.equal(await enCorte(A), 1);
+    await assert.rejects(() => quitar(B), /no está en/);
+    await assert.rejects(() => mover(A, A), /ya está en/);
+
+    // A otro corte: sale de A y queda separado para B (sin tela), con sus capas.
+    const movido = await mover(A, B);
+    assert.deepEqual([movido.desde, movido.corte, movido.capas], [A.numeroCorte, B.numeroCorte, 2]);
+    assert.match(mensajeMovido(movido), /pasó de CT-\d+ a CT-\d+ \(2 capas\)\. Pásalo a cortar/);
+    assert.equal(await enCorte(A), 0);
+    assert.equal((await InsumoRollo.findByPk(r.idRollo)).idOrdenCorteSeparado, B.idOrdenCorte);
+    await aCortar(B);
+    assert.equal(await enCorte(B), 1);
+
+    // Si el otro corte no lo acepta, no se mueve nada.
+    const angosto = await nuevaOrden('mover-c.dxf');
+    await OrdenCorte.update({ anchoCm: (Number(A.anchoCm) + 50).toFixed(2) }, { where: { idOrdenCorte: angosto.idOrdenCorte } });
+    await assert.rejects(() => mover(B, angosto), /más angosto/);
+    assert.equal(await enCorte(B), 1, 'el rechazo deja el rollo donde estaba');
+
+    // A listo para cortar: sale de la orden y el tablero se lo vuelve a ofrecer.
+    const quitado = await quitar(B);
+    assert.equal(quitado.capas, 2);
+    assert.match(mensajeQuitado(quitado), /volvió a Listo para cortar/);
+    assert.equal(await enCorte(B), 0);
+    const delTablero = (await tableroCorte()).extendidos.flatMap(l => l.rollos).find(x => x.codigo === r.codigoRollo);
+    assert.equal(delTablero.enCorte, null);
+    assert.ok(delTablero.aptoPara.includes(A.numeroCorte) && delTablero.aptoPara.includes(B.numeroCorte));
+    assert.match((await OrdenCorteEstado.findOne({ where: { idOrdenCorte: B.idOrdenCorte }, order: [['idRegistro', 'DESC']] })).motivo, /Se quitó R-\d+/);
+
+    // Confirmado su despiece: ya no sale.
+    await asignar(B);
+    await aCortar(B);
+    const corte = (await tableroCorte()).cortes.find(c => c.numero === B.numeroCorte);
+    await tx(t => registrarPiezasRollo({ numeroCorte: B.numeroCorte, codigo: r.codigoRollo,
+        ...leerPiezasRollo({ piezas: corte.piezas.map(p => ({ clave: p.clave, sacadas: p.porCapa * 2 })) }), actor: ACTOR, transaction: t }));
+    await assert.rejects(() => quitar(B), /ya se despiezó/);
+    await assert.rejects(() => mover(B, A), /ya se despiezó/);
+
+    for (const o of [A, B, angosto]) await tx(t => cancelarCorte({ idOrdenCorte: o.idOrdenCorte, motivo: 'prueba', actor: ACTOR, transaction: t }));
+});
+
+test('el cortador anota las piezas que salieron de un rollo y por qué faltaron (solo constancia)', async () => {
+    // Decidido con el dueño el 2026-12-15: por pieza del trazo, esperadas = capas × colocadas.
+    const a = await analizarTrazo(TRAZO);
+    const sinTela = { ...a, hayTela: false, rollos: [] };
+    const { datos } = await validarCorte(respuestas({ sinTela: true, rollos: [], referencias: { [SEUL]: { modo: 'despues', faltanPiezas: true, piezasSueltas: 'excluir' }, [AGATA]: { modo: 'despues', piezasSueltas: null } } }), sinTela, usuario.idUsuario);
+    const { orden } = await crearOrdenCorte({ buffer: TRAZO, nombreArchivo: 'piezas.dxf', analisis: sinTela, datos, idUsuario: usuario.idUsuario, actor: ACTOR, subir: sinSubir });
+    const [r] = await db.transaction(t => crearRollosSinMedir({
+        detalle: { idMaterial: tela.idMaterial, idAtributoColor: negro.idAtributo, idDetalleOrdenCompra: null },
+        rollos: [{ codigo: null, pesoKg: '20' }], costoRollo: dec(100000), ivaRollo: dec(0), actor: ACTOR, transaction: t
+    }));
+    await db.transaction(t => tenderRollos({ idMaterial: tela.idMaterial, idsRollo: [r.idRollo], actor: ACTOR, transaction: t }));
+    await InsumoRollo.update({ anchoCm: (Number(orden.anchoCm) + 1).toFixed(2), listoDesde: new Date(Date.now() - HORA) }, { where: { idRollo: r.idRollo } });
+    const metros = ((Number(orden.largoCm) * 2 + 30) / 100).toFixed(2);
+    await db.transaction(t => asignarRolloListo({ codigo: r.codigoRollo, ...leerAsignacionRollo({ metros, corte: orden.numeroCorte }), actor: ACTOR, transaction: t }));
+    await db.transaction(t => pasarACortarSeparados({ numeroCorte: orden.numeroCorte, rollos: [{ codigo: r.codigoRollo, cm: null }], actor: ACTOR, transaction: t }));
+
+    // El tablero trae las piezas que se cortan (sin la referencia excluida) y nada anotado aún.
+    const enTablero = async () => (await tableroCorte()).cortes.find(c => c.numero === orden.numeroCorte);
+    const corte = await enTablero();
+    assert.ok(corte.piezas.length > 0);
+    assert.ok(corte.piezas.every(p => p.estilo !== SEUL), 'la excluida no se corta');
+    assert.equal(corte.rollos[0].piezas, null);
+
+    const todas = (cambio = {}) => ({ piezas: corte.piezas.map(p => ({ clave: p.clave, sacadas: cambio[p.clave] ?? p.porCapa * 2 })) });
+    const registrar = (body) => db.transaction(t => registrarPiezasRollo({ numeroCorte: orden.numeroCorte, codigo: r.codigoRollo, ...leerPiezasRollo(body), actor: ACTOR, transaction: t }));
+    assert.match(leerPiezasRollo({}).error, /cuántas piezas/);
+    assert.match(leerPiezasRollo({ piezas: [{ clave: 'x', sacadas: -1 }] }).error, /enteros/);
+    const p0 = corte.piezas[0];
+    await assert.rejects(() => registrar({ piezas: corte.piezas.slice(1).map(p => ({ clave: p.clave, sacadas: 1 })) }), /Escribe cuántas piezas/);
+    await assert.rejects(() => registrar(todas({ [p0.clave]: p0.porCapa * 2 + 1 })), /máximo/);
+    await assert.rejects(() => registrar(todas({ [p0.clave]: p0.porCapa * 2 - 3 })), /por qué faltaron/);
+
+    // Completas: sin motivo.
+    assert.deepEqual((await registrar(todas())).faltantes, []);
+    // Corrige: faltaron 3 de la primera, con motivo. Reemplaza lo anotado y deja dos constancias.
+    const hecho = await registrar({ ...todas({ [p0.clave]: p0.porCapa * 2 - 3 }), motivo: 'Defecto en la tela' });
+    assert.deepEqual(hecho.faltantes.map(f => [f.pieza, f.faltan]), [[p0.pieza, 3]]);
+    const despues = (await enTablero()).rollos[0].piezas;
+    assert.equal(despues.sacadas[p0.clave], p0.porCapa * 2 - 3);
+    assert.equal(despues.motivo, 'Defecto en la tela');
+    assert.equal(clavePieza(p0.estilo, p0.pieza, p0.talla).startsWith(p0.estilo), true);
+    const constancias = await OrdenCorteEstado.count({ where: { idOrdenCorte: orden.idOrdenCorte, accion: 'piezas_registradas' } });
+    assert.equal(constancias, 2);
+    // Solo constancia: el corte sigue por cortar con sus mismas capas.
+    assert.deepEqual([(await enTablero()).estado, (await enTablero()).capas], ['borrador', 2]);
+
+    await db.transaction(t => cancelarCorte({ idOrdenCorte: orden.idOrdenCorte, motivo: 'prueba', actor: ACTOR, transaction: t }));
+    await assert.rejects(() => registrar(todas()), /se canceló/);
 });

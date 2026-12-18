@@ -1,5 +1,6 @@
 import Chart from 'chart.js/auto';
 import { escaparHtml as esc } from './escaparHtml.js';
+import { pesos as formatoPesos } from './pesos.js';
 
 (function () {
     const idProducto = document.getElementById('producto-id')?.value;
@@ -213,7 +214,7 @@ import { escaparHtml as esc } from './escaparHtml.js';
     const cargarStockTiendas = () => {
         fetch(`/admin/api/inventario/${idProducto}/stock-por-tienda`)
             .then(r => r.json())
-            .then(({ success, datos, umbral }) => {
+            .then(({ success, datos }) => {
                 if (!success) return;
                 const tbody   = $('stock-tiendas-body');
                 const totalEl = $('stock-tiendas-total');
@@ -372,7 +373,7 @@ import { escaparHtml as esc } from './escaparHtml.js';
     // De a 15, del más nuevo al más viejo; "Ver más" sigue desde el cursor del servidor.
     const cuerpoHist = $('historial-precios-body');
     if (cuerpoHist) {
-        const pesos = (v) => (v === null || v === undefined ? '—' : `$${Number(v).toLocaleString('es-CO')}`);
+        const pesos = (v) => (v === null || v === undefined ? '—' : formatoPesos(v));
         const fechaHora = (iso) => {
             const d = new Date(iso);
             const f = d.toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'America/Bogota' });

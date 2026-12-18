@@ -1,4 +1,5 @@
 import { tituloLista as tc } from '../../helpers/textoLista.js';
+import { ESTADO_PEDIDO_WEB_TIENDA } from './estadosPedidoWeb.js';
 (function () {
     'use strict';
 
@@ -10,13 +11,7 @@ import { tituloLista as tc } from '../../helpers/textoLista.js';
         });
     };
 
-    const ESTADO_MAP = {
-        pendiente_pago: { cls: 'bg-amber-100 text-amber-700', label: 'Pendiente de pago' },
-        en_revision:    { cls: 'bg-blue-100 text-blue-700',   label: 'En revisión' },
-        trasladado:     { cls: 'bg-indigo-100 text-indigo-700', label: 'Por despachar' },
-        facturado:      { cls: 'bg-emerald-100 text-emerald-700', label: 'Facturado / Despachado' },
-        cancelado:      { cls: 'bg-red-100 text-red-600',     label: 'Cancelado' }
-    };
+    const ESTADO_MAP = ESTADO_PEDIDO_WEB_TIENDA;
     const ETIQUETA_METODO_PAGO = { tarjeta: 'Tarjeta', pse: 'PSE', nequi: 'Nequi', contraentrega: 'Contraentrega' };
     const ETIQUETA_ENTREGA = { domicilio: 'Domicilio', tienda: 'Punto de venta' };
 

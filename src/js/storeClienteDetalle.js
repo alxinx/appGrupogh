@@ -1,3 +1,5 @@
+import { escaparHtml as esc } from './escaparHtml.js';
+import { pesos } from './pesos.js';
 // Detalle de "Mis Clientes" en tienda (views/tienda/clientes/detalle.pug) — Abono Global.
 import { activarVerificacionCodigo } from './modalConfirmacion.js';
 import { imprimirPdf } from './imprimirPdf.js';
@@ -6,8 +8,6 @@ import { imprimirPdf } from './imprimirPdf.js';
 document.addEventListener('DOMContentLoaded', () => {
     const datos = window.__clienteDetalleStore || {};
 
-    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const pesos = (n) => `$${Math.round(n).toLocaleString('es-CO')}`;
     // Sin "$" — para prellenar un input de monto que ya muestra el signo por separado
     // (mismo helper que src/js/pos.js `fmtMoney`, distinto de window.fmtCOP).
     const fmtMoney = (n) => n > 0 ? new Intl.NumberFormat('es-CO').format(n) : '';

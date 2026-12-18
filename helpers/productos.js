@@ -95,26 +95,32 @@ export const resolverIdFamilia = async (nombre, transaction = null) => {
 // de tipo COLOR por frecuencia real de uso (cuántas VARIACION_PRODUCTO tiene cada uno), sin
 // tocar el orden de las tallas. Es una sola consulta agregada, no una por color (CLAUDE.md §7).
 export const obtenerAtributosOrdenadosPorUso = async () => {
-    const [atributos, variaciones] = await Promise.all([
-        Atributos.findAll(),
-        VariacionesProducto.findAll({ attributes: ['idAtributos'], raw: true })
-    ]);
-
-    const usosPorColor = new Map();
-    variaciones.forEach(({ idAtributos }) => {
-        // idAtributos es "idTalla|idColor" (ver saveProduct); el color es la segunda parte.
-        const idColor = idAtributos?.split('|')[1];
-        if (!idColor) return;
-        usosPorColor.set(idColor, (usosPorColor.get(idColor) || 0) + 1);
-    });
-
+    const [atributos, usos] = await Promise.all([Atributos.findAll(), usosDeColoresEnProductos()]);
     const tallas = atributos.filter(a => a.tipo !== 'COLOR');
-    const colores = atributos.filter(a => a.tipo === 'COLOR').sort((a, b) => {
-        const usoA = usosPorColor.get(String(a.idAtributo)) || 0;
-        const usoB = usosPorColor.get(String(b.idAtributo)) || 0;
-        if (usoB !== usoA) return usoB - usoA;
-        return a.valor.localeCompare(b.valor); // empate en uso: orden alfabético estable
-    });
-
+    const colores = ordenarColoresPorUso(atributos.filter(a => a.tipo === 'COLOR'), usos);
     return [...tallas, ...colores];
 };
+
+// Cuántas variaciones de producto usa cada color: idAtributo (string) → veces. idAtributos
+// es "idTalla|idColor" (ver saveProduct); el color es la segunda parte.
+export const usosDeColoresEnProductos = async () => {
+    const variaciones = await VariacionesProducto.findAll({ attributes: ['idAtributos'], raw: true });
+    const usos = new Map();
+    variaciones.forEach(({ idAtributos }) => {
+        const idColor = idAtributos?.split('|')[1];
+        if (idColor) usos.set(idColor, (usos.get(idColor) || 0) + 1);
+    });
+    return usos;
+};
+
+// Ordena colores (filas con idAtributo y valor) del más usado al menos usado. Recibe uno o
+// varios mapas de uso en orden de prioridad: el segundo solo desempata al primero, y el
+// empate final es alfabético. Una sola copia para el alta de productos y la caja de colores
+// de las órdenes de compra y de producción (coloresSimplesDisponibles).
+export const ordenarColoresPorUso = (colores, ...usos) => [...colores].sort((a, b) => {
+    for (const mapa of usos) {
+        const dif = (mapa.get(String(b.idAtributo)) || 0) - (mapa.get(String(a.idAtributo)) || 0);
+        if (dif) return dif;
+    }
+    return String(a.valor).localeCompare(String(b.valor));
+});

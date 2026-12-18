@@ -1,36 +1,11 @@
+import { contarHasta } from './contarHasta.js';
 (function () {
     'use strict';
 
     const fmtCOP = window.fmtCOP;
 
     // ─── ANIMACIÓN CONTADOR ASCENDENTE ───────────────────────────────────────
-    const countUp = (el, toValue) => {
-        const from = parseFloat(el.dataset.val || '0');
-        const to   = parseFloat(toValue);
-        if (from === to) return;
-
-        el.dataset.val = to;
-
-        const duration = 700;
-        const start = performance.now();
-        const range = to - from;
-
-        const step = (ts) => {
-            const elapsed  = ts - start;
-            const progress = Math.min(elapsed / duration, 1);
-            const eased    = 1 - Math.pow(1 - progress, 3);
-            el.textContent = fmtCOP(from + range * eased);
-            if (progress < 1) {
-                requestAnimationFrame(step);
-            } else {
-                el.textContent = fmtCOP(to);
-                el.style.transition = 'color 0.3s';
-                el.style.color = to > from ? '#059669' : '#dc2626';
-                setTimeout(() => { el.style.color = ''; }, 1200);
-            }
-        };
-        requestAnimationFrame(step);
-    };
+    const countUp = (el, toValue) => contarHasta(el, toValue, { redondear: false, duracion: 700, destello: true });
 
     // ─── ACTUALIZAR CELDA ─────────────────────────────────────────────────────
     const actualizarCelda = (idPdv, tipo, valor) => {
@@ -93,30 +68,7 @@
         creditoTienda: 'pm-credito-tienda'
     };
 
-    const countUpEl = (el, toValue) => {
-        if (!el) return;
-        const from = parseFloat(el.dataset.val || '0');
-        const to   = Math.round(parseFloat(toValue) || 0);
-        if (from === to) return;
-        el.dataset.val = to;
-
-        const duration = 800;
-        const start    = performance.now();
-        const step = (ts) => {
-            const progress = Math.min((ts - start) / duration, 1);
-            const eased    = 1 - Math.pow(1 - progress, 3);
-            el.textContent = fmtCOP(from + (to - from) * eased);
-            if (progress < 1) {
-                requestAnimationFrame(step);
-            } else {
-                el.textContent = fmtCOP(to);
-                el.style.transition = 'color 0.3s';
-                el.style.color = to > from ? '#059669' : '#dc2626';
-                setTimeout(() => { el.style.color = ''; }, 1400);
-            }
-        };
-        requestAnimationFrame(step);
-    };
+    const countUpEl = (el, toValue) => contarHasta(el, toValue, { destello: true });
 
     const actualizarPagos = (pagosGlobales) => {
         if (!pagosGlobales) return;
@@ -127,24 +79,7 @@
 
     // ─── VENTAS DEL MES ──────────────────────────────────────────────────────
     const actualizarVentasMes = (total, dias, ultimos7) => {
-        const el = document.getElementById('stat-ventas-mes');
-        if (el) {
-            const from = parseFloat(el.dataset.val || '0');
-            const to   = Math.round(parseFloat(total) || 0);
-            if (from !== to) {
-                el.dataset.val = to;
-                const duration = 900;
-                const start    = performance.now();
-                const step = (ts) => {
-                    const progress = Math.min((ts - start) / duration, 1);
-                    const eased    = 1 - Math.pow(1 - progress, 3);
-                    el.textContent = fmtCOP(from + (to - from) * eased);
-                    if (progress < 1) requestAnimationFrame(step);
-                    else el.textContent = fmtCOP(to);
-                };
-                requestAnimationFrame(step);
-            }
-        }
+        contarHasta(document.getElementById('stat-ventas-mes'), total, { duracion: 900 });
 
         const elDias = document.getElementById('stat-ventas-mes-dias');
         if (elDias) elDias.textContent = `en los últimos ${dias} días`;
@@ -196,21 +131,7 @@
         const el = document.getElementById('stat-ticket-promedio');
         if (!el) return;
 
-        const from = parseFloat(el.dataset.val || '0');
-        const to   = Math.round(parseFloat(valor) || 0);
-        if (from !== to) {
-            el.dataset.val = to;
-            const duration = 800;
-            const start    = performance.now();
-            const step = (ts) => {
-                const progress = Math.min((ts - start) / duration, 1);
-                const eased    = 1 - Math.pow(1 - progress, 3);
-                el.textContent = fmtCOP(from + (to - from) * eased);
-                if (progress < 1) requestAnimationFrame(step);
-                else el.textContent = fmtCOP(to);
-            };
-            requestAnimationFrame(step);
-        }
+        contarHasta(el, valor);
 
         const trend = document.getElementById('stat-ticket-promedio-trend');
         const icon  = document.getElementById('stat-ticket-promedio-icon');
@@ -232,41 +153,19 @@
     let metaDia = 0;
 
     const actualizarGlobal = (nuevoValor) => {
-        if (!elGlobal) return;
-        const from = parseFloat(elGlobal.dataset.val || '0');
-        const to   = Math.round(parseFloat(nuevoValor) || 0);
-        if (from === to) return;
-
-        elGlobal.dataset.val = to;
-
-        const duration = 900;
-        const start    = performance.now();
-
-        const step = (ts) => {
-            const progress = Math.min((ts - start) / duration, 1);
-            const eased    = 1 - Math.pow(1 - progress, 3);
-            const current  = from + (to - from) * eased;
-            elGlobal.textContent = fmtCOP(current);
-
-            if (progress < 1) {
-                requestAnimationFrame(step);
-            } else {
-                elGlobal.textContent = fmtCOP(to);
-                elGlobal.style.transition = 'color 0.3s';
-                elGlobal.style.color = '#059669';
-                setTimeout(() => { elGlobal.style.color = ''; }, 1400);
-                if (elGlobalBar) {
-                    // Porcentaje respecto al promedio diario del mes; si es el primer
-                    // día del mes (metaDia === 0) y ya hay ventas, la barra va al 100%.
-                    const pct = metaDia > 0
-                        ? Math.min((to / metaDia) * 100, 100)
-                        : (to > 0 ? 100 : 0);
-                    elGlobalBar.style.transition = 'width 0.7s ease';
-                    elGlobalBar.style.width = pct.toFixed(1) + '%';
-                }
+        contarHasta(elGlobal, nuevoValor, {
+            duracion: 900, destello: 'sube',
+            alTerminar: (to) => {
+                if (!elGlobalBar) return;
+                // Porcentaje respecto al promedio diario del mes; si es el primer
+                // día del mes (metaDia === 0) y ya hay ventas, la barra va al 100%.
+                const pct = metaDia > 0
+                    ? Math.min((to / metaDia) * 100, 100)
+                    : (to > 0 ? 100 : 0);
+                elGlobalBar.style.transition = 'width 0.7s ease';
+                elGlobalBar.style.width = pct.toFixed(1) + '%';
             }
-        };
-        requestAnimationFrame(step);
+        });
     };
 
     // ─── CARGAR STATS INICIALES ───────────────────────────────────────────────

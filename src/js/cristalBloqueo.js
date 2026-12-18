@@ -1,3 +1,4 @@
+import { escaparHtml as esc } from './escaparHtml.js';
 // ── CRISTAL DE BLOQUEO ───────────────────────────────────────────────────────
 //
 // Lámina de vidrio esmerilado sobre algo que no se puede usar ahora mismo. El contenido
@@ -13,10 +14,6 @@
 // El cristal solo TAPA. Lo que de verdad inhabilita un formulario es `inert`: sin él los
 // campos se siguen alcanzando con el tabulador y se puede escribir a ciegas detrás del
 // velo. Y ni el cristal ni `inert` son la garantía — eso es el servidor.
-
-const esc = (t) => String(t ?? '').replace(/[&<>"']/g, c => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-}[c]));
 
 /**
  * El marcado del cristal.

@@ -1,5 +1,5 @@
 import { Empleados } from '../models/index.js';
-import { OPCIONES_COOKIE_SESION } from '../helpers/genToken.js';
+import { crearFrenoCodigo, codigoDelBody } from './frenoCodigoEmpleado.js';
 import { ESTADOS_SIN_AUTORIZACION } from '../helpers/empleados.js';
 
 // Segundo factor operativo para acciones sensibles del panel admin (marcar un pedido web
@@ -10,14 +10,7 @@ import { ESTADOS_SIN_AUTORIZACION } from '../helpers/empleados.js';
 // Igual que los otros limitadores del proyecto, el contador vive en el proceso: si la app
 // llega a correr en más de una instancia, deja de ser global.
 
-const _intentos  = new Map(); // idUsuario → { count, primeraFalla }
-const MAX        = 5;
-const VENTANA_MS = 15 * 60 * 1000;
-
-const _logout = (res, mensaje) => {
-    res.clearCookie('_token', OPCIONES_COOKIE_SESION);
-    return res.status(401).json({ success: false, mensaje, logout: true });
-};
+const freno = crearFrenoCodigo();
 
 export const MENSAJE_SIN_EMPLEADO = 'Tu usuario no está vinculado a un empleado. Pide que te vinculen en Personal para autorizar esta acción.';
 
@@ -49,19 +42,11 @@ const verificarCodigoEmpleadoAdmin = async (req, res, next) => {
     const userId = req.usuario?.idUsuario;
     if (!userId) return res.status(401).json({ success: false, mensaje: 'No autorizado.' });
 
-    const codigo = String(req.body?.codigoEmpleado || '').trim().toUpperCase();
+    const codigo = codigoDelBody(req);
     if (!codigo)
         return res.status(400).json({ success: false, mensaje: 'Código de empleado requerido.' });
 
-    let reg = _intentos.get(userId);
-    if (reg) {
-        if (Date.now() - reg.primeraFalla > VENTANA_MS) {
-            _intentos.delete(userId);
-            reg = undefined;
-        } else if (reg.count >= MAX) {
-            return _logout(res, 'Demasiados intentos fallidos. Tu sesión ha sido cerrada por seguridad.');
-        }
-    }
+    if (freno.bloqueado(req, res)) return;
 
     try {
         const empleado = await empleadoDeLaSesion(codigo, userId);
@@ -77,27 +62,10 @@ const verificarCodigoEmpleadoAdmin = async (req, res, next) => {
             if (await Empleados.count({ where: { codigoEmpleado: codigo } })) {
                 console.warn(`[seguridad] El usuario ${userId} intentó autorizar ${req.method} ${req.originalUrl} con el código de otro empleado.`);
             }
-            const actual = reg ?? { count: 0, primeraFalla: Date.now() };
-            actual.count++;
-            _intentos.set(userId, actual);
-
-            if (actual.count >= MAX)
-                return _logout(res, 'Demasiados intentos fallidos. Tu sesión ha sido cerrada por seguridad.');
-
-            const restantes = MAX - actual.count;
-            return res.status(400).json({
-                success: false,
-                mensaje: `Código de empleado inválido. Te queda${restantes !== 1 ? 'n' : ''} ${restantes} intento${restantes !== 1 ? 's' : ''}.`
-            });
+            return freno.fallo(req, res, 'Código de empleado inválido.');
         }
 
-        _intentos.delete(userId);
-        req.empleadoVerificado = {
-            idEmpleado:     empleado.idEmpleado,
-            idUsuario:      empleado.idUsuario || null,
-            nombre:         `${empleado.PrimerNombre} ${empleado.PrimerApellido}`.trim(),
-            codigoEmpleado: empleado.codigoEmpleado
-        };
+        freno.exito(req, empleado);
         next();
 
     } catch (e) {

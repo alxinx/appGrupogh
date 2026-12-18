@@ -444,7 +444,8 @@ const gruposInsumo = async (req, res) => {
     try {
         const grupos = await Material.findAll({
             where: { codigoMaterial: { [Op.notLike]: '%.%' }, activo: true },
-            attributes: ['idMaterial', 'codigoMaterial', 'nombre'],
+            // Con lo que una variante hereda al elegirlo (2026-12-17): tipo, unidades, ancho, gramaje y reposo.
+            attributes: ['idMaterial', 'codigoMaterial', 'nombre', 'tipo', 'unidadCompra', 'unidadConsumo', 'anchoUtilCm', 'gramajeGm2', 'reposoHoras'],
             order: [['codigoMaterial', 'ASC']],
             raw: true
         });

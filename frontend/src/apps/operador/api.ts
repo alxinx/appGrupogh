@@ -1,4 +1,4 @@
-import { pedir } from '../../compartido/api';
+import { pedirArchivo, pedir } from '../../compartido/api';
 
 // API del portal del operador (routes/operadorRoutes.js). Rutas relativas a la raíz: valen
 // igual en operador.grupogh.co y en /operador del portal (los dos llegan a /operador/api).
@@ -24,6 +24,12 @@ export type RolloExtendido = {
     codigo: string; anchoM: number | null; kg: number | null; metros: number | null; tendidoEn: string | null; listoDesde: string | null;
     /** Si se finalizó más de 90 min antes de lo recomendado: quién (el del código) y cuántos minutos antes. */
     finalizadoManual: { por: string | null; antesMin: number } | null;
+    /** La orden por cortar que ya lo tiene, con su largo y capas (2026-12-12): no se devuelve. */
+    enCorte: string | null;
+    /** Para qué corte sin tela está apartado (CT-N), o null si está libre (2026-12-11). */
+    separadoPara: string | null;
+    /** Libre: los cortes sin tela a los que les sirve por ancho (en reposo se separa; listo, se asigna desde su tarjeta). */
+    aptoPara: string[];
 };
 export type LoteExtendido = BaseLote & {
     mesa: string | null; tendidoEn: string | null; listoDesde: string | null; reposoHoras: number;
@@ -41,8 +47,19 @@ export type OrdenCorte = {
     numero: string; estado: 'borrador' | 'cortada'; tela: string; largoM: number; anchoM: number;
     fechaRequerida: string | null; notas: string | null; creadaEn: string | null; cortadaEn: string | null;
     capas: number; prendas: number;
+    /** Guardada sin tela: todavía no tiene rollos (se le eligen en el panel). */
+    sinTela: boolean;
     referencias: { estilo: string; prendas: number; tallas: { talla: string; prendas: number }[] }[];
-    rollos: { codigo: string; lote: string; color: string | null; colorHex: string | null; anchoM: number | null; capas: number; metros: number; estado: string; listo: boolean }[];
+    /** Las piezas del trazo que se cortan, con cuántas salen por capa (2026-12-15). */
+    piezas: PiezaCorte[];
+    rollos: RolloCorte[];
+};
+/** Una pieza del corte. `clave` (referencia|pieza|talla) es como el servidor la reconoce. */
+export type PiezaCorte = { clave: string; estilo: string; pieza: string; talla: string; porCapa: number };
+export type RolloCorte = {
+    codigo: string; lote: string; color: string | null; colorHex: string | null; anchoM: number | null; capas: number; metros: number; estado: string; listo: boolean;
+    /** Lo que salió de verdad (por clave de pieza) y por qué faltaron, si ya se anotó (2026-12-15). */
+    piezas: { sacadas: Record<string, number>; motivo: string | null; en: string | null; por: string | null } | null;
 };
 export type Tablero = { ahora: string; pendientes: LotePendiente[]; extendidos: LoteExtendido[]; porLlegar: LotePorLlegar[]; cortes: OrdenCorte[] };
 
@@ -66,6 +83,52 @@ export const finalizarExtendido = (lote: string, datos: { rollos: string[]; moti
 /** Revisa el código de empleado de la sesión al terminar de escribirlo (las cajitas en verde o rojo). */
 export const verificarCodigo = (codigoEmpleado: string) =>
     pedir<{ ok: true; nombre: string }>(`${BASE}/codigo/verificar`, { metodo: 'POST', cuerpo: { codigoEmpleado } });
+
+/**
+ * Separar rollos en reposo para un corte sin tela, o soltarlos (2026-12-11). Con el código de
+ * empleado de la sesión; el servidor revisa que cada rollo sirva por ancho.
+ */
+export const separarRollos = (numero: string, datos: { rollos: string[]; codigoEmpleado: string }) =>
+    pedir<{ ok: true; mensaje: string }>(`${BASE}/cortes/${encodeURIComponent(numero)}/separar`, { metodo: 'POST', cuerpo: datos });
+export const soltarRollos = (numero: string, datos: { rollos: string[]; codigoEmpleado: string }) =>
+    pedir<{ ok: true; mensaje: string }>(`${BASE}/cortes/${encodeURIComponent(numero)}/soltar`, { metodo: 'POST', cuerpo: datos });
+
+/**
+ * Pasar a cortar un corte sin tela con sus rollos separados ya listos (2026-12-12): cada uno con
+ * todas las capas que le caben. `metros` (con punto decimal, "69.3") solo el que estaba sin medir.
+ */
+export const pasarACortar = (numero: string, rollos: { codigo: string; metros?: string }[]) =>
+    pedir<{ ok: true; mensaje: string }>(`${BASE}/cortes/${encodeURIComponent(numero)}/rollos`, { metodo: 'POST', cuerpo: { rollos } });
+
+/**
+ * Desde la tarjeta de un rollo listo (2026-12-15): su largo (`metros` con punto, "69.3", solo si
+ * estaba sin medir) y/o el corte sin tela al que va. Con su usuario, sin código.
+ */
+export const asignarRollo = (codigo: string, datos: { metros?: string; corte?: string }) =>
+    pedir<{ ok: true; mensaje: string }>(`${BASE}/rollos/${encodeURIComponent(codigo)}/asignar`, { metodo: 'POST', cuerpo: datos });
+
+/** Corrige el ancho de un rollo tendido que no está en ninguna orden (2026-12-16): con su usuario y un motivo. */
+export const corregirAncho = (codigo: string, datos: { anchoM: string; motivo: string }) =>
+    pedir<{ ok: true; mensaje: string }>(`${BASE}/rollos/${encodeURIComponent(codigo)}/ancho`, { metodo: 'POST', cuerpo: datos });
+
+/** Corrige el largo de un rollo medido, antes de confirmar su despiece (2026-12-18): con su usuario y un motivo. */
+export const corregirLargo = (codigo: string, datos: { metros: string; motivo: string }) =>
+    pedir<{ ok: true; mensaje: string }>(`${BASE}/rollos/${encodeURIComponent(codigo)}/largo`, { metodo: 'POST', cuerpo: datos });
+
+/** Un rollo de una orden por cortar, antes de despiezarlo (2026-12-18): vuelve a listo para cortar... */
+export const quitarRollo = (numero: string, codigo: string) =>
+    pedir<{ ok: true; mensaje: string }>(`${BASE}/cortes/${encodeURIComponent(numero)}/rollos/${encodeURIComponent(codigo)}/quitar`, { metodo: 'POST', cuerpo: {} });
+/** ...o pasa a otro corte de su tela. */
+export const moverRollo = (numero: string, codigo: string, corte: string) =>
+    pedir<{ ok: true; mensaje: string }>(`${BASE}/cortes/${encodeURIComponent(numero)}/rollos/${encodeURIComponent(codigo)}/mover`, { metodo: 'POST', cuerpo: { corte } });
+
+/** Las piezas que salieron de un rollo de la orden y por qué faltaron (2026-12-15, solo constancia). */
+export const registrarPiezas = (numero: string, codigo: string, datos: { piezas: { clave: string; sacadas: number }[]; motivo: string }) =>
+    pedir<{ ok: true; mensaje: string }>(`${BASE}/cortes/${encodeURIComponent(numero)}/rollos/${encodeURIComponent(codigo)}/piezas`, { metodo: 'POST', cuerpo: datos });
+
+/** La hoja de la orden de corte en PDF, la misma del panel (2026-12-12). */
+export const pdfCorte = (numero: string) => pedirArchivo(`${BASE}/cortes/${encodeURIComponent(numero)}/pdf`);
+export const nombrePdfCorte = (numero: string) => `orden-corte-${numero}.pdf`;
 
 /** "Devolver rollo": sale de bodega y vuelve al proveedor (motivo y código de empleado de la sesión). */
 export const devolverRollos = (lote: string, datos: { rollos: string[]; motivo: string; codigoEmpleado: string }) =>

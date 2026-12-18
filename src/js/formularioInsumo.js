@@ -228,8 +228,9 @@ export function activarFormularioInsumo(opts) {
                 e.subCodigoMaterial = 'El número de variante debe ser un número entero (ej: 1).';
             } else if (!e.grupoMaterial) {
                 const assembled = leerCodigo();
+                // Debajo de "Nro. variante": es el campo que la persona está escribiendo.
                 if (codigoOcupado === assembled) {
-                    e.codigoMaterial = `Ya existe una variante con el código ${assembled}.`;
+                    e.subCodigoMaterial = `Ya existe una variante con el código ${assembled}.`;
                 }
             }
         } else {
@@ -380,6 +381,11 @@ export function activarFormularioInsumo(opts) {
                 return;
             }
 
+            // En modo variante, el duplicado del servidor también va bajo "Nro. variante".
+            if (modoVariante && data.errores?.codigoMaterial) {
+                data.errores = { ...data.errores, subCodigoMaterial: data.errores.subCodigoMaterial || data.errores.codigoMaterial };
+                delete data.errores.codigoMaterial;
+            }
             pintarTodos(data.errores);
             const primero = CAMPOS.find(n => data.errores?.[n]);
             if (primero) enfocar(primero);
@@ -419,7 +425,9 @@ export function activarFormularioInsumo(opts) {
     // ── VERIFICACIÓN DE CÓDIGO ÚNICO ─────────────────────────────────────────────
     const revalidar = (nombre) => pintarError(nombre, validar()[nombre]);
 
-    const verificarCodigo = async () => {
+    // enVivo: se llama mientras se escribe, así que no mueve el foco ni selecciona el campo
+    // (seleccionar el texto haría que la siguiente tecla lo reemplace).
+    const verificarCodigo = async ({ enVivo = false } = {}) => {
         const codigo = leerCodigo();
         if (!codigo) return;
         // Si hay errores locales (formato), no consultar al servidor.
@@ -432,15 +440,25 @@ export function activarFormularioInsumo(opts) {
             if (!data.success || leerCodigo() !== codigo) return;
             codigoOcupado = data.existe ? codigo : null;
             if (modoVariante) {
-                pintarError('codigoMaterial', codigoOcupado ? `Ya existe una variante con el código ${codigoOcupado}.` : '');
-                if (data.existe) campos.subCodigoMaterial?.focus();
+                pintarError('codigoMaterial', '');
+                revalidar('subCodigoMaterial');
+                if (data.existe && !enVivo) campos.subCodigoMaterial?.focus();
             } else {
                 revalidar('codigoMaterial');
-                if (data.existe) { campos.codigoMaterial?.focus(); campos.codigoMaterial?.select(); }
+                if (data.existe && !enVivo) { campos.codigoMaterial?.focus(); campos.codigoMaterial?.select(); }
             }
         } catch {
             // Sin respuesta no se bloquea el formulario: el servidor rechaza el duplicado igual (409).
         }
+    };
+
+    // En vivo (2026-12-17): mientras se escribe el código se pregunta al servidor si ya existe,
+    // con una pausa corta para no consultar en cada tecla. Es una ayuda: el alta y la edición
+    // vuelven a rechazar el duplicado en el servidor (409).
+    let esperaCodigo = null;
+    const verificarCodigoEnVivo = () => {
+        clearTimeout(esperaCodigo);
+        esperaCodigo = setTimeout(() => verificarCodigo({ enVivo: true }), 300);
     };
 
     // ── EVENT LISTENERS ──────────────────────────────────────────────────────────
@@ -452,10 +470,31 @@ export function activarFormularioInsumo(opts) {
     campos.codigoMaterial?.addEventListener('input', () => {
         codigoOcupado = null;
         if (!document.getElementById('error-codigoMaterial')?.classList.contains('hidden')) revalidar('codigoMaterial');
+        verificarCodigoEnVivo();
     });
+
+    // Una variante nace con lo de su material base (2026-12-17): tipo, cómo se compra, en qué se
+    // gasta, ancho, gramaje y reposo. Quedan editables (un estampado puede cambiar el ancho).
+    // Solo en el alta: al editar no se pisa lo que el material ya tiene guardado.
+    const numeroAlCampo = (n) => (n === null || n === undefined ? '' : String(Number(n)).replace('.', ','));
+    const heredarDeBase = () => {
+        if (form.dataset.idMaterial) return;
+        const base = (grupos || []).find(g => g.codigoMaterial === campos.grupoMaterial?.value);
+        if (!base) return;
+        const radio = form.querySelector(`input[name="tipo"][value="${base.tipo}"]`);
+        if (radio) { radio.checked = true; pintarEtiquetaNombre(); pintarCamposTela(); }
+        if (campos.unidadCompra) campos.unidadCompra.value = base.unidadCompra || '';
+        if (campos.unidadConsumo && !campos.unidadConsumo.disabled) campos.unidadConsumo.value = base.unidadConsumo;
+        if (campos.anchoUtilCm) campos.anchoUtilCm.value = numeroAlCampo(base.anchoUtilCm);
+        if (campos.gramajeGm2) campos.gramajeGm2.value = numeroAlCampo(base.gramajeGm2);
+        if (campos.reposoHoras) campos.reposoHoras.value = String(base.reposoHoras ?? 48);
+        consumoElegidoAMano = true;   // ya viene del base: no lo recalcula la presentación de compra
+        ['tipo', 'unidadCompra', 'unidadConsumo', 'anchoUtilCm', 'gramajeGm2', 'reposoHoras'].forEach(n => pintarError(n, validar()[n]));
+    };
 
     // Modo variante: grupo y número de variante
     campos.grupoMaterial?.addEventListener('change', () => {
+        heredarDeBase();
         codigoOcupado = null;
         pintarError('grupoMaterial', validar().grupoMaterial);
         actualizarCodigoResultante();
@@ -474,6 +513,7 @@ export function activarFormularioInsumo(opts) {
         if (!document.getElementById('error-codigoMaterial')?.classList.contains('hidden')) {
             pintarError('codigoMaterial', '');
         }
+        verificarCodigoEnVivo();
     });
 
     // ── VERIFICACIÓN DE NOMBRE ÚNICO ─────────────────────────────────────────────

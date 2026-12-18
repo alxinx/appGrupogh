@@ -25,3 +25,21 @@ export function formatearAncho(texto: string): string {
     const digitos = String(texto ?? '').replace(/\D/g, '').slice(0, 3);
     return digitos.length <= 1 ? digitos : `${digitos[0]},${digitos.slice(1)}`;
 }
+
+/**
+ * El largo de un rollo en metros mientras se escribe: misma regla que el portal del proveedor
+ * (largoMientrasSeEscribe de grupoghweb, decidido con el dueño el 2026-12-02). La coma va sola
+ * después de los DOS primeros dígitos, porque un rollo mide más seguido 33,3 m que 3,33 m:
+ * "3" → "3", "693" → "69,3", "6935" → "69,35" (hasta 2 decimales). Un retazo de menos de 10 m
+ * se escribe con su coma ("9,5"): una coma escrita después de un solo dígito se respeta.
+ */
+export function largoMientrasSeEscribe(texto: string): string {
+    const t = String(texto ?? '');
+    const coma = t.indexOf(',');
+    if (coma >= 0) {
+        const entero = t.slice(0, coma).replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+        if (entero.length === 1) return `${entero},${t.slice(coma + 1).replace(/\D/g, '').slice(0, 2)}`;
+    }
+    const digitos = t.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 4);
+    return digitos.length <= 2 ? digitos : `${digitos.slice(0, 2)},${digitos.slice(2)}`;
+}

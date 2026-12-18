@@ -36,3 +36,31 @@ export async function pedir<T>(url: string, { metodo = 'GET', cuerpo }: { metodo
     }
     return datos as T;
 }
+
+/**
+ * Pide un archivo a la API (un PDF) con fetch —las rutas de la API no responden a una URL
+ * escrita en la barra— y lo devuelve como Blob. Los errores llegan en JSON, igual que en `pedir`.
+ */
+export async function pedirArchivo(url: string): Promise<Blob> {
+    let respuesta: Response;
+    try {
+        respuesta = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/pdf, application/json' } });
+    } catch {
+        throw new ErrorApi('No hay conexión con el servidor. Revisa tu internet e intenta de nuevo.', 0);
+    }
+    if (!respuesta.ok) {
+        const datos = await respuesta.json().catch(() => null);
+        throw new ErrorApi(datos?.mensaje || 'Algo salió mal. Intenta de nuevo.', respuesta.status, datos?.errores || {});
+    }
+    return respuesta.blob();
+}
+
+/** Guarda en el equipo un archivo ya abierto como URL de objeto (URL.createObjectURL). */
+export function guardarArchivo(urlObjeto: string, nombre: string) {
+    const enlace = document.createElement('a');
+    enlace.href = urlObjeto;
+    enlace.download = nombre;
+    document.body.append(enlace);
+    enlace.click();
+    enlace.remove();
+}

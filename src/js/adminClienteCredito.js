@@ -1,5 +1,8 @@
-import { campoCodigoEmpleado, codigoRequerido, pintarCodigo } from './codigoCajitas.js';
+import { campoCodigoEmpleado, codigoRequerido } from './codigoCajitas.js';
 import { imprimirPdf } from './imprimirPdf.js';
+import { escaparHtml as esc } from './escaparHtml.js';
+import { activarVerificacionCodigo as verificarCodigoEnVentana } from './modalConfirmacion.js';
+import { consultarCodigoCredito } from './codigoCredito.js';
 // Panel de estado de crédito de un cliente (views/administrador/customers/views/creditoCliente.pug).
 // window.fmtCOP, window.initMoneyInput, window.parseMoney y el interceptor de logout de
 // fetch (data.logout === true) ya los trae helpers.js; window.valorEnLetras lo trae
@@ -7,7 +10,6 @@ import { imprimirPdf } from './imprimirPdf.js';
 document.addEventListener('DOMContentLoaded', () => {
     const datos = window.__creditoCliente || {};
 
-    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
     const mostrarError = (mensaje) => Swal.fire({ icon: 'error', title: 'No se pudo completar', text: mensaje, confirmButtonColor: '#EC5FA3' });
 
@@ -63,49 +65,16 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    // ── Verificación de código de empleado en vivo (mismo endpoint que otorgar/suspender
-    // crédito en adminClientes.js — solo valida, no ejecuta nada). ─────────────────────
+    // ── Verificación de código de empleado en vivo: la de todas las ventanas
+    // (activarVerificacionCodigo de modalConfirmacion.js) contra el endpoint del crédito.
     // `puedeConfirmar` es opcional: cuando se pasa, verificar el código ya no alcanza para
-    // habilitar el botón — tiene que decir que sí todo el formulario. Los otros modales de
-    // esta pantalla no lo pasan y siguen funcionando igual que antes.
-    const activarVerificacionCodigo = (inputId, estadoId, onVerificado, puedeConfirmar = null) => {
-        const input = document.getElementById(inputId);
-        const estado = document.getElementById(estadoId);
-        if (!input || !estado) return;
-
-        const setEstado = (tipo, texto) => {
-            estado.style.color = tipo === 'ok' ? '#10b981' : tipo === 'error' ? '#f43f5e' : '#94a3b8';
-            estado.textContent = texto;
-            pintarCodigo(input, tipo === 'info' ? null : tipo);
-        };
-
-        let timer = null;
-        input.addEventListener('input', () => {
-            onVerificado(null);
+    // habilitar el botón — tiene que decir que sí todo el formulario.
+    const activarVerificacionCodigo = (inputId, estadoId, onVerificado, puedeConfirmar = null) =>
+        verificarCodigoEnVentana(inputId, estadoId, (emp) => {
+            onVerificado(emp);
             const btn = Swal.getConfirmButton();
-            if (btn) btn.disabled = true;
-            clearTimeout(timer);
-            const codigo = input.value.trim();
-            if (!codigo) { setEstado('info', ''); return; }
-            setEstado('info', 'Verificando código...');
-            timer = setTimeout(async () => {
-                try {
-                    const r = await fetch('/admin/api/clientes/verificar-codigo-credito', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ codigoEmpleado: codigo})
-                    });
-                    const data = await r.json();
-                    if (!data.success) { setEstado('error', data.mensaje || 'Código inválido.'); return; }
-                    setEstado('ok', `✓ ${data.empleado?.nombre || 'Empleado verificado'}`);
-                    onVerificado(data.empleado);
-                    if (btn) btn.disabled = puedeConfirmar ? !puedeConfirmar() : false;
-                } catch (_) {
-                    setEstado('error', 'No se pudo verificar el código.');
-                }
-            }, 400);
-        });
-    };
+            if (btn) btn.disabled = !emp || (puedeConfirmar ? !puedeConfirmar() : false);
+        }, { consultar: consultarCodigoCredito });
 
     // ── Modificar Crédito (aumentar o disminuir) ────────────────────────────────────────
     document.getElementById('btn-modificar-credito')?.addEventListener('click', async () => {

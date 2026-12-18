@@ -1,16 +1,11 @@
 import { tituloLista as tc } from '../../helpers/textoLista.js';
+import { ESTADO_PEDIDO_WEB } from './estadosPedidoWeb.js';
 (function () {
     'use strict';
 
     const fmtCOP = window.fmtCOP;
 
-    const ESTADO_MAP = {
-        pendiente_pago: { cls: 'bg-amber-100 text-amber-700', label: 'Pendiente de pago' },
-        en_revision: { cls: 'bg-blue-100 text-blue-700', label: 'En revisión' },
-        trasladado: { cls: 'bg-indigo-100 text-indigo-700', label: 'Trasladado a tienda' },
-        facturado: { cls: 'bg-emerald-100 text-emerald-700', label: 'Facturado / Despachado' },
-        cancelado: { cls: 'bg-red-100 text-red-600', label: 'Cancelado' }
-    };
+    const ESTADO_MAP = ESTADO_PEDIDO_WEB;
     const ENTREGA_MAP = {
         domicilio: { icon: 'fi-rr-home', label: 'Domicilio' },
         tienda: { icon: 'fi-rr-shop', label: 'Punto de venta' }

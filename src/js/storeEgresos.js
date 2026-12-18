@@ -1,6 +1,8 @@
 import { pintarCodigo } from './codigoCajitas.js';
 import { validarDescripcionEgreso, contarPalabras, MINIMO_PALABRAS } from '../../helpers/descripcionEgreso.js';
 import { imprimirPdf } from './imprimirPdf.js';
+import { escaparHtml as esc, escaparHtml as escapar } from './escaparHtml.js';
+import { pesos } from './pesos.js';
 
 (function () {
     'use strict';
@@ -89,7 +91,6 @@ import { imprimirPdf } from './imprimirPdf.js';
     // guardar — acá solo se avisa antes de que el operador llene todo el formulario.
     const topeAviso  = document.getElementById('egr-tope');
     const errorValor = document.getElementById('egr-error-valor');
-    const pesos = (n) => '$' + Math.round(n || 0).toLocaleString('es-CO');
 
     let efectivo = null;   // { hayCaja, recaudado, egresosEfectivo, disponible }
 
@@ -460,7 +461,6 @@ import { imprimirPdf } from './imprimirPdf.js';
     let cursor = null;
     let cargadas = 0;
 
-    const escapar = (t) => String(t ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
     const COLUMNAS = 6;
 
@@ -721,7 +721,6 @@ import { imprimirPdf } from './imprimirPdf.js';
     // seguro?" sino que muestra el asiento tal como va a quedar —monto, destino y en
     // cuánto queda el efectivo del cajón— para releerlo antes de escribirlo. Es la
     // misma ventana que confirma un movimiento de caja o banco en el panel admin.
-    const esc = (t) => String(t ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
     // El monto de la cabecera lleva un signo menos tipográfico (−, U+2212), que tiene
     // el ancho de un dígito. `pesos` usa el guion del teclado, más corto: los dos

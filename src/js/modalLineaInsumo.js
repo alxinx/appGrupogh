@@ -2,6 +2,7 @@ import { escaparHtml as esc } from './escaparHtml.js';
 import { activarFormularioInsumo } from './formularioInsumo.js';
 import { crearModalColores } from './modalColores.js';
 import { opcionesConfirmacion, cabeceraConfirmacion } from './modalConfirmacion.js';
+import { pesos } from './pesos.js';
 
 // Modal "Agregar insumo" de una orden de compra (también edita: mismo formulario, con los
 // datos de la línea precargados). Lo usan la orden nueva (ordenCompra.js) y el detalle de
@@ -41,7 +42,6 @@ export const aPayloadLinea = (l) => ({
 
 // Mismo patrón que round2 de helpers/formatMoney.js.
 const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
-const pesos = (n) => `$${Math.round(n).toLocaleString('es-CO')}`;
 
 // Precio de una línea que puede faltar (materia prima, lo pone el proveedor): el mismo texto
 // que el servidor (PRECIO_POR_DEFINIR, helpers/formatMoney.js). Lo usan las dos pantallas de
@@ -50,6 +50,41 @@ const PRECIO_POR_DEFINIR = 'Por definir';
 export const textoPrecio = (n, formato = pesos) => (n === null || n === undefined ? PRECIO_POR_DEFINIR : formato(n));
 
 /** Muestra cuántas líneas tienen el precio por definir (views/components/notaPrecioPorDefinir.pug). */
+/**
+ * Las celdas de una línea en la tabla de insumos de la orden de compra: una sola copia para
+ * la orden nueva (ordenCompra.js) y las líneas agregadas en el detalle (ordenCompraDetalle.js).
+ * `numero` va en la primera celda (el detalle la renumera después); `nueva` agrega la marca "Nuevo".
+ */
+export const celdasLineaOrden = (l, { numero = '', nueva = false } = {}) => {
+    const caracTexto = [
+        l.colorNombre ? `Color: ${l.colorNombre}` : null,
+        ...Object.entries(l.caracteristicas || {}).map(([k, v]) => `${k}: ${v}`)
+    ].filter(Boolean).map(esc).join('<br>') || '<span class="text-slate-400">—</span>';
+    const marcaNuevo = nueva
+        ? '\n                    <span class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-600 align-middle">Nuevo</span>'
+        : '';
+    return `
+            <td class="py-3 pr-3 text-slate-400 tabular-nums">${numero}</td>
+            <td class="py-3 pr-3">
+                <p class="font-semibold text-slate-800">${esc(l.nombreMaterial)}${marcaNuevo}</p>
+                <p class="text-xs text-slate-400">código ${esc(String(l.codigoMaterialDxf))}</p>
+            </td>
+            <td class="py-3 pr-3 text-center tabular-nums">${l.cantidad.toLocaleString('es-CO')} ${esc(UNIDAD_ETIQUETA[l.unidadCompra] || '')}</td>
+            <td class="py-3 pr-3 text-xs text-slate-600 leading-relaxed">${caracTexto}</td>
+            <td class="py-3 pr-3 text-right tabular-nums">${textoPrecio(l.valorUnitario)}</td>
+            <td class="py-3 pr-3 text-right font-semibold tabular-nums">${textoPrecio(l.valorTotal)}</td>
+            <td class="py-3 text-right">
+                <div class="flex items-center justify-end gap-2.5">
+                    <button type="button" data-editar-linea="${l.uid}" class="text-slate-300 hover:text-gh-primaryHover transition-colors cursor-pointer">
+                        <i class="fi fi-rr-pencil"></i>
+                    </button>
+                    <button type="button" data-quitar-linea="${l.uid}" class="text-slate-300 hover:text-rose-500 transition-colors cursor-pointer">
+                        <i class="fi fi-rr-trash"></i>
+                    </button>
+                </div>
+            </td>`;
+};
+
 export const pintarSinPrecio = (n) => {
     const nota = document.getElementById('resumen-sin-precio');
     if (!nota) return;

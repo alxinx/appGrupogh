@@ -43,7 +43,7 @@ export function Ingreso({ enlaceOlvido, alEntrar }: { enlaceOlvido: string; alEn
     };
 
     return (
-        <TarjetaAuth titulo="Portal del operador ✂️" texto="Ingresa con tu correo y tu contraseña.">
+        <TarjetaAuth titulo="Corte y Tendido" texto="Ingresa con tu correo y tu contraseña.">
             <Aviso>{mensaje}</Aviso>
             <form onSubmit={enviar} noValidate>
                 <Campo
@@ -64,7 +64,7 @@ export function Ingreso({ enlaceOlvido, alEntrar }: { enlaceOlvido: string; alEn
                     error={errores.password}
                 />
                 <div className="flex justify-end m-3">
-                    <a href={enlaceOlvido} className="link">¿Olvidaste la contraseña? 🫣</a>
+                    <a href={enlaceOlvido} className="link">¿Olvidaste la contraseña?</a>
                 </div>
                 <Boton type="submit" className="w-full" cargando={enviando} textoCargando="Ingresando…">Ingresar</Boton>
             </form>

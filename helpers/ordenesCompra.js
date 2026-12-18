@@ -1,4 +1,5 @@
-import { Op } from 'sequelize';
+import { Op, fn, col } from 'sequelize';
+import { usosDeColoresEnProductos, ordenarColoresPorUso } from './productos.js';
 import { Atributos, Material, Provedores, OrdenesCompra, DetallesOrdenCompra, OrdenesCompraHistorial } from '../models/index.js';
 import { round2 } from './formatMoney.js';
 import { cantidadValida, resolverContenido, dec } from './unidadesInsumo.js';
@@ -68,13 +69,27 @@ export function fechasDelCamino(movimientos, creadaEn) {
 // (views/administrador/inventarios/forms/product.pug) muestra el catálogo completo, sin
 // filtrar combinados — acá sí hace falta, porque una orden de compra pide un color de
 // verdad, no una combinación que en la práctica compran dos insumos distintos.
-export const coloresSimplesDisponibles = () =>
-    Atributos.findAll({
-        where: { tipo: 'COLOR', codigo2: { [Op.is]: null } },
-        attributes: ['idAtributo', 'valor', 'codigo1'],
-        order: [['valor', 'ASC']],
-        raw: true
-    });
+// Los más usados primero, igual que el alta de productos (ordenarColoresPorUso): manda el
+// uso en líneas de órdenes de compra; con eso empatado (o sin compras), el uso en productos.
+// Dos consultas agregadas, ninguna por color (CLAUDE.md §7).
+export const coloresSimplesDisponibles = async () => {
+    const [colores, enCompras, enProductos] = await Promise.all([
+        Atributos.findAll({
+            where: { tipo: 'COLOR', codigo2: { [Op.is]: null } },
+            attributes: ['idAtributo', 'valor', 'codigo1'],
+            raw: true
+        }),
+        DetallesOrdenCompra.findAll({
+            attributes: ['idAtributoColor', [fn('COUNT', col('idAtributoColor')), 'usos']],
+            where: { idAtributoColor: { [Op.ne]: null } },
+            group: ['idAtributoColor'],
+            raw: true
+        }),
+        usosDeColoresEnProductos()
+    ]);
+    const usosCompras = new Map(enCompras.map(f => [String(f.idAtributoColor), Number(f.usos)]));
+    return ordenarColoresPorUso(colores, usosCompras, enProductos);
+};
 
 // Catálogo de materiales activos para armar una línea de orden — igual criterio que el
 // catálogo de Insumos (es chico, se trae completo y se filtra en el navegador; ver

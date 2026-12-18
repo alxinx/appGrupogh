@@ -1,4 +1,4 @@
-//- ── SELECT BUSCABLE ─────────────────────────────────────────────────────────
+//- ── SELECT BUSCABLE (lo carga el layout raíz, views/layout/index.pug, una sola vez) ──
 //- Estilos para window.enhanceSelectBuscable (src/js/helpers.js): convierte un <select>
 //- largo en un input de texto + lista filtrable, sin tocar el <select> real. Incluir este
 //- partial en cualquier vista que llame a enhanceSelectBuscable — nació en el formulario de
@@ -14,6 +14,21 @@ style.
     }
     .select-buscable-wrap select {
         display: none;
+    }
+    /* La flecha del desplegable (.select-icon) queda encima del campo: el texto no la pisa. */
+    .select-wrapper .select-buscable-input,
+    .select-buscable-wrap--chevron .select-buscable-input {
+        padding-right: 2.5rem;
+        text-overflow: ellipsis;
+    }
+    .select-buscable-input {
+        cursor: pointer;
+    }
+    .select-buscable-input:not([readonly]) {
+        cursor: text;
+    }
+    .select-buscable-input:disabled {
+        cursor: not-allowed;
     }
     .select-buscable-lista {
         position: absolute;

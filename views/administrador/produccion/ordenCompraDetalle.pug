@@ -7,7 +7,6 @@ block contenedor
     //- (cotización que no llegó a un estado terminal) — el proveedor y la fecha de la orden
     //- nunca se tocan acá.
     include ../../components/modalConfirmacion
-    include ../../components/selectBuscable.pug
     include ../../components/modalInsumoOrden.pug
     include ../../components/modalRecepcionOrden.pug
     include ../../components/notaPrecioPorDefinir.pug
@@ -20,10 +19,10 @@ block contenedor
             i(class="fi fi-rr-scale text-sm")
             | Recibir y verificar
 
-    //- "Imprimir etiquetas" de los rollos que llegaron: un botón con sus dos salidas en un
+    //- "Imprimir etiquetas" de los rollos que el proveedor declaró (llegaron o no): un botón con sus dos salidas en un
     //- desplegable (details, cerrado al tocar afuera en ordenCompraDetalle.js): la lista en PDF
     //- (una etiqueta por página, ?format implícito) y los códigos en Excel (la planilla del
-    //- listado de inventario, ?format=excel). Sin `url` (nada llegó) va apagado.
+    //- listado de inventario, ?format=excel). Sin `url` (no hay rollos declarados) va apagado.
     mixin exportarEtiquetas(url, texto, clase, motivoApagado)
         if url
             - const urlExcel = `${url}${url.includes('?') ? '&' : '?'}format=excel`
@@ -351,10 +350,10 @@ block contenedor
                                                 span(class=`table-badge ${c.coinciden === c.calificadas ? 'table-badge-active' : 'table-badge-pending'}`)
                                                     span(class="table-badge-dot")
                                                     = `${c.coinciden} de ${c.calificadas} ${c.calificadas === 1 ? 'ítem coincide' : 'ítems coinciden'}`
-                                            //- La etiqueta se imprime solo de los rollos que ya llegaron (2026-12-01):
-                                            //- hasta confirmar al menos uno en "Recibir y verificar", el botón va apagado.
-                                            if c.recibidos || c.rollosDeclarados
-                                                +exportarEtiquetas(c.recibidos ? urlEtiquetas : null, c.recibidos ? `Imprimir ${c.recibidos} ${c.recibidos === 1 ? 'etiqueta' : 'etiquetas'}` : 'Imprimir etiquetas', 'btn-danger', 'Se habilita cuando confirmes en «Recibir y verificar» al menos un rollo que llegó')
+                                            //- La etiqueta se imprime desde que el proveedor envía su despacho (2026-12-17):
+                                            //- el rollo ya tiene su código y su lote, así se adelanta el trabajo antes de que llegue.
+                                            if c.rollosDeclarados
+                                                +exportarEtiquetas(urlEtiquetas, `Imprimir ${c.rollosDeclarados} ${c.rollosDeclarados === 1 ? 'etiqueta' : 'etiquetas'}`, 'btn-danger', '')
                                     div(class="overflow-x-auto")
                                         table(class="w-full text-sm")
                                             thead
@@ -421,7 +420,7 @@ block contenedor
                                                                     span(data-texto) Ver rollos
                                                                     i(class="fi fi-rr-angle-small-down text-xs transition-transform")
                                                     if conRollos
-                                                        - const llegaron = f.rollos.filter(function (r) { return r.recibido })
+                                                        - const conEtiqueta = f.rollos.filter(function (r) { return r.codigoRollo && !r.devuelto })
                                                         tr(id=`desglose-${f.idDetalleOrdenCompra}` class="hidden border-b border-slate-100 bg-slate-50/60")
                                                             td(colspan="9" class="px-6 py-4")
                                                                 div(class="rounded-xl border border-slate-200 bg-white p-4 flex flex-col gap-3")
@@ -432,7 +431,7 @@ block contenedor
                                                                             //- El lote se reserva al enviar el despacho (uno por tela + color de cada despacho).
                                                                             each lote in [...new Set(f.rollos.map(function (r) { return r.lote }).filter(Boolean))]
                                                                                 span(class="font-mono text-xs font-bold text-gh-primaryHover bg-gh-primarySoft border border-pink-200 rounded-md px-2 py-0.5")= lote
-                                                                        +exportarEtiquetas(llegaron.length ? `${urlEtiquetas}?ids=${llegaron.map(function (r) { return r.idRolloDeclarado }).join(',')}` : null, llegaron.length ? `Imprimir ${llegaron.length === 1 ? 'la que llegó' : `las ${llegaron.length} que llegaron`}` : 'Imprimir etiquetas', 'btn-secondary', 'Ningún rollo de esta tela ha llegado todavía')
+                                                                        +exportarEtiquetas(conEtiqueta.length ? `${urlEtiquetas}?ids=${conEtiqueta.map(function (r) { return r.idRolloDeclarado }).join(',')}` : null, conEtiqueta.length ? `Imprimir ${conEtiqueta.length === 1 ? '1 etiqueta' : `${conEtiqueta.length} etiquetas`}` : 'Imprimir etiquetas', 'btn-secondary', 'Esta tela no tiene rollos con etiqueta')
                                                                     div(class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5")
                                                                         each r in f.rollos
                                                                             div(class=`rounded-lg border px-3 py-2.5 flex items-center justify-between gap-3 ${r.devuelto ? 'border-rose-200 bg-rose-50/60' : 'border-slate-200 bg-slate-50/70'}`)
@@ -449,14 +448,11 @@ block contenedor
                                                                                         span(class="font-mono text-xs font-semibold text-slate-600 bg-slate-200/70 rounded px-1.5 py-0.5")= r.codigoRollo
                                                                                         if r.devuelto
                                                                                             span(class="table-badge bg-rose-50 text-rose-700 border-rose-200") Devuelto
-                                                                                        else if r.recibido
-                                                                                            span(class="table-badge table-badge-active") Llegó
+                                                                                        else
+                                                                                            if r.recibido
+                                                                                                span(class="table-badge table-badge-active") Llegó
                                                                                             a(href=`${urlEtiquetas}?ids=${r.idRolloDeclarado}` target="_blank" rel="noopener" title=`Imprimir la etiqueta de ${r.codigoRollo}` aria-label=`Imprimir la etiqueta de ${r.codigoRollo}`
                                                                                                 class="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-500 flex items-center justify-center hover:text-gh-primaryHover hover:border-gh-primary transition-colors")
-                                                                                                i(class="fi fi-rr-print text-xs")
-                                                                                        else
-                                                                                            button(type="button" disabled title=`${r.codigoRollo} no ha llegado: su etiqueta se imprime al recibirlo` aria-label=`Etiqueta de ${r.codigoRollo}: disponible al recibirlo`
-                                                                                                class="w-7 h-7 rounded-lg border border-slate-200 bg-slate-50 text-slate-300 flex items-center justify-center cursor-not-allowed")
                                                                                                 i(class="fi fi-rr-print text-xs")
                                                                     p(class="text-xs text-slate-500 text-right")
                                                                         | Total declarado: 

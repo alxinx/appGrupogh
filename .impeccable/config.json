@@ -7,6 +7,15 @@
         "rule": "overused-font",
         "value": "helvetica",
         "createdAt": "2026-11-27T00:07:43.418Z"
+      },
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "public/apps/operador/index.html"
+        ],
+        "createdAt": "2026-12-11T01:21:14.784Z",
+        "reason": "Claude: archivo generado por vite build, sin sombras propias; el aviso viene de la hoja del panel (anillos de validación de .gh-codigo y el ícono de la Ventana, anteriores a esta sesión)"
       }
     ]
   }

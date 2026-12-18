@@ -1,0 +1,539 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-11T16:33:35.509587+00:00",
+  "title": "Design System: Grupo GH",
+  "extensions": {
+    "colorMeta": {
+      "gh-primary": {
+        "role": "primary",
+        "displayName": "Rosa GH",
+        "tonalRamp": [
+          "#500724",
+          "#831843",
+          "#9d174d",
+          "#be185d",
+          "#E24C95",
+          "#F794C9",
+          "#fbcfe8",
+          "#FDE7F2"
+        ]
+      },
+      "gh-primary-hover": {
+        "role": "primary",
+        "displayName": "Rosa GH profundo",
+        "tonalRamp": [
+          "#500724",
+          "#831843",
+          "#9d174d",
+          "#be185d",
+          "#E24C95",
+          "#F794C9",
+          "#fbcfe8",
+          "#FDE7F2"
+        ]
+      },
+      "gh-primary-soft": {
+        "role": "primary",
+        "displayName": "Rosa GH suave",
+        "tonalRamp": [
+          "#500724",
+          "#831843",
+          "#9d174d",
+          "#be185d",
+          "#E24C95",
+          "#F794C9",
+          "#fbcfe8",
+          "#FDE7F2"
+        ]
+      },
+      "accion-rosa": {
+        "role": "primary",
+        "displayName": "Rosa acción (.btn-danger)",
+        "tonalRamp": [
+          "#500724",
+          "#831843",
+          "#9d174d",
+          "#be185d",
+          "#E24C95",
+          "#F794C9",
+          "#fbcfe8",
+          "#FDE7F2"
+        ]
+      },
+      "gh-lila": {
+        "role": "secondary",
+        "displayName": "Lila",
+        "tonalRamp": [
+          "#3b1f52",
+          "#55307a",
+          "#7046a0",
+          "#8d5fc4",
+          "#bc8be0",
+          "#d3b3ee",
+          "#e6d4f6",
+          "#f5edfc"
+        ]
+      },
+      "gh-magenta": {
+        "role": "secondary",
+        "displayName": "Magenta tienda",
+        "tonalRamp": [
+          "#3d0629",
+          "#650a43",
+          "#8e0e5e",
+          "#b11277",
+          "#D4158F",
+          "#e766b8",
+          "#f3b0db",
+          "#fce7f4"
+        ]
+      },
+      "listo": {
+        "role": "tertiary",
+        "displayName": "Verde listo",
+        "tonalRamp": [
+          "#022c22",
+          "#064e3b",
+          "#065f46",
+          "#047857",
+          "#10b981",
+          "#6ee7b7",
+          "#a7f3d0",
+          "#ecfdf5"
+        ]
+      },
+      "reposa": {
+        "role": "tertiary",
+        "displayName": "Ámbar reposo",
+        "tonalRamp": [
+          "#451a03",
+          "#78350f",
+          "#92400e",
+          "#b45309",
+          "#f59e0b",
+          "#fcd34d",
+          "#fde68a",
+          "#fffbeb"
+        ]
+      },
+      "en-camino": {
+        "role": "tertiary",
+        "displayName": "Azul en camino",
+        "tonalRamp": [
+          "#082f49",
+          "#0c4a6e",
+          "#075985",
+          "#0369a1",
+          "#0ea5e9",
+          "#7dd3fc",
+          "#bae6fd",
+          "#f0f9ff"
+        ]
+      },
+      "alerta": {
+        "role": "tertiary",
+        "displayName": "Rosa-rojo alerta",
+        "tonalRamp": [
+          "#4c0519",
+          "#881337",
+          "#9f1239",
+          "#be123c",
+          "#e11d48",
+          "#fda4af",
+          "#fecdd3",
+          "#fff1f2"
+        ]
+      },
+      "globo-rojo": {
+        "role": "tertiary",
+        "displayName": "Rojo globo",
+        "tonalRamp": [
+          "#4a0a07",
+          "#7a120d",
+          "#a81a13",
+          "#d8251b",
+          "#FF3B30",
+          "#ff7a72",
+          "#ffb7b2",
+          "#fff0ef"
+        ]
+      },
+      "card-light": {
+        "role": "neutral",
+        "displayName": "Blanco tarjeta",
+        "tonalRamp": [
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#64748b",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "card-dark": {
+        "role": "neutral",
+        "displayName": "Tarjeta oscura",
+        "tonalRamp": [
+          "#0b0a11",
+          "#1A1926",
+          "#2a2938",
+          "#3b3a4b",
+          "#55546a",
+          "#7a798f",
+          "#b3b2c2",
+          "#ecebf2"
+        ]
+      },
+      "pizarra-barra": {
+        "role": "neutral",
+        "displayName": "Pizarra barra",
+        "tonalRamp": [
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#64748b",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "pizarra-raya": {
+        "role": "neutral",
+        "displayName": "Pizarra raya",
+        "tonalRamp": [
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#64748b",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "pizarra-texto-2": {
+        "role": "neutral",
+        "displayName": "Pizarra texto secundario",
+        "tonalRamp": [
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#64748b",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "pizarra-tinta": {
+        "role": "neutral",
+        "displayName": "Tinta pizarra",
+        "tonalRamp": [
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#64748b",
+          "#94a3b8",
+          "#e2e8f0",
+          "#f1f5f9"
+        ]
+      },
+      "gh-gray-text": {
+        "role": "neutral",
+        "displayName": "Gris texto",
+        "tonalRamp": [
+          "#111827",
+          "#1f2937",
+          "#374151",
+          "#4B5563",
+          "#6b7280",
+          "#9ca3af",
+          "#E5E7EB",
+          "#f9fafb"
+        ]
+      },
+      "gh-gray-border": {
+        "role": "neutral",
+        "displayName": "Gris borde",
+        "tonalRamp": [
+          "#111827",
+          "#1f2937",
+          "#374151",
+          "#4B5563",
+          "#6b7280",
+          "#9ca3af",
+          "#E5E7EB",
+          "#f9fafb"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "titulo-app": {
+        "displayName": "Título de app",
+        "purpose": "Título de la lista y del detalle en las apps de React."
+      },
+      "dato": {
+        "displayName": "Dato",
+        "purpose": "Valores de la rejilla de datos del detalle; se leen desde la mesa."
+      },
+      "codigo-rollo": {
+        "displayName": "Código de rollo",
+        "purpose": "El R-N de cada tarjeta de rollo, en monoespaciada."
+      },
+      "titulo-bloque": {
+        "displayName": "Título de bloque",
+        "purpose": "Títulos de bloque del detalle y nombre de la app en la barra."
+      },
+      "cuerpo": {
+        "displayName": "Cuerpo",
+        "purpose": "Títulos de fila, contexto del detalle, ítems de la barra lateral."
+      },
+      "secundario": {
+        "displayName": "Secundario",
+        "purpose": "Subtítulos de fila, medidas, píldoras de estado."
+      },
+      "etiqueta": {
+        "displayName": "Etiqueta",
+        "purpose": "Etiqueta de dato y nombre de grupo de la barra lateral."
+      },
+      "titulo-panel": {
+        "displayName": "Título del panel",
+        "purpose": ".h1 de las pantallas Pug del panel."
+      }
+    },
+    "shadows": [
+      {
+        "name": "material",
+        "value": "inset 0 1px 0 rgb(255 255 255 / 0.6), 0 1px 0 rgb(15 23 42 / 0.07); background: rgb(255 255 255 / 0.72); backdrop-filter: blur(20px) saturate(180%)",
+        "purpose": "Pie de acciones del detalle (.gh-material)."
+      },
+      {
+        "name": "aviso-flotante",
+        "value": "0 12px 32px -8px rgb(15 23 42 / 0.45)",
+        "purpose": "Toast oscuro de confirmación del portal."
+      },
+      {
+        "name": "ventana",
+        "value": "shadow-2xl sobre capa rgb(15 23 42 / 0.4) + backdrop-blur-md",
+        "purpose": "Ventana (Ventana.tsx)."
+      },
+      {
+        "name": "punto-en-vivo",
+        "value": "0 0 0 3px rgb(16 185 129 / 0.18)",
+        "purpose": "Halo del punto En vivo."
+      },
+      {
+        "name": "dot-glow",
+        "value": "0 0 8px rgba(34, 197, 94, 0.6)",
+        "purpose": "--shadow-dot-glow del panel: indicador encendido."
+      },
+      {
+        "name": "dot-off",
+        "value": "0 0 8px rgba(239, 68, 68, 0.6)",
+        "purpose": "--shadow-dot-off del panel: indicador apagado."
+      }
+    ],
+    "motion": [
+      {
+        "name": "gh-resorte",
+        "value": "linear(0, 0.0751 5%, 0.2266 10%, 0.3895 15%, 0.5357 20%, 0.656 25%, 0.75 30%, 0.821 35%, 0.8734 40%, 0.9113 45%, 0.9383 50%, 0.9574 55%, 0.9707 60%, 0.98 65%, 0.9864 70%, 0.9908 75%, 0.9938 80%, 0.9958 85%, 0.9972 90%, 0.9981 95%, 1)",
+        "purpose": "Resorte sin rebote, única curva de las apps de React."
+      },
+      {
+        "name": "gh-resorte-dur",
+        "value": "500ms",
+        "purpose": "Duración de entrada con el resorte."
+      },
+      {
+        "name": "gh-salida",
+        "value": "280ms",
+        "purpose": "Salida por el mismo camino, más rápida (= MS_SALIDA)."
+      },
+      {
+        "name": "gh-aparece",
+        "value": "translateY(6px)→0 + opacity, resorte / 250ms",
+        "purpose": "Lo que llega solo: filas, avisos, globos."
+      },
+      {
+        "name": "gh-ventana",
+        "value": "scale(0.9)→1 desde el botón que la abrió",
+        "purpose": "Entrada y salida de la ventana."
+      },
+      {
+        "name": "press",
+        "value": "scale(0.97–0.985), 150ms",
+        "purpose": "Hundimiento al tocar botones, ítems y filas."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "una-columna",
+        "value": "900px"
+      },
+      {
+        "name": "lg (barra completa)",
+        "value": "1024px"
+      },
+      {
+        "name": "xl (lista 380px)",
+        "value": "1280px"
+      },
+      {
+        "name": "2xl (3 columnas de rollos)",
+        "value": "1536px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Botón primario",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Acción primaria del panel (.btn .btn-primary).",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Guardar</button>",
+      "css": ".ds-btn{font-family:ui-sans-serif,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 24px;border-radius:12px;font-size:14px;font-weight:600;border:none;cursor:pointer;transition:all 150ms}.ds-btn:active{transform:scale(.98)}.ds-btn:focus-visible{outline:none;box-shadow:0 0 0 2px #fff,0 0 0 4px var(--color-gh-primary,#F794C9)}.ds-btn-primary{background:var(--color-gh-primary,#F794C9);color:#fff;box-shadow:0 1px 2px rgb(0 0 0/.05)}.ds-btn-primary:hover{background:var(--color-gh-primaryHover,#E24C95)}"
+    },
+    {
+      "name": "Acción principal de pantalla",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "La acción principal de una pantalla o ventana (.btn .btn-danger), a la derecha del pie.",
+      "html": "<button class=\"ds-btn-accion\">Medir y reposar</button>",
+      "css": ".ds-btn-accion{font-family:ui-sans-serif,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 24px;border-radius:12px;font-size:14px;font-weight:600;border:none;cursor:pointer;background:#ec4899;color:#fff;transition:all 150ms}.ds-btn-accion:hover{background:#db2777}.ds-btn-accion:active{transform:scale(.98)}.ds-btn-accion:focus-visible{outline:none;box-shadow:0 0 0 2px #fff,0 0 0 4px #ec4899}"
+    },
+    {
+      "name": "Botón secundario",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Volver, Cancelar, Devolver (.btn .btn-secondary).",
+      "html": "<button class=\"ds-btn-sec\">Volver</button>",
+      "css": ".ds-btn-sec{font-family:ui-sans-serif,system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 24px;border-radius:12px;font-size:14px;font-weight:600;cursor:pointer;background:#fff;color:var(--color-gh-grayText,#4B5563);border:1px solid var(--color-gh-grayBorder,#E5E7EB);transition:all 150ms}.ds-btn-sec:hover{background:#f9fafb}.ds-btn-sec:active{transform:scale(.98)}.ds-btn-sec:focus-visible{outline:none;box-shadow:0 0 0 2px #fff,0 0 0 4px #d1d5db}"
+    },
+    {
+      "name": "Campo de texto",
+      "kind": "input",
+      "refersTo": "field-text",
+      "description": "Campo del panel (.label + .field-text), reusado por Campo en React.",
+      "html": "<label class=\"ds-label\">Ancho del rollo<input class=\"ds-field\" placeholder=\"1,50\"></label>",
+      "css": ".ds-label{font-family:ui-sans-serif,system-ui,sans-serif;display:block;font-size:14px;font-weight:500;color:#be185d}.ds-field{display:block;margin-top:4px;width:100%;border:1px solid #d1d5db;border-radius:8px;background:#fff;padding:8px 12px;font-size:14px;color:#111827;transition:all 150ms}.ds-field:focus{outline:none;border-color:var(--color-gh-primary,#F794C9);box-shadow:0 0 0 2px var(--color-gh-primary,#F794C9)}"
+    },
+    {
+      "name": "Buscador de lista",
+      "kind": "input",
+      "refersTo": "buscador-lista",
+      "description": "Buscador bajo el título de la lista en las apps.",
+      "html": "<input class=\"ds-buscar\" type=\"search\" placeholder=\"Lote, OC, tela o color\">",
+      "css": ".ds-buscar{font-family:ui-sans-serif,system-ui,sans-serif;width:100%;height:44px;border-radius:12px;background:#f1f5f9;border:1px solid transparent;padding:0 12px 0 16px;font-size:15px;color:#0f172a;transition:background-color 150ms,border-color 150ms,box-shadow 150ms}.ds-buscar::placeholder{color:#64748b}.ds-buscar:focus{outline:none;background:#fff;border-color:var(--color-gh-primary,#F794C9);box-shadow:0 0 0 4px rgb(247 148 201/.2)}"
+    },
+    {
+      "name": "Barra lateral",
+      "kind": "nav",
+      "refersTo": "barra-lateral",
+      "description": "MarcoApp: secciones agrupadas con su cuenta; la activa en píldora rosa con texto tinta.",
+      "html": "<nav class=\"ds-barra\"><p class=\"ds-grupo\">Mesa de corte</p><button class=\"ds-item ds-activo\">Listo para cortar<span>3</span></button><button class=\"ds-item\">En reposo<span>3</span></button><p class=\"ds-grupo\">Producción</p><button class=\"ds-item\">Órdenes de corte<b class=\"ds-globo\">1</b></button></nav>",
+      "css": ".ds-barra{font-family:ui-sans-serif,system-ui,sans-serif;width:244px;background:#f1f5f9;border-right:1px solid #e2e8f0;padding:12px;display:flex;flex-direction:column}.ds-grupo{margin:16px 12px 6px;font-size:12px;font-weight:600;color:#64748b}.ds-item{display:flex;align-items:center;justify-content:space-between;height:48px;padding:0 12px;margin-bottom:2px;border:none;border-radius:12px;background:transparent;font-size:15px;font-weight:600;color:#334155;cursor:pointer;transition:background-color 150ms,transform 150ms}.ds-item span{font-size:14px;color:#64748b}.ds-item:hover{background:rgb(226 232 240/.7)}.ds-item:active{transform:scale(.97)}.ds-activo,.ds-activo:hover{background:var(--color-gh-primary,#F794C9);color:#0f172a}.ds-activo span{color:#0f172a}.ds-globo{min-width:22px;height:22px;border-radius:9999px;background:#FF3B30;color:#fff;font-size:12px;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #f1f5f9}"
+    },
+    {
+      "name": "Fila de lista",
+      "kind": "custom",
+      "refersTo": "fila-elegida",
+      "description": "FilaLista: muestra de color, título, sub en mono, valor a la derecha; elegida en rosa suave.",
+      "html": "<button class=\"ds-fila ds-elegida\"><span class=\"ds-muestra\" style=\"background:#0f172a\"></span><span class=\"ds-txt\"><b>Licra Mallatex · Negro</b><small>LOT-2026-108 · OC-77</small></span><em>6 de 6</em></button>",
+      "css": ".ds-fila{font-family:ui-sans-serif,system-ui,sans-serif;width:100%;display:flex;align-items:center;gap:12px;padding:12px;border:none;border-radius:12px;background:#fff;text-align:left;cursor:pointer;transition:background-color 150ms,transform 150ms}.ds-fila:hover{background:#f8fafc}.ds-fila:active{transform:scale(.985)}.ds-elegida,.ds-elegida:hover{background:var(--color-gh-primarySoft,#FDE7F2)}.ds-muestra{width:40px;height:40px;border-radius:9999px;border:2px solid #fff;box-shadow:0 0 0 1px #cbd5e1;flex-shrink:0}.ds-txt{flex:1;min-width:0;display:flex;flex-direction:column}.ds-txt b{font-size:15px;font-weight:600;color:#0f172a}.ds-txt small{font-size:13px;color:#64748b;font-family:ui-monospace,monospace}.ds-fila em{font-style:normal;font-size:14px;font-weight:700;color:#047857}"
+    },
+    {
+      "name": "Tarjeta de rollo",
+      "kind": "card",
+      "refersTo": "tarjeta-rollo",
+      "description": "Rollo: código R-N grande en monoespaciada, medidas, estado y acciones; tinte por estado.",
+      "html": "<div class=\"ds-rollo\"><div class=\"ds-rollo-top\"><span class=\"ds-codigo\">R-1042</span><span class=\"ds-pildora\">Listo</span></div><span class=\"ds-medidas\">1,50 m · 27 kg</span></div>",
+      "css": ".ds-rollo{font-family:ui-sans-serif,system-ui,sans-serif;border-radius:16px;border:1px solid #a7f3d0;background:rgb(236 253 245/.7);padding:14px 16px;display:flex;flex-direction:column;gap:2px;transition:background-color 500ms,border-color 500ms}.ds-rollo-top{display:flex;align-items:baseline;justify-content:space-between;gap:12px}.ds-codigo{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:22px;font-weight:900;letter-spacing:-.02em;color:#0f172a}.ds-medidas{font-size:13px;color:#475569;font-variant-numeric:tabular-nums}.ds-pildora{display:inline-flex;border-radius:9999px;border:1px solid #a7f3d0;background:#ecfdf5;color:#065f46;padding:2px 10px;font-size:13px;font-weight:600}"
+    },
+    {
+      "name": "Rejilla de datos",
+      "kind": "custom",
+      "refersTo": "tarjeta-rollo",
+      "description": "Datos: pares etiqueta/valor a 21 px extrabold, rayas de 1 px entre celdas.",
+      "html": "<dl class=\"ds-datos\"><div><dt>Rollos listos</dt><dd class=\"ds-ok\">6 de 6</dd></div><div><dt>Reposo de 48 h</dt><dd class=\"ds-ok\">Cumplido</dd></div><div><dt>Peso</dt><dd>171,4 kg</dd></div><div><dt>Ancho</dt><dd>1,50–1,52 m</dd></div></dl>",
+      "css": ".ds-datos{font-family:ui-sans-serif,system-ui,sans-serif;display:grid;grid-template-columns:1fr 1fr;gap:1px;background:#e2e8f0;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;margin:0}.ds-datos div{background:#fff;padding:12px 16px}.ds-datos dt{font-size:12px;font-weight:600;color:#64748b}.ds-datos dd{margin:2px 0 0;font-size:21px;font-weight:800;letter-spacing:-.01em;font-variant-numeric:tabular-nums;color:#0f172a}.ds-datos dd.ds-ok{color:#047857}"
+    }
+  ],
+  "narrative": {
+    "northStar": "La mesa de trabajo",
+    "overview": "Grupo GH es un sistema de oficio: lo usan personas paradas junto a una mesa de corte, un cajón de caja o una bodega, con el dedo y con luz fuerte. Su diseño es sobrio y operativo: superficies blancas, grises pizarra para la estructura y un único acento de marca, el rosa, que marca lo elegido y la acción. El color restante es semántico: verde es listo o pagado, ámbar es esperando, rojo/rosa intenso es alerta o error, azul es en camino. La pantalla no adorna; dice qué está listo, qué falta y qué hacer.\n\nHay un solo sistema de tokens para dos tecnologías. Las pantallas Pug del panel y de la tienda y las apps de React (hoy el portal del operador de corte, `frontend/src/apps/operador/`) cargan la **misma hoja**, `public/css/input.css` compilada a `/css/output.css`. Lo que es exclusivo de las apps de React es la gramática de iPad: barra lateral con secciones, lista y detalle lado a lado, material translúcido en el pie de acciones y movimiento con un resorte sin rebote. El sitio web público (`views/web/*`, Playfair Display + Inter) y los correos (`COLORES_CORREO` en `config/marca.js`) son contextos visuales aparte y no se documentan aquí como parte de este sistema.\n\nLa densidad es media-alta en el panel (tablas, tarjetas, chips) y deliberadamente holgada en los portales táctiles: filas de 64 px o más, datos a 21 px en negrita extra, el código de rollo grande en monoespaciada para leerlo desde la mesa.",
+    "keyCharacteristics": [
+      "Un acento: el rosa de marca (#F794C9 / #E24C95), reservado para selección y acción.",
+      "Color de estado fijo: verde listo, ámbar reposa/pendiente, azul en camino, rosa-rojo alerta.",
+      "Tipografía del sistema (sin fuente propia en el panel ni en las apps), con cifras tabulares.",
+      "Radio de 12 px como forma base; 16 px en tarjetas de detalle; 24 px en ventanas.",
+      "Movimiento de una sola curva (`--gh-resorte`), interrumpible, solo transform y opacity.",
+      "Accesibilidad por preferencias: reducir movimiento, reducir transparencia y más contraste tienen su rama en la hoja."
+    ],
+    "rules": [
+      {
+        "name": "The Una Sola Hoja Rule",
+        "body": "Toda pantalla —Pug o React— toma sus colores de los tokens `gh-*` de `public/css/input.css`. Una app de React no crea otra hoja ni copia clases; si falta una pieza, se agrega al panel.",
+        "section": "colors"
+      },
+      {
+        "name": "The Rosa Es Elegir Rule",
+        "body": "El rosa marca lo elegido (sección, fila) y la acción. Los estados nunca usan el rosa de marca: tienen su verde, ámbar, azul y rosa-rojo.",
+        "section": "colors"
+      },
+      {
+        "name": "The Verde De Formato Rule",
+        "body": "El ícono de exportar a Excel va en #217346 (el verde de Excel), no en emerald: identifica un formato, no un estado.",
+        "section": "colors"
+      },
+      {
+        "name": "The Cifra Tabular Rule",
+        "body": "Toda cuenta, peso, ancho o tiempo lleva `tabular-nums`; la cuenta regresiva se repinta cada segundo y no puede mover el texto.",
+        "section": "typography"
+      },
+      {
+        "name": "The Monoespaciada Solo Para Códigos Rule",
+        "body": "La monoespaciada es para códigos que se dictan o se buscan (R-1042, LOT-2026-108, CT-18), nunca para texto corrido.",
+        "section": "typography"
+      },
+      {
+        "name": "The Plano Hasta Que Flota Rule",
+        "body": "Listas, filas y tarjetas de rollo no llevan sombra; se separan por borde y tinte. Solo la ventana, el aviso flotante y el material del pie se elevan.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Preferencias Mandan Rule",
+        "body": "Con \"reducir transparencia\" el material y la capa se vuelven sólidos; con \"más contraste\" el material lleva un borde slate-600 en vez de sombra.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** cargar `/css/output.css` en toda app de React y armar cada pantalla nueva de portal con `MarcoApp`, `ListaDetalle`, `Ventana`, `formulario.tsx` y `movimiento.tsx`.",
+      "**Do** usar el rosa GH (#F794C9) con texto tinta (#0f172a) para la selección de la barra lateral: blanco sobre #E24C95 da 3,7:1 y no se lee con la luz del taller.",
+      "**Do** mostrar el estado con su color fijo: verde listo, ámbar reposa, azul en camino, rosa-rojo alerta.",
+      "**Do** dar a todo control táctil al menos 44 px y a toda fila de lista al menos 64 px.",
+      "**Do** animar solo con las clases `.gh-*` y la curva `--gh-resorte`, limitando a transform y opacity (más el alto del desplegable).",
+      "**Do** poner la acción principal al final (a la derecha) y nombrarla por lo que hace (\"Medir y reposar\", \"Finalizar reposo\"), nunca \"OK\" ni \"Sí\".",
+      "**Do** usar íconos Flaticon UIcons (`fi fi-rr-*`) en botones y navegación.",
+      "**Do** declarar los campos de fecha del panel con `data-fecha` (calendario Flatpickr con la piel de la marca)."
+    ],
+    "donts": [
+      "**Don't** crear otra hoja de estilos ni copiar clases del panel dentro de una app de React.",
+      "**Don't** mezclar los tokens del panel con los del sitio web público (Playfair Display + Inter) ni con la escala de grises de los correos.",
+      "**Don't** usar `<input type=\"date\">`, `datetime-local` ni `month` nativos en el panel ni en la tienda.",
+      "**Don't** usar el `Swal.fire({ icon, title, text })` de la librería ni su botón gris para una ventana nueva del panel.",
+      "**Don't** usar `.btn-outline` (no existe en la hoja) ni repetir `btn` dos veces en una clase.",
+      "**Don't** usar `.h1` en un header del panel: está declarada dos veces y la segunda centra el título.",
+      "**Don't** poner sombra a filas, listas o tarjetas de rollo: el plano se rompe solo para lo que flota.",
+      "**Don't** escribir animaciones propias con @keyframes en una app de React: no se pueden interrumpir.",
+      "**Don't** introducir una tipografía nueva en el panel sin preguntar."
+    ]
+  }
+}

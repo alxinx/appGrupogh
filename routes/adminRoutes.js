@@ -14,7 +14,7 @@ import { paginaTraslados, listarControversiasJSON, listarHistorialJSON, detalleT
 //CONTROLADOR PRODUCCIÓN (Confeccionistas, Procesos, Insumos):
 import { homeConfeccionistas, fotoConfeccionista, imagenFichaConfeccion, homeProcesosNuevo, homeFichasConfeccion, homeFichaConfeccionNueva, homeFichaConfeccionBiblioteca, filterFichaConfeccionListJson, homeInsumos, crearInsumo, verInsumo, editarInsumo, ajustarExistenciaInsumo, cambiarEstadoInsumo, codigoInsumoOcupado, nombreInsumoOcupado, gruposInsumo } from '../controller/produccionController.js'
 import { homeProcesosListado, verProceso, avanzarProceso, agregarBitacora } from '../controller/fichaConfeccionProcesoController.js'
-import { homeCortes, homeCorteNuevo, verCorte, verTrazoCorte, pdfCorte, analizarTrazoCorte, crearCorte, registrarCorteHandler, cancelarCorteHandler } from '../controller/ordenCorteController.js'
+import { homeCortes, homeCorteNuevo, verCorte, verTrazoCorte, pdfCorte, analizarTrazoCorte, rollosCorteJson, crearCorte, asignarRollosHandler, separarRollosHandler, soltarRollosHandler, registrarCorteHandler, cancelarCorteHandler } from '../controller/ordenCorteController.js'
 import { tenderRollosMaterial, adelantarReposoRollo, deshacerTendidoRollo, etiquetasRollos } from '../controller/rollosTelaController.js'
 import { homeOrdenesProduccion, homeOrdenProduccionNueva, homeOrdenProduccionEditar, verOrdenProduccion, crearOrdenProduccion, actualizarOrdenProduccion, confirmarOrdenProduccion, cancelarOrdenProduccion, revisarMaterialOrden } from '../controller/ordenProduccionController.js'
 import { subirDxfFicha, estadoDxfFicha, crearFamiliaDxf } from '../controller/fichaConfeccionDxfController.js'
@@ -67,6 +67,7 @@ const pIns = perm('Insumos');
 const validarEmpleadoInventario = validarCodigoConPermiso('Inventario y Productos', 'administrativo', 'EDIT', 'Tu usuario no tiene permiso para editar productos.');
 const validarEmpleadoDosificacion = validarCodigoConPermiso('Dosificación y Repartos', 'administrativo', 'EDIT', 'No tienes permiso para despachar desde dosificación.');
 const validarEmpleadoInsumos = validarCodigoConPermiso('Insumos', 'administrativo', 'EDIT', 'Tu usuario no tiene permiso para editar insumos.');
+const validarEmpleadoCortes = validarCodigoConPermiso('Procesos', 'administrativo', 'CREATE', 'Tu usuario no tiene permiso para elegir la tela de un corte.');
 const validarEmpleadoCompraInsumo = validarCodigoConPermiso('Insumos', 'administrativo', 'CREATE', 'Tu usuario no tiene permiso para crear órdenes de compra.');
 import uploadImages, { MAX_IMAGENES } from '../middlewares/uploadImages.js';
 import uploadMixed from '../middlewares/uploadMixed.js'; // Importamos el middleware mixto
@@ -289,10 +290,15 @@ routes.get('/procesos/nuevo',                            pPrc('CREATE'), homePro
 routes.get('/procesos/cortes',                           pPrc('READ'),   homeCortes);
 routes.get('/procesos/cortes/nuevo',                     pPrc('CREATE'), homeCorteNuevo);
 routes.post('/procesos/cortes/analizar',                 pPrc('CREATE'), recibirDxf, analizarTrazoCorte);
+routes.get('/procesos/cortes/rollos',                    pPrc('CREATE'), rollosCorteJson);
 routes.post('/procesos/cortes',                          pPrc('CREATE'), recibirDxf, crearCorte);
 routes.get('/procesos/cortes/:idOrdenCorte',             pPrc('READ'),   verCorte);
 routes.get('/procesos/cortes/:idOrdenCorte/trazo',       pPrc('READ'),   verTrazoCorte);
 routes.get('/procesos/cortes/:idOrdenCorte/pdf',         pPrc('READ'),   pdfCorte);
+routes.post('/procesos/cortes/:idOrdenCorte/rollos',     pPrc('CREATE'), asignarRollosHandler);
+routes.get('/procesos/cortes/empleado/validar/:codigo',  pPrc('CREATE'), apiRateLimit, validarEmpleadoCortes);
+routes.post('/procesos/cortes/:idOrdenCorte/separar',    pPrc('CREATE'), verificarCodigoEmpleadoAdmin, separarRollosHandler);
+routes.post('/procesos/cortes/:idOrdenCorte/soltar',     pPrc('CREATE'), verificarCodigoEmpleadoAdmin, soltarRollosHandler);
 routes.post('/procesos/cortes/:idOrdenCorte/registrar',  pPrc('EDIT'), verificarCodigoEmpleadoAdmin, verificarPermisoEmpleado('Insumos', 'administrativo', 'EDIT'), registrarCorteHandler);
 routes.post('/procesos/cortes/:idOrdenCorte/cancelar',   pPrc('DELETE'), cancelarCorteHandler);
 // Órdenes de producción (controller/ordenProduccionController.js). También antes del

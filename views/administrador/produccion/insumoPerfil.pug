@@ -230,11 +230,12 @@ block contenedor
                                                 //- la etiqueta y Enter abre su etiqueta para reimprimirla (src/js/rollosTela.js).
                                                 div(class="flex flex-col gap-1")
                                                     input#buscar-rollo(type="search" autocomplete="off" placeholder="Buscar o escanear un rollo (ej. R-14)…" aria-label="Buscar rollo" class="field-text")
-                                                    p#buscar-rollo-vacio(class="hidden text-xs text-slate-400") Ningún rollo en bodega coincide.
+                                                    p#buscar-rollo-vacio(class="hidden text-xs text-slate-400") Ningún rollo coincide con la búsqueda o el estado elegido.
                                                 div(class="flex flex-wrap gap-2 text-xs font-semibold")
                                                     each clave in ['sin_tender', 'en_reposo', 'listo', 'en_corte']
                                                         if cuenta[clave]
-                                                            span(class=`px-2.5 py-1 rounded-full ${claseRollo[clave]}`)= `${cuenta[clave]} ${etiquetaEstadoRollo[clave].toLowerCase()}`
+                                                            //- Filtro por estado: un clic muestra solo esos rollos, otro clic los muestra todos otra vez.
+                                                            button(type="button" data-filtro-estado=clave aria-pressed="false" title="Mostrar solo estos rollos" class=`px-2.5 py-1 rounded-full cursor-pointer transition-shadow hover:shadow-sm aria-pressed:ring-2 aria-pressed:ring-current ${claseRollo[clave]}`)= `${cuenta[clave]} ${etiquetaEstadoRollo[clave].toLowerCase()}`
                                                 div(class="overflow-x-auto")
                                                     table(class="w-full text-sm")
                                                         thead
@@ -249,7 +250,7 @@ block contenedor
                                                                 th(class="py-2 text-right")
                                                         tbody
                                                             each r in rollos
-                                                                tr(class="border-b border-slate-50" data-rollo=r.idRollo data-codigo=r.codigo data-buscar=`${r.codigo} ${r.color || ''}`.toLowerCase())
+                                                                tr(class="border-b border-slate-50" data-rollo=r.idRollo data-estado=r.estado data-codigo=r.codigo data-buscar=`${r.codigo} ${r.color || ''}`.toLowerCase())
                                                                     if editar && cuenta.sin_tender
                                                                         td(class="py-2.5 pr-2")
                                                                             if r.estado === 'sin_tender'
@@ -284,6 +285,8 @@ block contenedor
                                                                         a(href=`/admin/insumos/rollos/etiquetas?ids=${r.idRollo}` target="_blank" rel="noopener" data-etiqueta-rollo title=`Imprimir la etiqueta de ${r.codigo}` class="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-gh-primaryHover")
                                                                             i(class="fi fi-rr-barcode-read text-[11px]")
                                                                             | Etiqueta
+                                                //- Más de 10 rollos: el paginador del panel (src/js/rollosTela.js).
+                                                div#rollos-paginacion
                                             else
                                                 p(class="text-sm text-slate-400 py-4 text-center") No hay rollos en bodega. Entran al recibir una orden de compra de esta tela.
 
@@ -503,4 +506,5 @@ block contenedor
         script(src="https://cdn.jsdelivr.net/npm/sweetalert2@11")
         //- helpers.js antes: el formulario lee cantidades con window.leerDecimal.
         script(src="/js/helpers.js")
+        script(src="/js/paginador.js")
         script(src="/js/insumoPerfil.js")

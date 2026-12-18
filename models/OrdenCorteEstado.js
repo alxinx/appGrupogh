@@ -1,7 +1,8 @@
 import { DataTypes } from 'sequelize';
 import db from '../config/bd.js';
 
-// Bitácora de una orden de corte: creada, cortada (con el empleado que autorizó mover la
+// Bitácora de una orden de corte: creada, rollos_asignados (la tela que se le eligió a un
+// borrador guardado sin ella, 2026-12-11), cortada (con el empleado que autorizó mover la
 // tela) y cancelada. Append-only con triggers (seed/migracionOrdenesCorte.js). Mismo actor
 // genérico que INSUMOS_MOVIMIENTOS, congelado.
 const ESTADOS = ['borrador', 'cortada', 'cancelada'];
@@ -11,7 +12,7 @@ const OrdenCorteEstado = db.define('ORDENES_CORTE_ESTADOS', {
         type: DataTypes.UUID, allowNull: false,
         references: { model: 'ORDENES_CORTE', key: 'idOrdenCorte' }, onUpdate: 'CASCADE', onDelete: 'RESTRICT'
     },
-    accion: { type: DataTypes.ENUM('creada', 'cortada', 'cancelada'), allowNull: false },
+    accion: { type: DataTypes.ENUM('creada', 'cortada', 'cancelada', 'rollos_asignados', 'piezas_registradas'), allowNull: false },
     estadoAnterior: { type: DataTypes.ENUM(...ESTADOS), allowNull: true },
     estadoNuevo: { type: DataTypes.ENUM(...ESTADOS), allowNull: false },
     motivo: { type: DataTypes.TEXT, allowNull: true },

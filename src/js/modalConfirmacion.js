@@ -103,8 +103,12 @@ export const filaConfirmacion = ({ icono, fondo, color, titulo, sub, derecha = '
  *
  * El permiso fino de la acción NO se comprueba acá: eso lo hace el endpoint al recibir el
  * POST. Esto es comodidad para el cajero, no el control.
+ *
+ * `consultar(codigo)` reemplaza la consulta por defecto cuando la pantalla valida contra
+ * otro endpoint; devuelve el JSON con `success`, `mensaje`, `nombre` e `idEmpleado`.
+ * Una respuesta con `logout` (sesión cerrada tras 5 fallos) lleva al inicio.
  */
-export function activarVerificacionCodigo(inputId, estadoId, onVerificado, { accion = null, urlValidar = null } = {}) {
+export function activarVerificacionCodigo(inputId, estadoId, onVerificado, { accion = null, urlValidar = null, consultar = null } = {}) {
     const input = document.getElementById(inputId);
     const estado = document.getElementById(estadoId);
     if (!input || !estado) return;
@@ -126,9 +130,14 @@ export function activarVerificacionCodigo(inputId, estadoId, onVerificado, { acc
             try {
                 // `urlValidar` para el panel admin, que valida contra su propio endpoint
                 // (validarCodigoConPermiso: código de la sesión + el permiso de la acción).
-                const url = urlValidar ? urlValidar(codigo) : `/store/json/personal/validar/${encodeURIComponent(codigo)}`;
-                const r = await fetch(accion && !urlValidar ? `${url}?accion=${encodeURIComponent(accion)}` : url);
-                const data = await r.json();
+                let data;
+                if (consultar) data = await consultar(codigo);
+                else {
+                    const url = urlValidar ? urlValidar(codigo) : `/store/json/personal/validar/${encodeURIComponent(codigo)}`;
+                    const r = await fetch(accion && !urlValidar ? `${url}?accion=${encodeURIComponent(accion)}` : url);
+                    data = await r.json();
+                }
+                if (data.logout) { window.location.href = '/'; return; }
                 if (!data.success) { setEstado('error', data.mensaje || 'Código inválido.'); return; }
                 setEstado('ok', `✓ ${data.nombre || 'Empleado verificado'}`);
                 onVerificado({ idEmpleado: data.idEmpleado ?? null, nombre: data.nombre, codigoEmpleado: codigo.toUpperCase() });

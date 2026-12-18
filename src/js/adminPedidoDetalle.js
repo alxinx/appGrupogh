@@ -1,16 +1,11 @@
 import { campoCodigoEmpleado, codigoRequerido } from './codigoCajitas.js';
+import { ESTADO_PEDIDO_WEB } from './estadosPedidoWeb.js';
 (function () {
     'use strict';
 
     const fmtCOP = window.fmtCOP;
 
-    const ESTADO_MAP = {
-        pendiente_pago: { cls: 'bg-amber-100 text-amber-700', label: 'Pendiente de pago' },
-        en_revision: { cls: 'bg-blue-100 text-blue-700', label: 'En revisión' },
-        trasladado: { cls: 'bg-indigo-100 text-indigo-700', label: 'Trasladado a tienda' },
-        facturado: { cls: 'bg-emerald-100 text-emerald-700', label: 'Facturado / Despachado' },
-        cancelado: { cls: 'bg-red-100 text-red-600', label: 'Cancelado' }
-    };
+    const ESTADO_MAP = ESTADO_PEDIDO_WEB;
     // Lo que el cliente eligió en el checkout web (PEDIDOS_WEB.metodoPago).
     const ETIQUETA_METODO_PAGO = { contraentrega: 'Contraentrega', tarjeta: 'Tarjeta', pse: 'PSE', nequi: 'Nequi', qr: 'Transferencia por QR' };
     // Lo que Wompi reporta que realmente se usó (payment_method_type, en PAGOS_PEDIDO_WEB.metodoPago).

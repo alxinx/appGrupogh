@@ -8,8 +8,8 @@ import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, t
 export function Aviso({ tipo = 'error', children }: { tipo?: 'error' | 'ok'; children: ReactNode }) {
     if (!children) return null;
     return tipo === 'ok'
-        ? <p className="mt-4 mb-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm p-3" role="status">{children}</p>
-        : <p className="error" role="alert">{children}</p>;
+        ? <p className="gh-aparece mt-4 mb-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm p-3" role="status">{children}</p>
+        : <p className="gh-aparece error" role="alert">{children}</p>;
 }
 
 type PropsCampo = InputHTMLAttributes<HTMLInputElement> & { etiqueta: string; error?: string };
@@ -90,7 +90,7 @@ export function Interruptor({ etiqueta, activo, onCambio, deshabilitado = false,
         <label title={ayuda} className={`inline-flex items-center ${compacto ? 'gap-1.5' : 'gap-2.5'} select-none ${deshabilitado ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
             <span className="relative inline-flex items-center flex-shrink-0">
                 <input type="checkbox" className="sr-only peer" checked={activo} disabled={deshabilitado} onChange={(e) => onCambio(e.target.checked)} aria-label={ayuda ?? etiqueta} />
-                <span className="w-9 h-5 bg-slate-200 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-gh-primary peer-focus-visible:ring-2 peer-focus-visible:ring-gh-primary peer-focus-visible:ring-offset-2" />
+                <span className="w-9 h-5 bg-slate-200 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-transform after:duration-(--gh-resorte-dur) after:ease-(--gh-resorte) transition-colors duration-200 peer-checked:bg-gh-primary peer-focus-visible:ring-2 peer-focus-visible:ring-gh-primary peer-focus-visible:ring-offset-2" />
             </span>
             <span className={compacto ? 'text-[11px] font-bold text-slate-500' : 'text-sm font-semibold text-slate-700'} aria-hidden={!!ayuda}>{etiqueta}</span>
         </label>

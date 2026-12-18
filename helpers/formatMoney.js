@@ -5,6 +5,9 @@ export const money = (n, decimals = 0) => {
   });
 };
 
+/** Un monto en pesos para un PDF o un correo: "$1.234.567", sin decimales. Mismo formato que `pesos` de src/js/pesos.js. */
+export const pesos = (n) => `$${money(Math.round(parseFloat(n) || 0))}`;
+
 // Redondeo a 2 decimales para cálculos intermedios en cascada (sumar/restar abonos,
 // repartir un pago entre varias facturas) — evita que el residuo de punto flotante de
 // JS (0.1 + 0.2 !== 0.3) se acumule vuelta tras vuelta. Antes vivía duplicado, idéntico,
@@ -22,4 +25,4 @@ export const numeroONull = (v) => (v === null || v === undefined ? null : Number
 
 /** Texto de un precio que puede faltar: el monto con su formato, o "Por definir". */
 const PRECIO_POR_DEFINIR = 'Por definir';
-export const precioOPorDefinir = (v, formato = (n) => `$${money(n)}`) => (v === null || v === undefined ? PRECIO_POR_DEFINIR : formato(Number(v)));
+export const precioOPorDefinir = (v, formato = pesos) => (v === null || v === undefined ? PRECIO_POR_DEFINIR : formato(Number(v)));

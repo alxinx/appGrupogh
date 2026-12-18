@@ -2,9 +2,10 @@ import { opcionesConfirmacion, cabeceraConfirmacion, activarVerificacionCodigo, 
 import { campoCodigoEmpleado, codigoRequerido } from './codigoCajitas.js';
 import { escaparHtml as esc } from './escaparHtml.js';
 import { initFechaInput } from './fechaInput.js';
-import { iniciarModalLineaInsumo, UNIDAD_ETIQUETA, aPayloadLinea, textoPrecio, pintarSinPrecio } from './modalLineaInsumo.js';
-import { pedirRecepcion, factorFijoDe, avisoRecepcion } from './recepcionOrden.js';
+import { iniciarModalLineaInsumo, UNIDAD_ETIQUETA, aPayloadLinea, textoPrecio, pintarSinPrecio, celdasLineaOrden } from './modalLineaInsumo.js';
+import { pedirRecepcion, factorFijoDe, avisoRecepcion, mercanciaPendiente, avisoMercanciaPendiente } from './recepcionOrden.js';
 import { confirmarProveedor } from './confirmarProveedor.js';
+import { pesos as money } from './pesos.js';
 
 // Orden de compra de insumos (admin/insumos/compra). El proveedor se busca en vivo contra
 // PROVEDORES (nunca texto libre) y el color de cada línea sale del catálogo real de
@@ -16,7 +17,6 @@ const form = document.getElementById('form-orden-compra');
 if (form) {
     const IVA_PCT = Number(form.dataset.iva) || 19;
 
-    const money = (n) => `$ ${Math.round(n).toLocaleString('es-CO')}`;
     // Mismo patrón que round2 de helpers/formatMoney.js: redondea en cada paso, nunca al
     // final sobre una suma que ya arrastra error de punto flotante.
     const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -401,34 +401,10 @@ if (form) {
     checkIvaIncluido?.addEventListener('change', recalcularResumen);
 
     const renderFilaLinea = (l) => {
-        const caracTexto = [
-            l.colorNombre ? `Color: ${l.colorNombre}` : null,
-            ...Object.entries(l.caracteristicas || {}).map(([k, v]) => `${k}: ${v}`)
-        ].filter(Boolean).map(esc).join('<br>') || '<span class="text-slate-400">—</span>';
-
         const tr = document.createElement('tr');
         tr.className = 'border-b border-slate-100';
         tr.dataset.uid = l.uid;
-        tr.innerHTML = `
-            <td class="py-3 pr-3 text-slate-400 tabular-nums">${tabla.children.length + 1}</td>
-            <td class="py-3 pr-3">
-                <p class="font-semibold text-slate-800">${esc(l.nombreMaterial)}</p>
-                <p class="text-xs text-slate-400">código ${esc(l.codigoMaterialDxf)}</p>
-            </td>
-            <td class="py-3 pr-3 text-center tabular-nums">${l.cantidad.toLocaleString('es-CO')} ${esc(UNIDAD_ETIQUETA[l.unidadCompra] || '')}</td>
-            <td class="py-3 pr-3 text-xs text-slate-600 leading-relaxed">${caracTexto}</td>
-            <td class="py-3 pr-3 text-right tabular-nums">${textoPrecio(l.valorUnitario, money)}</td>
-            <td class="py-3 pr-3 text-right font-semibold tabular-nums">${textoPrecio(l.valorTotal, money)}</td>
-            <td class="py-3 text-right">
-                <div class="flex items-center justify-end gap-2.5">
-                    <button type="button" data-editar-linea="${l.uid}" class="text-slate-300 hover:text-gh-primaryHover transition-colors cursor-pointer">
-                        <i class="fi fi-rr-pencil"></i>
-                    </button>
-                    <button type="button" data-quitar-linea="${l.uid}" class="text-slate-300 hover:text-rose-500 transition-colors cursor-pointer">
-                        <i class="fi fi-rr-trash"></i>
-                    </button>
-                </div>
-            </td>`;
+        tr.innerHTML = celdasLineaOrden(l, { numero: tabla.children.length + 1 });
         tabla.appendChild(tr);
     };
 
@@ -604,9 +580,13 @@ if (form) {
 
         const recibirAhora = Boolean(chkRecibirAhora?.checked) && campoTipoOrden()?.value === 'orden_compra';
         let recepcion = null;
+        // Lo que todavía falta tras recibir (2026-12-12): se advierte y se pregunta si se recibe así.
+        let pendiente = [];
         if (recibirAhora) {
-            const datos = await pedirRecepcion(lineasParaRecibir());
+            const paraRecibir = lineasParaRecibir();
+            const datos = await pedirRecepcion(paraRecibir);
             if (!datos) return;
+            pendiente = mercanciaPendiente(paraRecibir, datos);
             recepcion = datos.map(d => ({ cantidadLlega: d.cantidadLlega, contenido: d.contenido, rollos: d.rollos, valorUnitario: d.valorUnitario }));
         }
 
@@ -623,6 +603,7 @@ if (form) {
             : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(proveedor.correo || '') ? 'El proveedor no tiene un correo válido. Corrígelo en su ficha para enviarle la orden.'
             : null;
 
+        const textoBoton = !recibirAhora ? 'Crear orden de compra' : pendiente.length ? 'Crear y recibir así' : 'Crear y recibir';
         const { isConfirmed, value } = await Swal.fire(opcionesConfirmacion({
             variante: 'neutro',
             width: '38rem',
@@ -637,6 +618,7 @@ if (form) {
                     <div class="px-7 pt-4 pb-5 flex flex-col gap-4 text-left">
                         ${resumenOrdenHtml(cab)}
                         ${ofreceEnvio ? interruptorEnvioHtml(ENVIAR_ID, proveedor, motivoSinEnvio) : ''}
+                        ${avisoMercanciaPendiente(pendiente, { sinMargen: true })}
                         <div class="gh-conf-aviso" style="margin:0"><i class="fi fi-rr-info"></i>
                             <span>${recibirAhora
                                 ? 'Se crea la orden y lo que llegó entra al inventario de una vez. Queda a nombre del empleado que lo autoriza, que también necesita permiso para recibir.'
@@ -647,7 +629,7 @@ if (form) {
                     <p class="gh-conf-estado" id="${ESTADO_ID}"></p>
                 </div>`,
             showCancelButton: true,
-            confirmButtonText: recibirAhora ? 'Crear y recibir' : 'Crear orden de compra',
+            confirmButtonText: textoBoton,
             cancelButtonText: 'Cancelar',
             focusCancel: false,
             reverseButtons: true,
@@ -682,7 +664,7 @@ if (form) {
                     return d;
                 } catch (e) {
                     boton.disabled = false;
-                    boton.textContent = recibirAhora ? 'Crear y recibir' : 'Crear orden de compra';
+                    boton.textContent = textoBoton;
                     Swal.showValidationMessage(e.message);
                     return false;
                 }

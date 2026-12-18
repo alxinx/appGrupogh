@@ -46,7 +46,7 @@ import {
 } from '../helpers/traslados.js';
 import { resolverPagoWebParaFactura } from '../helpers/pagoWeb.js';
 import { resolverPacksParaVenta, buscarPacksVendibles } from '../helpers/packsVenta.js';
-import { buscarAbonosPeriodo, aplicarAbonoFIFO, bloquearFacturasCreditoCliente, ventasYPagosPeriodo, pagosATransBucket, creditoClienteResumen, financiadoPorFactura, METODOS_ABONO, METODOS_ABONO_CON_ENTIDAD, SQL_SALDO_VIGENTE_FACTURA } from '../helpers/abonosCredito.js';
+import { buscarAbonosPeriodo, aplicarAbonoFIFO, bloquearFacturasCreditoCliente, ventasYPagosPeriodo, pagosATransBucket, creditoClienteResumen, financiadoPorFactura, METODOS_ABONO, METODOS_ABONO_CON_ENTIDAD, METODOS_ELECTRONICOS, SQL_SALDO_VIGENTE_FACTURA } from '../helpers/abonosCredito.js';
 import { round2 as _round2 } from '../helpers/formatMoney.js';
 import { PORTAL_URL } from '../config/marca.js';
 import { TIPOS_DOC_CLIENTE, resolverUbicacionDane, toPascal, normalizarResponsabilidades } from '../helpers/clientes.js';
@@ -561,7 +561,7 @@ const _calcularTransaccionesCaja = async (idPdv, inicio, fin, estadoTx = 'pendie
                 sEfectivo += val;
                 txEfectivo.push({ idFacturaCliente: f.idFacturaCliente, nroFactura, entidad: 'Efectivo', referencia: p.nroReferencia || '—', valor: val });
                 facturasEfectivo.add(f.idFacturaCliente);
-            } else if (['Banco', 'Billetera Virtual', 'Tarjeta Credito'].includes(p.metodoPago)) {
+            } else if (METODOS_ELECTRONICOS.includes(p.metodoPago)) {
                 sMedios += val;
                 txElectronicos.push({ idFacturaCliente: f.idFacturaCliente, nroFactura, entidad: p.entidad?.nombreEntidad || p.metodoPago, referencia: p.nroReferencia || '—', valor: val });
                 facturasElectronicos.add(f.idFacturaCliente);
@@ -600,7 +600,7 @@ const _calcularTransaccionesCaja = async (idPdv, inicio, fin, estadoTx = 'pendie
             sEfectivo += val;
             txEfectivo.push({ ...base, entidad: 'Efectivo (Abono)', referencia: a.nroReferencia || '—', valor: val });
             facturasEfectivo.add(a.idFacturaCliente);
-        } else if (['Banco', 'Billetera Virtual', 'Tarjeta Credito'].includes(a.metodoPago)) {
+        } else if (METODOS_ELECTRONICOS.includes(a.metodoPago)) {
             sMedios += val;
             txElectronicos.push({ ...base, entidad: `${a.entidad?.nombreEntidad || a.metodoPago} (Abono)`, referencia: a.nroReferencia || '—', valor: val });
             facturasElectronicos.add(a.idFacturaCliente);
@@ -3903,13 +3903,12 @@ const _generarPDFCuadre = async ({ caja, regimen, municipio, sums, txElectronico
     return Buffer.concat(chunks);
 };
 
-const getCuadrePDF = async (req, res) => {
-    const idPdv = req.idPuntoDeVenta;
-    const { idCajaTienda } = req.params;
-
+// PDF del cuadre de una caja cerrada. Una sola copia para la tienda (su propia caja) y
+// para el panel (getAdminCuadrePDF, cualquier tienda): solo cambia de dónde sale la tienda.
+export const enviarPdfCuadre = async (res, idPuntoDeVenta, idCajaTienda, contexto) => {
     try {
         const caja = await CajaTienda.findOne({
-            where: { idCajaTienda, idPuntoDeVenta: idPdv, estado: 'cerrado' },
+            where: { idCajaTienda, idPuntoDeVenta, estado: 'cerrado' },
             include: [
                 { model: Empleados,    as: 'empleadoApertura', attributes: ['PrimerNombre', 'PrimerApellido'] },
                 { model: Empleados,    as: 'empleadoCierre',   attributes: ['PrimerNombre', 'PrimerApellido'] },
@@ -3919,11 +3918,11 @@ const getCuadrePDF = async (req, res) => {
         if (!caja) return res.status(404).send('Caja no encontrada.');
 
         const [regimen, municipio, datos] = await Promise.all([
-            RegimenFacturacion.findOne({ where: { idPuntoDeVenta: idPdv, activa: true } }),
+            RegimenFacturacion.findOne({ where: { idPuntoDeVenta, activa: true } }),
             caja.puntoDeVenta?.ciudad
                 ? Municipios.findOne({ where: { id: caja.puntoDeVenta.ciudad }, attributes: ['nombre'], raw: true })
                 : null,
-            _calcularTransaccionesCaja(idPdv, new Date(caja.fechaApertura), new Date(caja.fechaCierre), 'liquidada')
+            _calcularTransaccionesCaja(idPuntoDeVenta, new Date(caja.fechaApertura), new Date(caja.fechaCierre), 'liquidada')
         ]);
 
         const buf = await _generarPDFCuadre({
@@ -3939,10 +3938,12 @@ const getCuadrePDF = async (req, res) => {
         res.setHeader('Content-Length', buf.length);
         return res.send(buf);
     } catch (e) {
-        console.error('getCuadrePDF:', e);
+        console.error(`${contexto}:`, e);
         return res.status(500).send('Error al generar el PDF.');
     }
 };
+
+const getCuadrePDF = (req, res) => enviarPdfCuadre(res, req.idPuntoDeVenta, req.params.idCajaTienda, 'getCuadrePDF');
 
 const crearEgreso = async (req, res) => {
     const idPdv = req.idPuntoDeVenta;
@@ -5010,6 +5011,49 @@ const getSalesPage = async (req, res) => {
 const _toDateStr = (d) =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
+// Resumen de un día de la tienda. El día abierto se suma de sus facturas y egresos; uno
+// ya pasado se lee de su caja. Una sola copia para "Mis ventas" (el mes) y el detalle del día.
+const _resumenDiaAbierto = async (idPdv, inicio, fin) => {
+    const [facturas, egresos] = await Promise.all([
+        FacturaClientes.findAll({
+            where: { idPuntoDeVenta: idPdv, createdAt: { [Op.between]: [inicio, fin] } },
+            include: [{ model: DetallesPagosFactura, as: 'pagos', attributes: ['metodoPago', 'valor'] }]
+        }),
+        Egresos.findAll({
+            where: { idPuntoDeVenta: idPdv, createdAt: { [Op.between]: [inicio, fin] } },
+            attributes: ['valorEgreso'],
+            raw: true
+        })
+    ]);
+    let efectivo = 0, electronico = 0, credito = 0, creditoTienda = 0;
+    for (const f of facturas) {
+        for (const p of f.pagos) {
+            const val = parseFloat(p.valor) || 0;
+            if (p.metodoPago === 'Efectivo') efectivo += val;
+            else if (METODOS_ELECTRONICOS.includes(p.metodoPago)) electronico += val;
+            else if (p.metodoPago === 'Entidad Crediticia') credito += val;
+            else if (p.metodoPago === 'Credito En Tienda') creditoTienda += val;
+        }
+    }
+    const egrTotal = egresos.reduce((s, e) => s + (parseFloat(e.valorEgreso) || 0), 0);
+    return {
+        efectivo: Math.round(efectivo), electronico: Math.round(electronico),
+        credito: Math.round(credito), creditoTienda: Math.round(creditoTienda), egresos: Math.round(egrTotal),
+        total: Math.round(efectivo + electronico + credito + creditoTienda)
+    };
+};
+
+const ATRIBUTOS_RESUMEN_CAJA = ['idCajaTienda', 'fechaApertura', 'ventasEfectivo', 'ventasMediosElectronicos', 'ventasCredito', 'ventasCreditoTienda', 'egresosTotales', 'ventasTotales', 'estado'];
+
+const _resumenDeCaja = (caja) => ({
+    efectivo:      Math.round(parseFloat(caja.ventasEfectivo)           || 0),
+    electronico:   Math.round(parseFloat(caja.ventasMediosElectronicos) || 0),
+    credito:       Math.round(parseFloat(caja.ventasCredito)            || 0),
+    creditoTienda: Math.round(parseFloat(caja.ventasCreditoTienda)      || 0),
+    egresos:       Math.round(parseFloat(caja.egresosTotales)           || 0),
+    total:         Math.round(parseFloat(caja.ventasTotales)            || 0)
+});
+
 const getVentasMes = async (req, res) => {
     const idPdv = req.idPuntoDeVenta;
     if (!idPdv) return res.status(403).json({ success: false });
@@ -5031,60 +5075,30 @@ const getVentasMes = async (req, res) => {
         }
         fechas.reverse();
 
+        // Las cajas del rango en una sola consulta (§7), una por día: la primera que se abrió.
+        const cajas = await CajaTienda.findAll({
+            where: {
+                idPuntoDeVenta: idPdv,
+                fechaApertura: { [Op.between]: [new Date(fechaA + 'T00:00:00'), new Date(fechaB + 'T23:59:59')] }
+            },
+            attributes: ATRIBUTOS_RESUMEN_CAJA,
+            order: [['fechaApertura', 'ASC']],
+            raw: true
+        });
+        const cajaPorDia = new Map();
+        for (const c of cajas) {
+            const dia = _toDateStr(new Date(c.fechaApertura));
+            if (!cajaPorDia.has(dia)) cajaPorDia.set(dia, c);
+        }
+
         const resultado = [];
-
         for (const fecha of fechas) {
-            const inicio = new Date(fecha + 'T00:00:00');
-            const fin    = new Date(fecha + 'T23:59:59');
-
             if (fecha === hoyStr) {
-                const [facturas, egresos] = await Promise.all([
-                    FacturaClientes.findAll({
-                        where: { idPuntoDeVenta: idPdv, createdAt: { [Op.between]: [inicio, fin] } },
-                        include: [{ model: DetallesPagosFactura, as: 'pagos', attributes: ['metodoPago', 'valor'] }]
-                    }),
-                    Egresos.findAll({
-                        where: { idPuntoDeVenta: idPdv, createdAt: { [Op.between]: [inicio, fin] } },
-                        attributes: ['valorEgreso'],
-                        raw: true
-                    })
-                ]);
-
-                let efectivo = 0, electronico = 0, credito = 0, creditoTienda = 0;
-                for (const f of facturas) {
-                    for (const p of f.pagos) {
-                        const val = parseFloat(p.valor) || 0;
-                        if (p.metodoPago === 'Efectivo') efectivo += val;
-                        else if (['Banco', 'Billetera Virtual', 'Tarjeta Credito'].includes(p.metodoPago)) electronico += val;
-                        else if (p.metodoPago === 'Entidad Crediticia') credito += val;
-                        else if (p.metodoPago === 'Credito En Tienda') creditoTienda += val;
-                    }
-                }
-                const egrTotal = egresos.reduce((s, e) => s + (parseFloat(e.valorEgreso) || 0), 0);
-
-                resultado.push({
-                    fecha, esHoy: true, estadoCaja: 'abierto',
-                    efectivo: Math.round(efectivo), electronico: Math.round(electronico),
-                    credito: Math.round(credito), creditoTienda: Math.round(creditoTienda), egresos: Math.round(egrTotal),
-                    total: Math.round(efectivo + electronico + credito + creditoTienda)
-                });
+                const resumen = await _resumenDiaAbierto(idPdv, new Date(fecha + 'T00:00:00'), new Date(fecha + 'T23:59:59'));
+                resultado.push({ fecha, esHoy: true, estadoCaja: 'abierto', ...resumen });
             } else {
-                const caja = await CajaTienda.findOne({
-                    where: { idPuntoDeVenta: idPdv, fechaApertura: { [Op.between]: [inicio, fin] } },
-                    attributes: ['ventasEfectivo', 'ventasMediosElectronicos', 'ventasCredito', 'ventasCreditoTienda', 'egresosTotales', 'ventasTotales', 'estado'],
-                    raw: true
-                });
-                if (caja) {
-                    resultado.push({
-                        fecha, esHoy: false, estadoCaja: caja.estado,
-                        efectivo:   Math.round(parseFloat(caja.ventasEfectivo)            || 0),
-                        electronico: Math.round(parseFloat(caja.ventasMediosElectronicos) || 0),
-                        credito:    Math.round(parseFloat(caja.ventasCredito)             || 0),
-                        creditoTienda: Math.round(parseFloat(caja.ventasCreditoTienda)    || 0),
-                        egresos:    Math.round(parseFloat(caja.egresosTotales)            || 0),
-                        total:      Math.round(parseFloat(caja.ventasTotales)             || 0)
-                    });
-                }
+                const caja = cajaPorDia.get(fecha);
+                if (caja) resultado.push({ fecha, esHoy: false, estadoCaja: caja.estado, ..._resumenDeCaja(caja) });
             }
         }
 
@@ -5115,49 +5129,17 @@ const getDetalleDia = async (req, res) => {
         let idCajaTiendaResult = null;
 
         if (esHoy) {
-            const [facturas, egresos] = await Promise.all([
-                FacturaClientes.findAll({
-                    where: { idPuntoDeVenta: idPdv, createdAt: { [Op.between]: [inicio, fin] } },
-                    include: [{ model: DetallesPagosFactura, as: 'pagos', attributes: ['metodoPago', 'valor'] }]
-                }),
-                Egresos.findAll({
-                    where: { idPuntoDeVenta: idPdv, createdAt: { [Op.between]: [inicio, fin] } },
-                    attributes: ['valorEgreso'],
-                    raw: true
-                })
-            ]);
-            let efectivo = 0, electronico = 0, credito = 0, creditoTienda = 0;
-            for (const f of facturas) {
-                for (const p of f.pagos) {
-                    const val = parseFloat(p.valor) || 0;
-                    if (p.metodoPago === 'Efectivo') efectivo += val;
-                    else if (['Banco', 'Billetera Virtual', 'Tarjeta Credito'].includes(p.metodoPago)) electronico += val;
-                    else if (p.metodoPago === 'Entidad Crediticia') credito += val;
-                    else if (p.metodoPago === 'Credito En Tienda') creditoTienda += val;
-                }
-            }
-            const egrTotal = egresos.reduce((s, e) => s + (parseFloat(e.valorEgreso) || 0), 0);
-            resumen = {
-                efectivo: Math.round(efectivo), electronico: Math.round(electronico),
-                credito: Math.round(credito), creditoTienda: Math.round(creditoTienda), egresos: Math.round(egrTotal),
-                total: Math.round(efectivo + electronico + credito + creditoTienda)
-            };
+            resumen = await _resumenDiaAbierto(idPdv, inicio, fin);
         } else {
             const caja = await CajaTienda.findOne({
                 where: { idPuntoDeVenta: idPdv, fechaApertura: { [Op.between]: [inicio, fin] } },
-                attributes: ['idCajaTienda', 'ventasEfectivo', 'ventasMediosElectronicos', 'ventasCredito', 'ventasCreditoTienda', 'egresosTotales', 'ventasTotales', 'estado'],
+                attributes: ATRIBUTOS_RESUMEN_CAJA,
+                order: [['fechaApertura', 'ASC']],
                 raw: true
             });
             if (caja) {
                 idCajaTiendaResult = caja.estado === 'cerrado' ? caja.idCajaTienda : null;
-                resumen = {
-                    efectivo:    Math.round(parseFloat(caja.ventasEfectivo)            || 0),
-                    electronico: Math.round(parseFloat(caja.ventasMediosElectronicos)  || 0),
-                    credito:     Math.round(parseFloat(caja.ventasCredito)             || 0),
-                    creditoTienda: Math.round(parseFloat(caja.ventasCreditoTienda)     || 0),
-                    egresos:     Math.round(parseFloat(caja.egresosTotales)            || 0),
-                    total:       Math.round(parseFloat(caja.ventasTotales)             || 0)
-                };
+                resumen = _resumenDeCaja(caja);
             }
         }
 
@@ -5429,7 +5411,6 @@ export {
     liberarCuadreCaja,
     getEstadoCuadreCaja,
     getCuadrePDF,
-    _generarPDFCuadre,
     _calcularTransaccionesCaja,
     _efectivoDisponibleParaTraslado,
     getSalesPage,

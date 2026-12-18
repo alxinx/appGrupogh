@@ -3,6 +3,7 @@ import { imprimirPdf } from './imprimirPdf.js';
 import ciiuData from '../json/ciiu.json';
 import { tituloLista as tc } from '../../helpers/textoLista.js';
 import { cristalBloqueo } from './cristalBloqueo.js';
+import { escaparHtml as esc } from './escaparHtml.js';
 
 (function () {
 
@@ -52,13 +53,6 @@ import { cristalBloqueo } from './cristalBloqueo.js';
 
     // Productos actualmente visibles en pantalla (lookup para carrito)
     const productosEnPantalla = new Map();
-
-    // Todo lo que entra a una plantilla de string pasa por acá. El nombre de un producto
-    // lo escribe un operador: sin escapar, unas comillas en el nombre rompen el atributo
-    // y un "<" rompe la tarjeta entera.
-    const esc = (v) => String(v ?? '')
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
     // Anima las tarjetas con stagger al aparecer. Recibe qué tarjetas animar: al cargar
     // más resultados solo entran las nuevas, si no toda la grilla parpadearía de nuevo.

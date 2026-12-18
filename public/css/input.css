@@ -1561,3 +1561,68 @@ details[open] summary .fi-rr-caret-right {
 .swal2-popup :is(.gh-codigo, :has(> .gh-codigo)) + p { text-align: center !important; }
 .gh-codigo-aviso { color: #BE123C; }
 .gh-codigo.gh-codigo-deshabilitado > input { cursor: not-allowed; }
+
+/******[MOVIMIENTO DE LAS APPS DE REACT]************
+   Criterio de la skill apple-design (2026-12-10). Las piezas que lo usan están en
+   frontend/src/compartido/movimiento.tsx (Presencia, Desplegable, useIndicador) y en
+   Ventana.tsx; una app nueva usa estas clases, no escribe su propia animación.
+   - Un solo resorte para todo: sin rebote (amortiguación crítica, "response" 0,35 s), porque
+     nada de esto lo lanza un gesto con impulso. Es la curva real del resorte muestreada en
+     linear(), así que no hace falta una librería de animación.
+   - Lo que sale lo hace por el mismo camino por el que entró, y más rápido (--gh-salida).
+   - Son transiciones (no @keyframes): si se interrumpen, se dan vuelta desde donde iban.
+   - Solo transform y opacity, salvo el alto del desplegable (grid-template-rows). */
+:root {
+    --gh-resorte: linear(0, 0.0751 5%, 0.2266 10%, 0.3895 15%, 0.5357 20%, 0.656 25%, 0.75 30%, 0.821 35%,
+        0.8734 40%, 0.9113 45%, 0.9383 50%, 0.9574 55%, 0.9707 60%, 0.98 65%, 0.9864 70%, 0.9908 75%,
+        0.9938 80%, 0.9958 85%, 0.9972 90%, 0.9981 95%, 1);
+    --gh-resorte-dur: 500ms;
+    /* = MS_SALIDA de movimiento.tsx: lo que dura montado lo que se va. */
+    --gh-salida: 280ms;
+}
+
+/* Ventana: la capa oscurece y desenfoca el fondo (tarea modal), la tarjeta crece desde el botón
+   que la abrió (transform-origin lo pone Ventana.tsx) y vuelve a él al cerrarse. Mientras sale
+   no atrapa toques: se puede tocar la pantalla de atrás sin esperar. */
+.gh-capa { opacity: 1; transition: opacity 220ms ease-out; }
+.gh-ventana { transform: none; opacity: 1; transition: transform var(--gh-resorte-dur) var(--gh-resorte), opacity 180ms ease-out; }
+@starting-style {
+    .gh-capa { opacity: 0; }
+    .gh-ventana { transform: scale(0.9); opacity: 0; }
+}
+.gh-capa[data-saliendo] { opacity: 0; pointer-events: none; transition-duration: var(--gh-salida); }
+.gh-capa[data-saliendo] .gh-ventana { transform: scale(0.9); opacity: 0; transition-duration: var(--gh-salida), 200ms; }
+
+/* Lo que llega solo (un aviso, un lote nuevo por el canal en vivo): sube un poco y aparece. */
+.gh-aparece { transform: none; opacity: 1; transition: transform var(--gh-resorte-dur) var(--gh-resorte), opacity 250ms ease-out; }
+@starting-style { .gh-aparece { transform: translateY(6px); opacity: 0; } }
+
+/* Indicador deslizante (useIndicador): la raya del menú y la píldora de los filtros. */
+.gh-indicador { position: absolute; left: 0; pointer-events: none; transition: transform var(--gh-resorte-dur) var(--gh-resorte), width var(--gh-resorte-dur) var(--gh-resorte), height var(--gh-resorte-dur) var(--gh-resorte); }
+/* El indicador vertical (useIndicador con eje 'y', la barra lateral) parte de arriba. */
+.gh-indicador-y { top: 0; right: 0; }
+
+/* Material de la barra de arriba: translúcida, el contenido pasa por debajo. El borde claro
+   de arriba es la luz sobre el material; abajo, una sombra de un punto en vez de una raya. */
+.gh-material {
+    background: rgb(255 255 255 / 0.72);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6), 0 1px 0 rgb(15 23 42 / 0.07);
+}
+
+/* Reducir movimiento: nada se desplaza ni crece, todo se funde. */
+@media (prefers-reduced-motion: reduce) {
+    .gh-ventana, .gh-aparece { transform: none !important; }
+    @starting-style { .gh-ventana, .gh-aparece { transform: none; } }
+    .gh-indicador { transition: none; }
+}
+/* Reducir transparencia: superficies sólidas, sin desenfoque. */
+@media (prefers-reduced-transparency: reduce) {
+    .gh-material { background: #fff; -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .gh-capa { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: rgb(15 23 42 / 0.55) !important; }
+}
+/* Más contraste: borde definido en vez de sombra suave. */
+@media (prefers-contrast: more) {
+    .gh-material { background: #fff; box-shadow: 0 1px 0 #475569; }
+}

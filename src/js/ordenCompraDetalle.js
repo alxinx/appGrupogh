@@ -2,8 +2,9 @@ import { opcionesConfirmacion, cabeceraConfirmacion, activarVerificacionCodigo }
 import { campoCodigoEmpleado, codigoRequerido } from './codigoCajitas.js';
 import { escaparHtml as esc } from './escaparHtml.js';
 import { initFechaInput } from './fechaInput.js';
-import { iniciarModalLineaInsumo, UNIDAD_ETIQUETA, aPayloadLinea, textoPrecio, pintarSinPrecio } from './modalLineaInsumo.js';
-import { pedirRecepcion, avisoRecepcion } from './recepcionOrden.js';
+import { iniciarModalLineaInsumo, aPayloadLinea, pintarSinPrecio, celdasLineaOrden } from './modalLineaInsumo.js';
+import { pedirRecepcion, avisoRecepcion, mercanciaPendiente, avisoMercanciaPendiente } from './recepcionOrden.js';
+import { pesos as money } from './pesos.js';
 
 // Detalle/edición de UNA orden de compra o cotización ya creada
 // (admin/insumos/compra/:idOrdenCompra, controller/ordenesCompraController.js). Estado,
@@ -22,7 +23,6 @@ if (form) {
     const FECHA_ORDEN = form.dataset.fechaOrden; // 'YYYY-MM-DD', de solo lectura en esta pantalla
     const PORCENTAJE_IVA = Number(form.dataset.porcentajeIva) || 0;
 
-    const money = (n) => `$ ${Math.round(n).toLocaleString('es-CO')}`;
     const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 
     // Al abrir una ventana que pide código de empleado: el botón arranca apagado y se prende
@@ -115,37 +115,12 @@ if (form) {
     };
 
     const renderFilaNueva = (l) => {
-        const caracTexto = [
-            l.colorNombre ? `Color: ${l.colorNombre}` : null,
-            ...Object.entries(l.caracteristicas || {}).map(([k, v]) => `${k}: ${v}`)
-        ].filter(Boolean).map(esc).join('<br>') || '<span class="text-slate-400">—</span>';
-
         const tr = document.createElement('tr');
         tr.className = 'border-b border-slate-100';
         tr.dataset.uid = l.uid;
         tr.dataset.origen = 'nueva';
         tr.dataset.valorTotal = l.valorTotal ?? '';
-        tr.innerHTML = `
-            <td class="py-3 pr-3 text-slate-400 tabular-nums"></td>
-            <td class="py-3 pr-3">
-                <p class="font-semibold text-slate-800">${esc(l.nombreMaterial)}
-                    <span class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-600 align-middle">Nuevo</span></p>
-                <p class="text-xs text-slate-400">código ${esc(String(l.codigoMaterialDxf))}</p>
-            </td>
-            <td class="py-3 pr-3 text-center tabular-nums">${l.cantidad.toLocaleString('es-CO')} ${esc(UNIDAD_ETIQUETA[l.unidadCompra] || '')}</td>
-            <td class="py-3 pr-3 text-xs text-slate-600 leading-relaxed">${caracTexto}</td>
-            <td class="py-3 pr-3 text-right tabular-nums">${textoPrecio(l.valorUnitario, money)}</td>
-            <td class="py-3 pr-3 text-right font-semibold tabular-nums">${textoPrecio(l.valorTotal, money)}</td>
-            <td class="py-3 text-right">
-                <div class="flex items-center justify-end gap-2.5">
-                    <button type="button" data-editar-linea="${l.uid}" class="text-slate-300 hover:text-gh-primaryHover transition-colors cursor-pointer">
-                        <i class="fi fi-rr-pencil"></i>
-                    </button>
-                    <button type="button" data-quitar-linea="${l.uid}" class="text-slate-300 hover:text-rose-500 transition-colors cursor-pointer">
-                        <i class="fi fi-rr-trash"></i>
-                    </button>
-                </div>
-            </td>`;
+        tr.innerHTML = celdasLineaOrden(l, { numero: '', nueva: true });
         tabla.appendChild(tr);
     };
 
@@ -388,6 +363,9 @@ if (form) {
             const payloadLineas = recepcion.map(r => ({ idDetalleOrdenCompra: r.clave, cantidadLlega: r.cantidadLlega, contenido: r.contenido, rollos: r.rollos, devueltos: r.devueltos, valorUnitario: r.valorUnitario }));
             // Rollos que se devuelven al proveedor (le llega un correo con el porqué).
             const nDevueltos = recepcion.reduce((t, r) => t + (r.devueltos?.length || 0), 0);
+            // Si todavía falta mercancía, se advierte y se pregunta si se recibe así (2026-12-12).
+            const pendiente = mercanciaPendiente(lineasRecibir, recepcion);
+            const textoBoton = pendiente.length ? 'Recibir así' : 'Confirmar recepción';
 
             const CODIGO_ID = 'oc-recibir-codigo';
             const ESTADO_ID = 'oc-recibir-estado';
@@ -397,6 +375,7 @@ if (form) {
                     <div class="gh-conf-html">
                         ${cabeceraConfirmacion({ icono: 'fi-rr-box-check', badge: 'Confirmar recepción', contexto: '' })}
                         <div class="px-7 pt-1 pb-5">
+                            ${avisoMercanciaPendiente(pendiente)}
                             ${nDevueltos ? `<div class="gh-conf-aviso gh-conf-aviso--alerta mb-2"><i class="fi fi-rr-undo"></i>
                                 <span>Se ${nDevueltos === 1 ? 'devuelve 1 rollo' : `devuelven ${nDevueltos} rollos`} al proveedor: le llega un correo con el motivo y puede reemplazarlo${nDevueltos === 1 ? '' : 's'} por otro${nDevueltos === 1 ? '' : 's'} del mismo color.</span></div>` : ''}
                             <div class="gh-conf-aviso"><i class="fi fi-rr-info"></i>
@@ -407,7 +386,7 @@ if (form) {
                         <p class="gh-conf-estado" id="${ESTADO_ID}"></p>
                     </div>`,
                 showCancelButton: true,
-                confirmButtonText: 'Confirmar recepción',
+                confirmButtonText: textoBoton,
                 cancelButtonText: 'Cancelar',
                 focusCancel: false,
                 reverseButtons: true,
@@ -430,7 +409,7 @@ if (form) {
                         return d;
                     } catch (e) {
                         boton.disabled = false;
-                        boton.textContent = 'Confirmar recepción';
+                        boton.textContent = textoBoton;
                         Swal.showValidationMessage(e.message);
                         return false;
                     }

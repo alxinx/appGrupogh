@@ -1,6 +1,7 @@
 import { storeSSE } from './sseCompartido.js';
 import './permisosEnVivo.js';   // sella/libera en vivo lo que declare data-requiere-permiso
 import { activarCajitasCodigo, pintarCodigo } from './codigoCajitas.js';
+import { pesos } from './pesos.js';
 
 // Todo campo de código de empleado del panel se ve en cajitas (ver codigoCajitas.js).
 activarCajitasCodigo();
@@ -291,7 +292,6 @@ activarCajitasCodigo();
         const corregido = Math.round(Number(d.corregido) || 0);
         if (d.estado !== 'Rechazado' && d.estado !== 'Controversia' && excedente <= 0 && corregido <= 0) return;
 
-        const pesos = (n) => '$' + Math.round(Number(n) || 0).toLocaleString('es-CO');
         const rechazado = d.estado === 'Rechazado';
         const sobro     = excedente > 0;
 
@@ -558,8 +558,7 @@ activarCajitasCodigo();
                     // solo y necesita saber QUÉ está trabado y por cuánto, para poder
                     // llamar a quien tiene que aceptarlo. Sin la lista, lo único que ve
                     // es una tienda que no abre.
-                    const pesos = (n) => '$' + Math.round(Number(n) || 0).toLocaleString('es-CO');
-                    const filas = (d.traslados || []).map(t => `
+                                const filas = (d.traslados || []).map(t => `
                         <div class="flex items-baseline justify-between gap-3 py-1.5 border-b border-amber-100 last:border-0">
                             <div class="text-left min-w-0">
                                 <p class="font-mono text-xs font-bold text-amber-800">${t.codigo}</p>

@@ -7,6 +7,7 @@ import { crearRollosSinMedir, validarMedirYTender, medirYTenderLote, validarFina
 import { migrarRollosTela } from '../seed/migracionRollosTela.js';
 import { dec } from '../helpers/unidadesInsumo.js';
 import { tableroCorte, agruparPendientes, agruparExtendidos, diaIso, inicioCortadas } from '../helpers/tableroCorte.js';
+import { motivoNoSeparable } from '../helpers/ordenesCorte.js';
 import { soloDesdeLaApp } from '../middlewares/soloDesdeLaApp.js';
 
 // Panel de corte y tendido (decidido con el dueño el 2026-12-01): lotes por medir y tender,
@@ -283,9 +284,46 @@ test('agruparExtendidos: por lote y mesa, rango de ancho, tendido desde el prime
     // Cada rollo, del que queda listo primero al último.
     assert.deepEqual(segundo.rollos.map(r => r.codigo), ['R-1', 'R-3', 'R-2']);
     assert.deepEqual(segundo.rollos[0], {
-        codigo: 'R-1', anchoM: 1.52, kg: 10, metros: 10, tendidoEn: t('08').toISOString(), listoDesde: t('20').toISOString(), finalizadoManual: null
+        codigo: 'R-1', anchoM: 1.52, kg: 10, metros: 10, tendidoEn: t('08').toISOString(), listoDesde: t('20').toISOString(), finalizadoManual: null,
+        enCorte: null, separadoPara: null, aptoPara: []
     });
     assert.deepEqual([segundo.rollos[1].anchoM, segundo.rollos[1].kg, segundo.rollos[1].metros], [null, null, null]);
+});
+
+test('separar para un corte sin tela: solo en reposo, de su tela, con color y ancho medido que alcance el trazo', () => {
+    const ahora = new Date('2026-12-01T12:00:00Z');
+    const corte = { idMaterial: 'tela-1', anchoCm: 150 };
+    const rollo = (extra) => ({ codigo: 'R-1', estado: 'tendido', listoDesde: new Date('2026-12-02T12:00:00Z'), idMaterial: 'tela-1', idAtributoColor: 3, anchoCm: 152, ...extra });
+    assert.equal(motivoNoSeparable(rollo(), corte, ahora), null);
+    assert.equal(motivoNoSeparable(rollo({ anchoCm: 150 }), corte, ahora), null, 'igual al trazo sirve');
+    assert.match(motivoNoSeparable(rollo({ anchoCm: 149.5 }), corte, ahora), /más angosto que el trazo/);
+    assert.match(motivoNoSeparable(rollo({ anchoCm: null }), corte, ahora), /no tiene el ancho medido/);
+    assert.match(motivoNoSeparable(rollo({ idMaterial: 'tela-2' }), corte, ahora), /otra tela/);
+    assert.match(motivoNoSeparable(rollo({ idAtributoColor: null }), corte, ahora), /no tiene color/);
+    assert.match(motivoNoSeparable(rollo({ listoDesde: new Date('2026-12-01T11:00:00Z') }), corte, ahora), /no está en reposo/, 'uno listo ya no se separa');
+    assert.match(motivoNoSeparable(rollo({ estado: 'sin_tender', listoDesde: null }), corte, ahora), /no está en reposo/);
+});
+
+test('agruparExtendidos: cada rollo dice para qué cortes sirve (en reposo, los sin tela; ya listo, también los que llevan rollos) o para cuál está separado', () => {
+    const ahora = new Date('2026-12-01T12:00:00Z');
+    const manana = new Date('2026-12-02T12:00:00Z');
+    const esperando = [{ numero: 'CT-7', idMaterial: 'tela-1', anchoCm: 150, sinTela: true }, { numero: 'CT-8', idMaterial: 'tela-1', anchoCm: 160, sinTela: true },
+        { numero: 'CT-9', idMaterial: 'tela-1', anchoCm: 150, sinTela: false }];
+    const base = { estado: 'tendido', tendidoEn: ahora, listoDesde: manana, idMaterial: 'tela-1', idAtributoColor: 3 };
+    const [g] = agruparExtendidos([
+        fila({ ...base, codigo: 'R-1', anchoCm: '155' }),
+        fila({ ...base, codigo: 'R-2', anchoCm: '162' }),
+        fila({ ...base, codigo: 'R-3', anchoCm: '162', separadoPara: 'CT-8' }),
+        fila({ ...base, codigo: 'R-4', anchoCm: null }),
+        fila({ ...base, codigo: 'R-5', anchoCm: '155', listoDesde: new Date('2026-11-30T12:00:00Z') })
+    ], new Map(), esperando, ahora);
+    const por = Object.fromEntries(g.rollos.map(r => [r.codigo, r]));
+    assert.deepEqual(por['R-1'].aptoPara, ['CT-7'], 'más angosto que CT-8');
+    assert.deepEqual(por['R-2'].aptoPara, ['CT-7', 'CT-8']);
+    assert.deepEqual([por['R-3'].separadoPara, por['R-3'].aptoPara], ['CT-8', []], 'separado: no se ofrece a otro');
+    assert.deepEqual(por['R-4'].aptoPara, [], 'sin ancho medido no se ofrece');
+    assert.deepEqual(por['R-5'].aptoPara, ['CT-7', 'CT-9'], 'listo: también el corte que ya lleva rollos (CT-9); no el más ancho (CT-8)');
+    assert.equal(JSON.stringify(g).includes('tela-1'), false, 'la tela (id interno) no llega al navegador');
 });
 
 test('agruparExtendidos: rollos que quedan listos a la misma hora se ordenan por código numérico', () => {

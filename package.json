@@ -97,6 +97,9 @@
     "db:migrar-rollo-sin-medir": "node ./seed/migracionRolloSinMedir.js",
     "db:migrar-mesas-corte": "node ./seed/migracionMesasCorte.js",
     "db:migrar-devolucion-rollos": "node ./seed/migracionDevolucionRollos.js",
+    "db:migrar-corte-sin-tela": "node ./seed/migracionCorteSinTela.js",
+    "db:migrar-rollo-separado": "node ./seed/migracionRolloSeparado.js",
+    "db:migrar-piezas-rollo": "node ./seed/migracionPiezasRollo.js",
     "test": "DB_NAME=grupogh_test DB_HOST=127.0.0.1 REDIS_HOST= node --test --test-concurrency=1 --test-force-exit \"tests/**/*.test.js\""
   },
   "keywords": [

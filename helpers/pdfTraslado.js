@@ -2,6 +2,7 @@ import PDFDocument from 'pdfkit';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { tituloLista } from './textoLista.js';
+import { pesos } from './formatMoney.js';
 import {
     TrasladoEfectivo, TrasladoEfectivoHistorial,
     Empleados, PuntosDeVenta, CajasYBancos
@@ -67,8 +68,6 @@ export const generarPDFTraslado = async (traslado) => {
     const chunks = [];
     doc.on('data', c => chunks.push(c));
     const fin = new Promise(r => doc.on('end', r));
-
-    const pesos = (n) => `$${Math.round(parseFloat(n) || 0).toLocaleString('es-CO')}`;
 
     const hr = () => {
         doc.moveTo(MARGIN, doc.y).lineTo(MARGIN + CW, doc.y).strokeColor('#BBBBBB').lineWidth(0.5).stroke();

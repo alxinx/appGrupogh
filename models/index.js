@@ -81,6 +81,7 @@ import OrdenCorte from './OrdenCorte.js'
 import OrdenCorteReferencia from './OrdenCorteReferencia.js'
 import OrdenCortePieza from './OrdenCortePieza.js'
 import OrdenCorteRollo from './OrdenCorteRollo.js'
+import OrdenCorteRolloPieza from './OrdenCorteRolloPieza.js'
 import OrdenCorteEstado from './OrdenCorteEstado.js'
 import CajaTienda from './CajaTienda.js'
 import CajasYBancos from './CajasYBancos.js'
@@ -532,6 +533,8 @@ OrdenCorte.hasMany(OrdenCorteRollo, { foreignKey: 'idOrdenCorte', as: 'rollos', 
 OrdenCorteRollo.belongsTo(OrdenCorte, { foreignKey: 'idOrdenCorte', as: 'ordenCorte' });
 OrdenCorteRollo.belongsTo(InsumoRollo, { foreignKey: 'idRollo', as: 'rollo' });
 OrdenCorteRollo.belongsTo(Atributos, { foreignKey: 'idAtributoColor', as: 'color' });
+OrdenCorteRollo.hasMany(OrdenCorteRolloPieza, { foreignKey: 'idOrdenCorteRollo', as: 'piezas', onDelete: 'CASCADE' });
+OrdenCorteRolloPieza.belongsTo(OrdenCorteRollo, { foreignKey: 'idOrdenCorteRollo', as: 'rolloCorte' });
 OrdenCorte.hasMany(OrdenCorteEstado, { foreignKey: 'idOrdenCorte', as: 'cambiosEstado' });
 OrdenCorteEstado.belongsTo(OrdenCorte, { foreignKey: 'idOrdenCorte', as: 'ordenCorte' });
 OrdenCorte.hasMany(OrdenProduccion, { foreignKey: 'idOrdenCorte', as: 'ordenesConfeccion' });
@@ -749,5 +752,6 @@ export {
   OrdenCorteReferencia,
   OrdenCortePieza,
   OrdenCorteRollo,
+  OrdenCorteRolloPieza,
   OrdenCorteEstado,
 }

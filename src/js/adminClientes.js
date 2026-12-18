@@ -1,4 +1,8 @@
-import { campoCodigoEmpleado, codigoRequerido, pintarCodigo } from './codigoCajitas.js';
+import { campoCodigoEmpleado, codigoRequerido } from './codigoCajitas.js';
+import { escaparHtml as esc } from './escaparHtml.js';
+import { activarVerificacionCodigo } from './modalConfirmacion.js';
+import { consultarCodigoCredito } from './codigoCredito.js';
+import { contarHasta } from './contarHasta.js';
 (function () {
     'use strict';
 
@@ -40,24 +44,10 @@ import { campoCodigoEmpleado, codigoRequerido, pintarCodigo } from './codigoCaji
     };
 
     // ─── STATS TARJETAS ───────────────────────────────────────────────────────
-    const countUp = (el, to, formateador) => {
-        if (!el) return;
-        const from  = parseFloat(el.dataset.val || '0');
-        const toVal = parseFloat(to) || 0;
-        if (from === toVal) return;
-        el.dataset.val = toVal;
-        const duration = 800;
-        const start    = performance.now();
-        const step = (ts) => {
-            const progress = Math.min((ts - start) / duration, 1);
-            const eased    = 1 - Math.pow(1 - progress, 3);
-            const current  = from + (toVal - from) * eased;
-            el.textContent = formateador ? formateador(current) : Math.round(current).toLocaleString('es-CO');
-            if (progress < 1) requestAnimationFrame(step);
-            else el.textContent = formateador ? formateador(toVal) : Math.round(toVal).toLocaleString('es-CO');
-        };
-        requestAnimationFrame(step);
-    };
+    const countUp = (el, to, formateador) => contarHasta(el, to, {
+        redondear: false,
+        formato: formateador || ((n) => Math.round(n).toLocaleString('es-CO'))
+    });
 
     const mostrarTrend = (wrapId, iconId, pctId, pct) => {
         const wrap  = document.getElementById(wrapId);
@@ -197,7 +187,6 @@ import { campoCodigoEmpleado, codigoRequerido, pintarCodigo } from './codigoCaji
 
     // sanea texto de cliente antes de inyectarlo en el html del modal (nombre viene del
     // propio panel, ya renderizado, pero el modal lo escribe crudo en innerHTML).
-    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 
     // Único modal de "otorgar": valor y código de empleado juntos, un solo Swal con dos
     // campos propios (el `input:` nativo de SweetAlert2 solo da uno). initMoneyInput /
@@ -220,53 +209,6 @@ import { campoCodigoEmpleado, codigoRequerido, pintarCodigo } from './codigoCaji
         // responda éxito; cualquier cambio en el campo invalida lo verificado y hay que
         // esperar la respuesta de nuevo.
         let empleadoVerificado = null;
-
-        const debounce = (fn, ms) => {
-            let t;
-            return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
-        };
-
-        const setEstadoCodigo = (estado, texto) => {
-            const el = document.getElementById('gh-credito-codigo-estado');
-            if (!el) return;
-            el.style.color  = estado === 'ok' ? '#10b981' : estado === 'error' ? '#f43f5e' : '#94a3b8';
-            el.textContent  = texto;
-            pintarCodigo('gh-input-codigo-empleado', estado === 'info' ? null : estado);
-        };
-
-        const verificarCodigo = async (codigo) => {
-            empleadoVerificado = null;
-            const btn = Swal.getConfirmButton();
-            if (btn) btn.disabled = true;
-
-            if (!codigo) { setEstadoCodigo('info', ''); return; }
-            setEstadoCodigo('info', 'Verificando código...');
-
-            try {
-                const r = await fetch('/admin/api/clientes/verificar-codigo-credito', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ codigoEmpleado: codigo})
-                });
-                const data = await r.json();
-
-                if (data.logout) {
-                    await Swal.fire({ icon: 'error', title: 'Sesión cerrada', text: data.mensaje });
-                    window.location.href = '/';
-                    return;
-                }
-                if (!data.success) {
-                    setEstadoCodigo('error', data.mensaje || 'Código inválido.');
-                    return;
-                }
-
-                empleadoVerificado = data.empleado;
-                setEstadoCodigo('ok', `✓ ${data.empleado?.nombre || 'Empleado verificado'}`);
-                if (btn) btn.disabled = false;
-            } catch (_) {
-                setEstadoCodigo('error', 'No se pudo verificar el código.');
-            }
-        };
 
         const { value } = await Swal.fire({
             html: `
@@ -320,15 +262,16 @@ import { campoCodigoEmpleado, codigoRequerido, pintarCodigo } from './codigoCaji
                 const btn = Swal.getConfirmButton();
                 if (btn) btn.disabled = true;
 
-                const inputCod = document.getElementById('gh-input-codigo-empleado');
-                if (inputCod) {
-                    const verificarDebounced = debounce(() => verificarCodigo(inputCod.value.trim()), 500);
-                    inputCod.addEventListener('input', verificarDebounced);
-                    // Al volver desde el modal de confirmación el código ya venía precargado
-                    // y validado — se re-verifica igual, sin esperar a que lo toquen, para no
-                    // confiar en un estado de hace varios segundos.
-                    if (codigoInicial) verificarCodigo(codigoInicial);
-                }
+                // La verificación de todas las ventanas, contra el endpoint del crédito.
+                activarVerificacionCodigo('gh-input-codigo-empleado', 'gh-credito-codigo-estado', (emp) => {
+                    empleadoVerificado = emp;
+                    const b = Swal.getConfirmButton();
+                    if (b) b.disabled = !emp;
+                }, { consultar: consultarCodigoCredito });
+                // Al volver desde el modal de confirmación el código ya venía precargado
+                // y validado — se re-verifica igual, sin esperar a que lo toquen, para no
+                // confiar en un estado de hace varios segundos.
+                if (codigoInicial) document.getElementById('gh-input-codigo-empleado')?.dispatchEvent(new Event('input'));
             },
             preConfirm: () => {
                 const inputValor  = document.getElementById('gh-input-valor-credito');

@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Ventana } from '../../compartido/Ventana';
 import { Aviso, Boton, Interruptor } from '../../compartido/formulario';
 import { ErrorApi } from '../../compartido/api';
 import { decimales, formatearAncho, leerDecimal, mostrar } from '../../compartido/numeros';
+import { BotonDevolver } from './AccionRollos';
 import { tenderLote, type LotePendiente } from './api';
 
 // "Medir y Tender" un lote (decidido con el dueño el 2026-12-02): solo el ANCHO de cada rollo
@@ -41,15 +42,19 @@ const errorAncho = (texto: string) => {
     return '';
 };
 
-export function MedirYTender({ lote, onCerrar, onListo }: {
+export function MedirYTender({ lote, inicial, onCerrar, onListo, onDevolver }: {
     lote: LotePendiente; onCerrar: () => void; onListo: (mensaje: string) => void;
+    /** Devolver un rollo del lote al proveedor (2026-12-17): abre la ventana de devolver, la misma de todo el portal. */
+    onDevolver: (rollo: LotePendiente['rollos'][number]) => void;
+    /** Rollo que se tocó en el detalle: llega marcado y con el cursor en su ancho. */
+    inicial?: string;
 }) {
     const [reposo, setReposo] = useState(String(lote.reposoHoras));
     const [referencia, setReferencia] = useState('');
     const [tolerancia, setTolerancia] = useState(TOLERANCIA_DEFECTO_CM);
     const [anchos, setAnchos] = useState<Record<string, string>>({});
     const [aplicarATodos, setAplicarATodos] = useState(false);
-    const [elegidos, setElegidos] = useState<Set<string>>(() => new Set());
+    const [elegidos, setElegidos] = useState<Set<string>>(() => new Set(inicial ? [inicial] : []));
     const [intento, setIntento] = useState(false);
     const [guardando, setGuardando] = useState(false);
     const [error, setError] = useState('');
@@ -78,11 +83,24 @@ export function MedirYTender({ lote, onCerrar, onListo }: {
         if (activo && referencia) copiarATodos(referencia);
     };
     const cambiarAncho = (codigo: string, crudo: string) => setAnchos(a => ({ ...a, [codigo]: formatearAncho(crudo) }));
-    const alternar = (codigo: string) => setElegidos(prev => {
-        const s = new Set(prev);
-        if (s.has(codigo)) s.delete(codigo); else s.add(codigo);
-        return s;
-    });
+    // Al marcar un rollo el cursor salta a su ancho: marcar y escribir es un solo gesto.
+    const enfocarAncho = (codigo: string) => requestAnimationFrame(() => document.getElementById(idAncho(codigo))?.focus({ preventScroll: false }));
+    const alternar = (codigo: string) => {
+        const marcar = !elegidos.has(codigo);
+        setElegidos(prev => {
+            const s = new Set(prev);
+            if (marcar) s.add(codigo); else s.delete(codigo);
+            return s;
+        });
+        if (marcar) enfocarAncho(codigo);
+    };
+    // La ventana toma el foco al abrir (Ventana); después se lo pasa al rollo tocado.
+    useEffect(() => {
+        if (!inicial) return;
+        const t = setTimeout(() => enfocarAncho(inicial), 60);
+        return () => clearTimeout(t);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const activos = lote.rollos.filter(r => elegidos.has(r.codigo));
     const fallas = Object.fromEntries(activos.map(r => [r.codigo, errorAncho(anchos[r.codigo] || '')]).filter(([, e]) => e));
@@ -148,7 +166,7 @@ export function MedirYTender({ lote, onCerrar, onListo }: {
                         <legend className="text-sm font-bold text-slate-800">Rollos del lote</legend>
                         <span className="text-sm text-slate-500 tabular-nums">
                             {activos.length} de {lote.rollos.length}
-                            {fuera > 0 && <span className="ml-2 font-bold text-amber-600">{fuera} bajo el mínimo</span>}
+                            {fuera > 0 && <span className="ml-2 font-bold text-amber-700">{fuera} bajo el mínimo</span>}
                         </span>
                     </div>
                     <ul className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -157,9 +175,12 @@ export function MedirYTender({ lote, onCerrar, onListo }: {
                             const falla = intento && activo ? fallas[r.codigo] : '';
                             const sale = activo ? fueraDeMargen(anchos[r.codigo] || '') : 0;
                             return (
-                                <li key={r.codigo} className={`rounded-xl border px-4 py-3 ${!activo ? 'border-slate-200 bg-white' : sale ? 'border-amber-300 bg-amber-50/60' : 'border-gh-primary/50 bg-gh-primarySoft/40'}`}>
+                                // Toda la tarjeta marca el rollo (en la tablet la casilla sola es un blanco chico);
+                                // tocar el campo del ancho no la desmarca.
+                                <li key={r.codigo} onClick={(e) => { if (!(e.target instanceof HTMLInputElement) && !(e.target instanceof Element && e.target.closest('button'))) alternar(r.codigo); }}
+                                    className={`rounded-xl border px-4 py-3 cursor-pointer transition-[background-color,border-color] duration-150 ${!activo ? 'border-slate-200 bg-white' : sale ? 'border-amber-300 bg-amber-50/60' : 'border-gh-primary/50 bg-gh-primarySoft/40'}`}>
                                     <div className="flex items-center gap-3">
-                                        <input type="checkbox" checked={activo} onChange={() => alternar(r.codigo)} className="w-5 h-5 accent-[#E24C95] flex-shrink-0" aria-label={`Reposar ${r.codigo}`} />
+                                        <input type="checkbox" checked={activo} onChange={() => alternar(r.codigo)} className="w-6 h-6 accent-[#E24C95] flex-shrink-0 cursor-pointer" aria-label={`Reposar ${r.codigo}`} />
                                         {/* El color del rollo, grande: se reconoce de un vistazo en la bodega. */}
                                         <span className="w-10 h-10 rounded-full border-2 border-white ring-1 ring-slate-300 shadow-sm flex-shrink-0"
                                             style={{ background: lote.colorHex || '#e2e8f0' }} aria-hidden="true" />
@@ -169,13 +190,16 @@ export function MedirYTender({ lote, onCerrar, onListo }: {
                                             {r.kg !== null && <span className="block text-xs text-slate-500 tabular-nums whitespace-nowrap">{mostrar(r.kg, 3)} kg</span>}
                                         </span>
                                         <CampoNumero etiqueta="Ancho" valor={anchos[r.codigo] || ''} unidad="m" placeholder="1,50" ancho="w-32"
-                                            deshabilitado={!activo} error={!!falla} ayuda={`Ancho de ${r.codigo}`} onCambio={(v) => cambiarAncho(r.codigo, v)} />
+                                            id={idAncho(r.codigo)} deshabilitado={!activo} error={!!falla} ayuda={`Ancho de ${r.codigo}`} onCambio={(v) => cambiarAncho(r.codigo, v)} />
                                     </div>
-                                    {(falla || sale > 0) && (
-                                        <p className={`text-[11px] font-semibold mt-1.5 text-right ${falla ? 'text-rose-600' : 'text-amber-600'}`}>
-                                            {falla || `${mostrar(sale, 1)} cm más angosto que el mínimo`}
+                                    {/* Cada rollo se puede devolver al proveedor sin salir de esta ventana: si al medirlo
+                                        aparece un defecto, no se tiende. */}
+                                    <div className="mt-1 flex items-center justify-between gap-2">
+                                        <p className={`text-[13px] font-semibold ${falla ? 'text-rose-700' : 'text-amber-800'}`}>
+                                            {falla || (sale > 0 ? `${mostrar(sale, 1)} cm más angosto que el mínimo` : '')}
                                         </p>
-                                    )}
+                                        <BotonDevolver codigo={r.codigo} onClick={() => onDevolver(r)} className="ml-auto" />
+                                    </div>
                                 </li>
                             );
                         })}
@@ -191,9 +215,12 @@ export function MedirYTender({ lote, onCerrar, onListo }: {
  * Campo numérico del modal (2026-12-02): esquinas rectas y el número en negrilla y grande.
  * Desactivado (rollo sin marcar) se ve gris y sin texto de ejemplo: solo se activa al marcarlo.
  * para que el operador vea bien lo que escribe en la tablet. Una sola pieza para el reposo, el
- * ancho de referencia, la tolerancia y el ancho de cada rollo.
+ * ancho de referencia, la tolerancia y el ancho de cada rollo (también lo usa CorregirAncho).
  */
-function CampoNumero({ etiqueta, valor, unidad, onCambio, prefijo, dentro, placeholder = '0', modo = 'decimal', ancho, error = false, deshabilitado = false, ayuda }: {
+const idAncho = (codigo: string) => `ancho-${codigo}`;
+
+export function CampoNumero({ id, etiqueta, valor, unidad, onCambio, prefijo, dentro, placeholder = '0', modo = 'decimal', ancho, error = false, deshabilitado = false, ayuda }: {
+    id?: string;
     etiqueta: string; valor: string; unidad: string; onCambio: (v: string) => void; prefijo?: string; placeholder?: string;
     /** Un control dentro del campo, a la izquierda (el interruptor "Todos" del ancho de referencia). */
     dentro?: ReactNode;
@@ -203,13 +230,13 @@ function CampoNumero({ etiqueta, valor, unidad, onCambio, prefijo, dentro, place
         // div y no label: el interruptor de adentro ya es un label (no se anidan); el campo
         // se nombra con aria-label.
         <div className={`block flex-shrink-0 ${ancho}`}>
-            <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">{etiqueta}</span>
+            <span className="block text-[13px] font-semibold text-slate-600 mb-1">{etiqueta}</span>
             <span className="relative block">
                 {prefijo && <span className="absolute left-3 top-1/2 -translate-y-1/2 text-base font-bold text-slate-400">{prefijo}</span>}
                 {dentro && <span className="absolute left-3 top-1/2 -translate-y-1/2 z-10">{dentro}</span>}
-                <input type="text" inputMode={modo} autoComplete="off" value={valor} placeholder={deshabilitado ? '' : placeholder} disabled={deshabilitado}
+                <input id={id} type="text" inputMode={modo} autoComplete="off" value={valor} placeholder={deshabilitado ? '' : placeholder} disabled={deshabilitado}
                     onChange={(e) => onCambio(e.target.value)} aria-label={ayuda ?? etiqueta} aria-invalid={error}
-                    className={`field-text !rounded-md h-12 text-center text-lg font-bold text-slate-900 tabular-nums placeholder:font-normal placeholder:text-slate-300 disabled:!bg-slate-100 disabled:!border-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed ${dentro ? '!pl-24 !pr-9' : '!px-9'} ${error ? 'field-text-error' : ''}`} />
+                    className={`field-text !rounded-md h-12 text-center text-lg font-bold text-slate-900 tabular-nums placeholder:font-normal placeholder:text-slate-300 disabled:!bg-slate-100 disabled:!border-slate-200 disabled:text-slate-400 disabled:pointer-events-none ${dentro ? '!pl-24 !pr-9' : '!px-9'} ${error ? 'field-text-error' : ''}`} />
                 <span className={`absolute right-3 top-1/2 -translate-y-1/2 text-sm font-semibold ${deshabilitado ? 'text-slate-300' : 'text-slate-400'}`}>{unidad}</span>
             </span>
         </div>

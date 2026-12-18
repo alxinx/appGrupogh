@@ -10,6 +10,11 @@ import db from '../config/bd.js';
 // aplica: es exactamente lo que puede llegar en un pago de factura.
 export const METODOS_PAGO = ['Efectivo', 'Banco', 'Billetera Virtual', 'Entidad Crediticia', 'Tarjeta Credito', 'Credito En Tienda'];
 
+// Un pago electrónico es el que no entró al cajón. `Entidad Crediticia` va aparte: es
+// venta a crédito, todavía no es plata recibida. Una sola copia para el cuadre de caja,
+// las ventas de la tienda y el export de facturas.
+export const METODOS_ELECTRONICOS = ['Banco', 'Billetera Virtual', 'Tarjeta Credito'];
+
 // Mismo set de métodos en las tres formas de abonar del proyecto (una factura puntual,
 // abono global de admin, abono global de tienda) — antes vivía como METODOS_VALIDOS
 // repetido (¡dos veces en el mismo archivo!) en adminControllers.js y como

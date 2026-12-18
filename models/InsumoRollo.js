@@ -118,6 +118,21 @@ const InsumoRollo = db.define('INSUMOS_ROLLOS', {
     listoProgramado: {
         type: DataTypes.DATE,
         allowNull: true
+    },
+    // Apartado para un corte guardado sin tela (2026-12-11, helpers/ordenesCorte.js
+    // separarRollosParaCorte): ninguna otra orden lo toma y al terminar el reposo aparece ya
+    // elegido en ésa. NULL = libre. Se suelta solo al asignarle los rollos, cancelarla,
+    // devolver el rollo o deshacer su tendido.
+    idOrdenCorteSeparado: {
+        type: DataTypes.CHAR(36),
+        allowNull: true,
+        references: { model: 'ORDENES_CORTE', key: 'idOrdenCorte' },
+        onUpdate: 'CASCADE',
+        onDelete: 'SET NULL'
+    },
+    separadoEn: {
+        type: DataTypes.DATE,
+        allowNull: true
     }
 }, {
     tableName: 'INSUMOS_ROLLOS',

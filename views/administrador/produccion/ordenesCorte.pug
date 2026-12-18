@@ -67,8 +67,11 @@ block contenedor
                                                         td(class="py-3.5 px-5 text-slate-700")
                                                             each r, i in c.referencias
                                                                 span(class="block text-xs")= r
-                                                        td(class="py-3.5 px-5 text-right text-slate-700")= c.capas.toLocaleString('es-CO')
-                                                        td(class="py-3.5 px-5 text-right font-semibold text-slate-800")= c.prendas.toLocaleString('es-CO')
+                                                        if c.sinTela
+                                                            td(class="py-3.5 px-5 text-right text-xs font-semibold text-amber-700" colspan="2") Sin tela todavía
+                                                        else
+                                                            td(class="py-3.5 px-5 text-right text-slate-700")= c.capas.toLocaleString('es-CO')
+                                                            td(class="py-3.5 px-5 text-right font-semibold text-slate-800")= c.prendas.toLocaleString('es-CO')
                                                         td(class="py-3.5 px-5 text-slate-600")= fechaDia(c.fechaRequerida)
                                                         td(class="py-3.5 px-5")
                                                             span(class=`table-badge ${claseEstado[c.estado]}`)

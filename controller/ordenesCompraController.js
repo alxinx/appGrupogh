@@ -12,7 +12,7 @@ import {
 import { crearConCodigo } from '../helpers/secuencias.js';
 import { empleadoTienePermiso } from '../middlewares/verificarPermisoEmpleado.js';
 import { resolverUbicacionesProveedores, inicialesProveedor, PROVEEDOR_ACTIVO } from '../helpers/proveedores.js';
-import { money, numeroONull, precioOPorDefinir } from '../helpers/formatMoney.js';
+import { money, pesos, numeroONull, precioOPorDefinir } from '../helpers/formatMoney.js';
 import { TIPOS_DOCUMENTO_PROVEEDOR } from '../helpers/tiposDocumento.js';
 import { TIPOS_INSUMO, UNIDADES_COMPRA, LIMITES_INSUMO } from '../helpers/insumos.js';
 import { errorPublico } from '../helpers/helpers.js';
@@ -190,6 +190,20 @@ const buscarProveedoresOrden = async (req, res) => {
 // GET /admin/insumos/compra/proveedores/:idProveedor — tarjeta completa al seleccionar uno
 // del picker, más su historial real de órdenes (la tabla recién existe: para un proveedor
 // nuevo sale vacío, y es lo correcto — no se inventa nada acá).
+// Cuántas líneas tiene cada orden, en una sola consulta agrupada — no un COUNT por cada
+// orden dentro de un map (CLAUDE.md §7). Map idOrdenCompra → número de líneas.
+const lineasPorOrden = async (ordenes) => {
+    const ids = ordenes.map(o => o.idOrdenCompra);
+    if (!ids.length) return new Map();
+    const conteos = await DetallesOrdenCompra.findAll({
+        where: { idOrdenCompra: { [Op.in]: ids } },
+        attributes: ['idOrdenCompra', [db.fn('COUNT', db.col('idDetalleOrdenCompra')), 'nItems']],
+        group: ['idOrdenCompra'],
+        raw: true
+    });
+    return new Map(conteos.map(c => [c.idOrdenCompra, Number(c.nItems)]));
+};
+
 const HISTORIAL_ORDENES_LIMITE = 5;
 const verProveedorOrden = async (req, res) => {
     try {
@@ -209,18 +223,7 @@ const verProveedorOrden = async (req, res) => {
             raw: true
         });
 
-        // Conteo de líneas por orden en una sola consulta agrupada — no un COUNT por cada
-        // orden dentro de un map (CLAUDE.md §7).
-        const idsOrdenes = ordenes.map(o => o.idOrdenCompra);
-        const conteos = idsOrdenes.length
-            ? await DetallesOrdenCompra.findAll({
-                where: { idOrdenCompra: { [Op.in]: idsOrdenes } },
-                attributes: ['idOrdenCompra', [db.fn('COUNT', db.col('idDetalleOrdenCompra')), 'nItems']],
-                group: ['idOrdenCompra'],
-                raw: true
-            })
-            : [];
-        const mapaConteos = new Map(conteos.map(c => [c.idOrdenCompra, Number(c.nItems)]));
+        const mapaConteos = await lineasPorOrden(ordenes);
 
         return res.json({
             success: true,
@@ -517,18 +520,7 @@ const historialComprasJson = async (req, res) => {
             })
         ]);
 
-        // Conteo de líneas por orden en una sola consulta agrupada, no un COUNT por cada
-        // fila dentro de un map (CLAUDE.md §7).
-        const idsOrdenes = rows.map(o => o.idOrdenCompra);
-        const conteos = idsOrdenes.length
-            ? await DetallesOrdenCompra.findAll({
-                where: { idOrdenCompra: { [Op.in]: idsOrdenes } },
-                attributes: ['idOrdenCompra', [db.fn('COUNT', db.col('idDetalleOrdenCompra')), 'nItems']],
-                group: ['idOrdenCompra'],
-                raw: true
-            })
-            : [];
-        const mapaConteos = new Map(conteos.map(c => [c.idOrdenCompra, Number(c.nItems)]));
+        const mapaConteos = await lineasPorOrden(rows);
 
         return res.json({
             success: true,
@@ -1161,13 +1153,13 @@ const recibirEnTransaccion = async ({ orden, lineasBody, req, transaction }) => 
 };
 
 // GET /admin/insumos/compra/:idOrdenCompra/despacho/etiquetas[?ids=1,2] — etiquetas de los
-// rollos que el proveedor declaró, con su código de bodega reservado: todas o las pedidas.
-// Solo lee (el código se reservó al enviar el despacho). PDF en streaming (CLAUDE.md §11).
+// rollos que el proveedor declaró (hayan llegado o no, para adelantar trabajo), con su código de
+// bodega reservado: todas o las pedidas. Solo lee (el código se reservó al enviar el despacho). PDF en streaming (CLAUDE.md §11).
 const etiquetasDespacho = async (req, res) => {
     try {
         const ids = String(req.query.ids ?? '').split(',').map(s => s.trim()).filter(Boolean);
         const rollos = await datosEtiquetasDespacho(req.params.idOrdenCompra, ids);
-        if (!rollos.length) return res.status(404).send('Ningún rollo de esta orden ha llegado todavía.');
+        if (!rollos.length) return res.status(404).send('Esta orden no tiene rollos con etiqueta: el proveedor aún no envió su despacho.');
         const nombre = `${rollos[0].numeroOrden}_rollos_${rollos.length === 1 ? rollos[0].codigoRollo : rollos.length}`;
         // ?format=excel: los mismos códigos en la planilla del listado de inventario.
         if (req.query.format === 'excel') return await enviarExcelRollos(res, rollos, `${nombre}.xlsx`);
@@ -1234,7 +1226,6 @@ const pdfOrdenCompra = async (req, res) => {
         res.setHeader('Content-Disposition', `inline; filename="${orden.numeroOrden}.pdf"`);
         doc.pipe(res);
 
-        const pesos = (n) => `$${money(n)}`;
         const etiquetaTipo = TIPOS_ORDEN.find(t => t.valor === orden.tipo)?.etiqueta || orden.tipo;
         const fechaCO = (f) => f ? new Date(f).toLocaleDateString('es-CO', { timeZone: 'America/Bogota' }) : '—';
 

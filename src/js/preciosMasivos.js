@@ -1,6 +1,7 @@
 import { opcionesConfirmacion, cabeceraConfirmacion, activarVerificacionCodigo } from './modalConfirmacion.js';
 import { campoCodigoEmpleado, codigoRequerido } from './codigoCajitas.js';
 import { escaparHtml as esc } from './escaparHtml.js';
+import { pesos } from './pesos.js';
 
 // "Editar precios masivamente" (menú "Más" del listado de inventario).
 //
@@ -21,7 +22,6 @@ const PRECIOS = [
     { clave: 'surtido',   etiqueta: 'Mayorista surtido', corta: 'Surtido' }
 ];
 
-const pesos = (n) => `$${Number(n || 0).toLocaleString('es-CO')}`;
 const digitos = (v) => String(v || '').replace(/\D/g, '');
 const sinTildes = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const productos = (n) => (n === 1 ? '1 producto' : `${Number(n).toLocaleString('es-CO')} productos`);

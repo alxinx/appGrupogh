@@ -1,5 +1,5 @@
 import { Op } from 'sequelize';
-import { InsumoRollo, InsumoRolloEstado, Material, Atributos, DetallesOrdenCompra, MesaCorte } from '../models/index.js';
+import { InsumoRollo, InsumoRolloEstado, InsumoCapa, InsumoMovimiento, Material, Atributos, DetallesOrdenCompra, MesaCorte, OrdenCorte, OrdenCorteRollo } from '../models/index.js';
 import { crearConCodigo, siguienteNumero } from './secuencias.js';
 import { errorPublico } from './helpers.js';
 import { dec, a4 } from './unidadesInsumo.js';
@@ -178,6 +178,47 @@ export async function medirRollo({ idRollo, idMaterial, metrajeCm, actor, transa
 }
 
 /**
+ * Corrige el largo de un rollo ya medido (2026-12-18). Solo mientras su capa esté intacta (nada
+ * reservado, gastado ni dado de baja): la capa toma el largo nuevo y el costo del rollo se
+ * reparte otra vez en esos cm, la línea de compra ajusta lo recibido y el libro de movimientos
+ * deja la diferencia (ajuste de entrada o de salida) con el motivo. Va dentro de la transacción
+ * del llamador y con el rollo ya bloqueado. @returns { antesCm, ahoraCm } (números)
+ */
+export async function corregirLargoMedido({ rollo, cm, motivo, actor, transaction }) {
+    if (!transaction) throw new Error('corregirLargoMedido: va dentro de una transacción');
+    if (!estaMedido(rollo) || !rollo.idCapa) throw errorPublico(`${rollo.codigoRollo} no está medido: se le escribe el largo.`, 409);
+    const capa = await InsumoCapa.findByPk(rollo.idCapa, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!capa) throw errorPublico('Ese rollo no tiene su capa: recarga la página.', 409);
+    const antes = dec(capa.cantidadInicial);
+    if (!dec(capa.cantidadDisponible).eq(antes)) {
+        throw errorPublico(`${rollo.codigoRollo} ya tiene tela usada, reservada o dada de baja: su largo ya no se corrige.`, 409);
+    }
+    const nuevo = dec(cm);
+    if (nuevo.eq(antes)) throw errorPublico(`${rollo.codigoRollo} ya mide ${nuevo.div(100).toString()} m.`, 422);
+    const costoUnitario = dec(rollo.costoRollo).div(nuevo);
+    await capa.update({
+        cantidadInicial: a4(nuevo), cantidadDisponible: a4(nuevo),
+        costoUnitario: a4(costoUnitario), ivaUnitario: a4(dec(rollo.ivaRollo || 0).div(nuevo))
+    }, { transaction });
+    const [filas] = await InsumoRollo.update({ metrajeInicialCm: a4(nuevo), metrajeActualCm: a4(nuevo) },
+        { where: { idRollo: rollo.idRollo, estado: 'tendido' }, transaction });
+    if (!filas) throw errorPublico('El rollo cambió mientras tanto. Intenta de nuevo.', 409);
+    if (rollo.idDetalleOrdenCompra) {
+        await DetallesOrdenCompra.increment({ cantidadConsumoRecibida: a4(nuevo.minus(antes)) },
+            { where: { idDetalleOrdenCompra: rollo.idDetalleOrdenCompra }, transaction });
+    }
+    await InsumoMovimiento.create({
+        idCapa: capa.idCapa, idMaterial: capa.idMaterial, tipo: nuevo.gt(antes) ? 'ajuste_entrada' : 'ajuste_salida',
+        cantidad: a4(nuevo.minus(antes).abs()), costoUnitario: a4(costoUnitario), idDetalleOrdenCompra: rollo.idDetalleOrdenCompra,
+        motivo: `${rollo.codigoRollo}: largo corregido de ${antes.div(100).toString()} a ${nuevo.div(100).toString()} m (${motivo})`.slice(0, 300),
+        ...columnasActor(actor)
+    }, { transaction });
+    await constancia(rollo, { accion: 'medido', desde: rollo.estado, hacia: rollo.estado, cantidadCm: nuevo,
+        motivo: `Largo corregido de ${antes.div(100).toString()} m a ${nuevo.div(100).toString()} m: ${motivo}`.slice(0, 300) }, actor, transaction);
+    return { antesCm: antes.toNumber(), ahoraCm: nuevo.toNumber() };
+}
+
+/**
  * Lee los metrajes de los rollos que llegan (en METROS, como los trae la etiqueta del rollo)
  * y los devuelve en cm. null si alguno no sirve.
  */
@@ -277,12 +318,19 @@ export const leerMotivoRollo = (crudo) => {
  * "Devolver rollo"; lo mismo valida el navegador). Body: { rollos: ['R-1', …], motivo }.
  * `que` completa el mensaje del motivo. Devuelve { datos: { codigos, motivo } } o { error }.
  */
-export function validarRollosConMotivo(body = {}, que = 'se finaliza el reposo') {
+/** La lista de códigos de rollo de un body (`rollos: ['R-1', …]`): { codigos } o { error }. */
+export function leerCodigosRollos(body = {}) {
     const lista = Array.isArray(body.rollos) ? body.rollos : [];
     if (!lista.length) return { error: 'Elige al menos un rollo.' };
     if (lista.length > ROLLOS_POR_LINEA_MAX) return { error: `Máximo ${ROLLOS_POR_LINEA_MAX} rollos a la vez.` };
     const codigos = [...new Set(lista.map(c => String(c ?? '').trim().slice(0, 20)))];
     if (codigos.length !== lista.length || codigos.some(c => !/^R-\d+$/.test(c))) return { error: 'Uno de los rollos no es válido: recarga la página.' };
+    return { codigos };
+}
+
+export function validarRollosConMotivo(body = {}, que = 'se finaliza el reposo') {
+    const { codigos, error } = leerCodigosRollos(body);
+    if (error) return { error };
     const motivo = leerMotivoRollo(body.motivo);
     if (!motivo) return { error: `Explica por qué ${que} (entre ${MOTIVO_ROLLO_MIN} y ${MOTIVO_ROLLO_MAX} caracteres).` };
     return { datos: { codigos, motivo } };
@@ -309,7 +357,8 @@ export async function deshacerTendido({ idRollo, motivo, actor, transaction }) {
     const [rollo] = await bloquear({ idRollo }, transaction);
     if (!rollo) throw errorPublico('Ese rollo no existe.', 404);
     if (rollo.estado !== 'tendido') throw errorPublico(`${rollo.codigoRollo} no está tendido: recarga la página.`, 409);
-    await rollo.update({ estado: 'sin_tender', tendidoEn: null, listoDesde: null, listoProgramado: null, idMesa: null }, { transaction });
+    // Ya no reposa: si estaba apartado para un corte, se suelta.
+    await rollo.update({ estado: 'sin_tender', tendidoEn: null, listoDesde: null, listoProgramado: null, idMesa: null, idOrdenCorteSeparado: null, separadoEn: null }, { transaction });
     await constancia(rollo, { accion: 'tendido_deshecho', desde: 'tendido', hacia: 'sin_tender', motivo }, actor, transaction);
     return rollo;
 }
@@ -322,7 +371,7 @@ const ANCHO_MAX_M = 4;
 export const LOTE_RE = /^LOT-\d{4}-\d{3,}$/;
 
 /** Ancho escrito en metros ("1,50" o "1.5") → cm como Decimal, o null si no sirve. */
-const anchoDesdeMetros = (crudo) => {
+export const anchoDesdeMetros = (crudo) => {
     let texto = String(crudo ?? '').trim();
     if (/^\d+,\d+$/.test(texto)) texto = texto.replace(',', '.');
     if (!/^\d(\.\d{1,2})?$/.test(texto)) return null;
@@ -421,6 +470,16 @@ export async function devolverRollosEnBodega({ lote, codigos, motivo, actor, tra
     filas.sort((x, y) => codigos.indexOf(x.codigoRollo) - codigos.indexOf(y.codigoRollo));
     const fuera = filas.filter(r => !['sin_tender', 'tendido'].includes(r.estado));
     if (fuera.length) throw errorPublico(`${fuera.map(r => r.codigoRollo).join(', ')} ya no está en bodega: recarga la página.`, 409);
+    // Un rollo que ya es de una orden de corte (su largo y sus capas ya se pusieron) no se
+    // devuelve (decidido con el dueño el 2026-12-12): queda listo para cortar en esa orden.
+    const enCorte = await OrdenCorteRollo.findAll({
+        where: { idRollo: filas.map(r => r.idRollo) }, transaction,
+        include: [{ model: OrdenCorte, as: 'ordenCorte', attributes: ['numeroCorte'], where: { estado: ['borrador', 'cortada'] } }]
+    });
+    if (enCorte.length) {
+        const r = filas.find(x => x.idRollo === enCorte[0].idRollo);
+        throw errorPublico(`${r.codigoRollo} ya está en la orden de corte ${enCorte[0].ordenCorte.numeroCorte}: no se puede devolver.`, 409);
+    }
 
     const devueltos = [];
     for (const r of filas) {
@@ -430,7 +489,7 @@ export async function devolverRollosEnBodega({ lote, codigos, motivo, actor, tra
             await registrarSalidaAjuste({ idMaterial: r.idMaterial, idCapa: r.idCapa, cantidad: queda, motivo: `${r.codigoRollo}: devuelto al proveedor · ${motivo}`, actor, transaction });
         }
         const [n] = await InsumoRollo.update(
-            { estado: 'devuelto', tendidoEn: null, listoDesde: null, listoProgramado: null, idMesa: null, ...(medido ? { metrajeActualCm: a4(0) } : {}) },
+            { estado: 'devuelto', tendidoEn: null, listoDesde: null, listoProgramado: null, idMesa: null, idOrdenCorteSeparado: null, separadoEn: null, ...(medido ? { metrajeActualCm: a4(0) } : {}) },
             { where: { idRollo: r.idRollo, estado: r.estado }, transaction });
         if (!n) throw errorPublico('Un rollo cambió mientras tanto. Intenta de nuevo.', 409);
         // La línea de compra ya no lo cuenta como recibido (ni sus cm, si se midió).
@@ -475,8 +534,9 @@ export async function salidaDeRollo({ idMaterial, idRollo, cantidad, motivo, act
 // ── Lectura ──────────────────────────────────────────────────────────────────────────────
 
 /** Los rollos en bodega de un material (sin agotados), para el perfil y el ajuste. */
-export async function rollosEnBodega(idMaterial, ahora = new Date()) {
+export async function rollosEnBodega(idMaterial, ahora = new Date(), transaction = null) {
     const rollos = await InsumoRollo.findAll({
+        transaction,   // con la del llamador ve lo que ella acaba de escribir (un rollo recién medido)
         where: { idMaterial, estado: { [Op.ne]: 'agotado' } },
         include: [{ model: Atributos, as: 'color', attributes: ['idAtributo', 'valor', 'codigo1'] }],
         order: [['createdAt', 'ASC'], ['codigoRollo', 'ASC']]
@@ -497,6 +557,8 @@ export async function rollosEnBodega(idMaterial, ahora = new Date()) {
         estado: estadoVisible(r, ahora),
         tendidoEn: r.tendidoEn,
         listoDesde: r.listoDesde,
+        // Apartado para un corte sin tela (helpers/ordenesCorte.js): las demás órdenes no lo ven.
+        separadoPara: r.idOrdenCorteSeparado,
         entro: r.createdAt
     }));
 }

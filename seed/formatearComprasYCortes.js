@@ -14,8 +14,16 @@
  *     · Consecutivos: orden de compra, corte, producción, rollo y lote vuelven a 0
  *
  *   SE CONSERVA
- *     · MATERIAL (el catálogo de insumos), colores, proveedores, fichas de confección
+ *     · MATERIAL (el catálogo de insumos), MESAS_CORTE, colores, proveedores, fichas de confección
  *     · Productos terminados y su stock, facturas, cajas y bancos
+ *     · Los archivos en R2 (trazos DXF, documentos): solo se borran las filas
+ *
+ *   ANTES DE BORRAR (2026-12-12)
+ *     · Una ficha base que nació en un corte no guarda su DXF: se recorta del trazo de ese
+ *       corte al pedirlo (dxfDeFichaDeCorte). Borrar el corte la dejaba sin patrón —le pasó a
+ *       cuatro fichas en la corrida del 2026-12-07—, así que primero se guarda su DXF en el
+ *       bucket privado (guardarDxfDeFichaDeCorte). Si alguna no se puede guardar, no se borra
+ *       nada.
  *
  * Cuatro de estas tablas son append-only por triggers. Para vaciarlas el script guarda la
  * definición exacta de esos triggers, los quita, borra y los vuelve a crear en el
@@ -35,6 +43,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { QueryTypes } from 'sequelize';
 import db from '../config/bd.js';
+import { guardarDxfDeFichaDeCorte } from '../helpers/ordenesCorte.js';
 
 dotenv.config();
 
@@ -49,13 +58,16 @@ const TABLAS = [
     'ORDENES_PRODUCCION_CANTIDADES',
     'ORDENES_PRODUCCION_ESTADOS',
     'ORDENES_PRODUCCION',
+    'ORDENES_CORTE_ROLLOS_PIEZAS',   // piezas que salieron de cada rollo (2026-12-15)
     'ORDENES_CORTE_ROLLOS',
+    // Los rollos antes que los cortes: INSUMOS_ROLLOS.idOrdenCorteSeparado apunta a
+    // ORDENES_CORTE (rollos separados para un corte sin tela, 2026-12-11).
+    'INSUMOS_ROLLOS_ESTADOS',
+    'INSUMOS_ROLLOS',
     'ORDENES_CORTE_PIEZAS',
     'ORDENES_CORTE_REFERENCIAS',
     'ORDENES_CORTE_ESTADOS',
     'ORDENES_CORTE',
-    'INSUMOS_ROLLOS_ESTADOS',
-    'INSUMOS_ROLLOS',
     'INSUMOS_MOVIMIENTOS',
     'INSUMOS_CAPAS',
     'MATERIAL_PRESENTACIONES',
@@ -71,6 +83,13 @@ const TABLAS = [
 const DOCUMENTOS = `FROM DOCUMENTACION WHERE pertenece = 'orden_compra'`;
 
 const SECUENCIAS = ['orden_compra_insumo', 'orden_corte', 'orden_produccion', 'rollo_tela', 'lote_tela'];
+
+// Las fichas base nacidas en un corte cuyo DXF todavía sale del trazo (objectKey en NULL).
+const FICHAS_DEL_CORTE = `
+    SELECT DISTINCT r.idFicha, r.estilo FROM ORDENES_CORTE_REFERENCIAS r
+    JOIN FICHAS_CONFECCION f ON f.idFicha = r.idFicha
+    JOIN FICHAS_CONFECCION_DXF d ON d.idArchivoDxf = f.idDxf
+    WHERE r.fichaCreadaEnCorte = 1 AND d.objectKey IS NULL`;
 
 const linea = (etiqueta, n) => console.log(`   ${String(etiqueta).padEnd(40)} ${String(n).padStart(8)}`);
 
@@ -90,6 +109,10 @@ async function informar(tablas) {
     }
     const [{ n }] = await db.query(`SELECT COUNT(*) AS n ${DOCUMENTOS}`, { type: QueryTypes.SELECT });
     linea("DOCUMENTACION 'orden_compra'", n);
+
+    const fichas = await db.query(FICHAS_DEL_CORTE, { type: QueryTypes.SELECT });
+    console.log(`\n  Fichas nacidas en un corte cuyo DXF se guarda antes de borrar: ${fichas.length}`);
+    fichas.forEach(f => console.log(`     · ${f.estilo}`));
 
     const secuencias = await db.query(`SELECT nombre, valor FROM SECUENCIAS WHERE nombre IN (:s)`,
         { replacements: { s: SECUENCIAS }, type: QueryTypes.SELECT });
@@ -189,6 +212,14 @@ const run = async () => {
         if (!tiene('--sin-respaldo')) {
             const archivo = await respaldar(tablas);
             console.log(`  Respaldo: ${archivo}`);
+        }
+
+        // Antes de borrar los cortes: el DXF de las fichas que nacieron en ellos.
+        const fichas = await db.query(FICHAS_DEL_CORTE, { type: QueryTypes.SELECT });
+        for (const f of fichas) {
+            const key = await guardarDxfDeFichaDeCorte(f.idFicha);
+            if (!key) throw new Error(`No se pudo guardar el DXF de la ficha ${f.estilo}: no se borró nada.`);
+            console.log(`  DXF guardado: ${f.estilo} → ${key}`);
         }
 
         await borrar(tablas);

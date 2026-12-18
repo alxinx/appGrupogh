@@ -2,6 +2,7 @@ import { escaparHtml as esc } from './escaparHtml.js';
 import { initFechaInput } from './fechaInput.js';
 import { opcionesConfirmacion, cabeceraConfirmacion } from './modalConfirmacion.js';
 import { crearModalFichaCorte } from './fichaCorteModal.js';
+import { crearSelectorRollos, chipColor as chip } from './selectorRollosCorte.js';
 import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferencia } from '../../helpers/trazo.js';
 
 // Nuevo corte desde el trazo (views/administrador/produccion/ordenCorteNueva.pug). El
@@ -17,15 +18,12 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
     const num = (n, d = 2) => Number(n).toLocaleString('es-CO', { maximumFractionDigits: d });
     const metros = (cm) => `${num(cm / 100)} m`;
     const tallaVisible = (t) => (t === 'UNICA' ? 'Única' : t);
-    const chip = (hex, nombre) => `<span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-full border border-slate-300 flex-shrink-0" style="background:${esc(hex || '#e2e8f0')}"></span>${esc(nombre || 'Sin color')}</span>`;
 
     const estado = {
         archivo: null,
         analisis: null,
         espejos: {},          // 'estilo|pieza' → true/false
-        refs: {},             // estilo → { modo, idFicha, faltanPiezas, piezasSueltas, ficha: datos del modal "Crear la ficha" (fichaCorteModal.js) }
-        rollos: new Map(),    // idRollo → capas
-        metros: new Map()     // idRollo → metros escritos de un rollo sin medir (se mide al crear el corte)
+        refs: {}              // estilo → { modo, idFicha, faltanPiezas, piezasSueltas, ficha: datos del modal "Crear la ficha" (fichaCorteModal.js) }
     };
     const calendario = initFechaInput($('fecha-requerida'), { minDate: raiz.dataset.hoy || 'today', onChange: () => pintarBoton() });
 
@@ -62,7 +60,7 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
             const r = await fetch('/admin/procesos/cortes/analizar', { method: 'POST', body: datos });
             const d = await r.json().catch(() => ({}));
             if (!r.ok || !d.success) throw new Error(d.mensaje || 'No se pudo leer el trazo.');
-            Object.assign(estado, { archivo, analisis: d.analisis, espejos: {}, refs: {}, rollos: new Map(), metros: new Map(), escaneo: null });
+            Object.assign(estado, { archivo, analisis: d.analisis, espejos: {}, refs: {} });
             pintarTodo();
         } catch (err) {
             mostrarErrorTrazo(mensajeDe(err, 'No se pudo leer el trazo.'));
@@ -313,240 +311,35 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
     }
 
     // ── 3. Rollos y capas ────────────────────────────────────────────────────────────────
-    // Un rollo sin medir (tela pedida por rollo) pide sus metros acá: de ellos salen las capas
-    // que le caben, y el servidor lo mide al crear el corte (helpers/ordenesCorte.js).
-    const metrosLeidos = (r) => {
-        const m = Number(window.leerDecimal(estado.metros.get(r.idRollo) || ''));
-        return m > 0 ? m : null;
-    };
-    const capasMaxDe = (r) => {
-        if (!r.sinMedir) return r.capasMax;
-        const m = metrosLeidos(r);
-        return m === null ? null : Math.floor(m * 100 / estado.analisis.trazo.largoCm);
-    };
-    const textoCaben = (r) => {
-        const max = capasMaxDe(r);
-        return max === null ? '—' : max < 1 ? '<span class="text-rose-600 text-xs font-semibold">No le cabe una capa</span>' : String(max);
-    };
-    // El ancho medido al tender, contra el del trazo (2026-12-02): más angosto no se usa; sin
-    // medir se puede usar, con su nota. El servidor revisa lo mismo (anchoMasAngosto).
-    const notaAncho = (r) => (r.anchoCm === null || r.anchoCm === undefined
-        ? '<span class="block text-[11px] text-slate-400">Ancho sin medir</span>'
-        : `<span class="block text-[11px] ${r.anchoCorto ? 'text-rose-600 font-semibold' : 'text-slate-500'}">Ancho ${metros(r.anchoCm)}</span>`);
-    const celdaTiene = (r, elegido) => (r.sinMedir
-        ? `<span class="inline-flex flex-col items-end gap-0.5">
-               <span class="relative">
-                   <input type="text" inputmode="decimal" autocomplete="off" data-metros value="${esc(estado.metros.get(r.idRollo) || '')}" ${elegido ? '' : 'disabled'}
-                       class="field-text !w-28 text-right tabular-nums pr-7" placeholder="Medir" aria-label="Metros que mide ${esc(r.codigo)}">
-                   <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-400">m</span>
-               </span>
-               <span class="text-[11px] text-amber-600 font-semibold">Sin medir${r.pesoKg ? ` · ${num(r.pesoKg, 3)} kg` : ''}</span>
-               ${notaAncho(r)}
-           </span>`
-        : `${metros(r.metrajeCm)}${notaAncho(r)}`);
-
-    // Los tendidos que todavía reposan: no se eligen; se ve cuánto les falta y a qué hora
-    // quedan listos. Se refresca solo cada minuto (repintarReposo), sin tocar la tabla.
-    const faltaPara = (iso) => {
-        const min = Math.max(0, Math.ceil((new Date(iso) - Date.now()) / 60000));
-        const h = Math.floor(min / 60);
-        return h ? `${h} h ${String(min % 60).padStart(2, '0')} min` : `${min} min`;
-    };
-    const listaReposo = () => {
-        const lista = estado.analisis?.enReposo || [];
-        if (!lista.length) return '';
-        return `
-            <div class="mt-5">
-                <p class="text-xs font-bold uppercase tracking-wide text-slate-500 mb-2 flex items-center gap-1.5"><i class="fi fi-rr-hourglass-end" aria-hidden="true"></i> En reposo · todavía no se pueden cortar</p>
-                <ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                    ${lista.map(r => `
-                        <li class="rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2 flex items-center justify-between gap-3">
-                            <span class="flex items-center gap-2 min-w-0"><b class="font-mono text-slate-800">${esc(r.codigo)}</b> <span class="text-slate-600 truncate">${chip(r.colorHex, r.color)}</span></span>
-                            <span class="text-right flex-shrink-0">
-                                <span class="block text-sm font-bold text-amber-700 tabular-nums">Falta ${faltaPara(r.listoDesde)}</span>
-                                <span class="block text-[11px] text-slate-500">Listo ${new Date(r.listoDesde).toLocaleString('es-CO', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span>
-                            </span>
-                        </li>`).join('')}
-                </ul>
-            </div>`;
-    };
-    const repintarReposo = () => { const c = $('rollos-en-reposo'); if (c) c.innerHTML = listaReposo(); };
-    setInterval(repintarReposo, 60000);
-
-    function pintarRollos() {
-        const cont = $('paso-rollos');
-        cont.classList.remove('hidden');
-        const { rollos, tela, trazo, rollosEnReposo } = estado.analisis;
-        const filas = rollos.map(r => {
-            const elegido = estado.rollos.has(r.idRollo);
-            const capas = estado.rollos.get(r.idRollo);
-            const sinColor = !r.idAtributoColor;
-            const sinTela = !sinColor && !r.sinMedir && r.capasMax < 1;
-            const motivo = sinColor ? 'Sin color' : r.anchoCorto ? 'Más angosto que el trazo' : sinTela ? 'No le cabe una capa' : '';
-            const invalido = elegido && !capasValidas(r, capas);
-            return `
-                <tr class="border-b border-slate-100 last:border-0 ${elegido ? 'bg-gh-primarySoft/30' : ''} ${motivo ? 'text-slate-400' : ''}" data-rollo="${esc(r.idRollo)}" data-codigo="${esc(r.codigo)}">
-                    <td class="py-2.5 pr-3 pl-2"><input type="checkbox" data-elegir ${elegido ? 'checked' : ''} ${motivo ? 'disabled' : ''} aria-label="Usar ${esc(r.codigo)}" class="accent-[#E24C95] w-4 h-4"></td>
-                    <td class="py-2.5 pr-3 font-bold ${motivo ? '' : 'text-slate-800'}">${esc(r.codigo)}</td>
-                    <td class="py-2.5 pr-3 text-slate-600">${chip(r.colorHex, r.color)}</td>
-                    <td class="py-2.5 pr-3 text-right tabular-nums">${celdaTiene(r, elegido)}</td>
-                    <td class="py-2.5 pr-3 text-right tabular-nums text-slate-500" data-caben>${motivo ? `<span class="text-rose-600 text-xs font-semibold">${motivo}</span>` : textoCaben(r)}</td>
-                    <td class="py-2.5 text-right pr-2">
-                        <input type="number" inputmode="numeric" min="1" max="${capasMaxDe(r) ?? ''}" step="1" data-capas value="${elegido && Number.isFinite(capas) ? capas : ''}" ${elegido ? '' : 'disabled'}
-                            ${invalido ? 'aria-invalid="true"' : ''} aria-describedby="capas-ayuda-${esc(r.idRollo)}"
-                            class="field-text !w-24 text-right tabular-nums ${invalido ? '!border-rose-400 !ring-rose-200' : ''}" aria-label="Capas de ${esc(r.codigo)}">
-                        <span id="capas-ayuda-${esc(r.idRollo)}" data-capas-ayuda class="block text-[11px] text-rose-600 mt-0.5 ${invalido ? '' : 'hidden'}">${ayudaCapas(r)}</span>
-                    </td>
-                </tr>`;
-        }).join('');
-        cont.innerHTML = `
-            <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
-                <div>
-                    <h2 class="text-base font-bold text-slate-800 mb-1 flex items-center gap-2">
-                        <span class="w-6 h-6 rounded-full bg-gh-primarySoft text-gh-primaryHover text-xs font-black flex items-center justify-center">3</span>
-                        Rollos y capas
-                    </h2>
-                    <p class="text-xs text-slate-500">Rollos de ${esc(tela.nombre)} listos para cortar. Cada capa gasta ${metros(trazo.largoCm)}; las prendas salen del color del rollo.</p>
-                </div>
-                ${rollos.length ? `
-                <div class="flex flex-col gap-1 w-full sm:w-auto">
-                    <label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
-                        <i class="fi fi-rr-barcode-read" aria-hidden="true"></i>
-                        <input id="escanear-rollo" class="field-text w-full sm:!w-56 text-sm" placeholder="Escanea la etiqueta del rollo" autocomplete="off" maxlength="40" aria-describedby="escaneo-estado">
-                    </label>
-                    <p id="escaneo-estado" class="text-[11px] font-semibold min-h-4 sm:text-right ${esc(estado.escaneo?.clase || '')}" role="status">${esc(estado.escaneo?.texto || '')}</p>
-                </div>` : ''}
-            </div>
-            ${rollos.length ? `
-                <div class="overflow-x-auto">
-                    <table class="w-full text-sm">
-                        <thead><tr class="text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-200">
-                            <th class="py-2 pr-3"></th><th class="py-2 pr-3">Rollo</th><th class="py-2 pr-3">Color</th><th class="py-2 pr-3 text-right">Tiene</th><th class="py-2 pr-3 text-right">Caben</th><th class="py-2 text-right">Capas</th>
-                        </tr></thead>
-                        <tbody>${filas}</tbody>
-                    </table>
-                </div>
-                <div id="totales-rollos" class="mt-4"></div>`
-            : `<div class="rounded-xl bg-amber-50 border border-amber-100 px-4 py-6 text-center">
-                    <p class="text-sm font-semibold text-amber-800">No hay rollos de ${esc(tela.nombre)} listos para cortar.</p>
-                    <p class="text-xs text-amber-700 mt-1">${rollosEnReposo ? `${rollosEnReposo} rollo(s) siguen en reposo o sin tender.` : 'No hay rollos en bodega.'} <a class="font-bold underline" href="/admin/insumos/${encodeURIComponent(tela.idMaterial)}">Ir a la tela</a></p>
-               </div>`}
-            <div id="rollos-en-reposo">${listaReposo()}</div>`;
-        pintarTotales();
-        $('escanear-rollo')?.addEventListener('keydown', (e) => {
-            if (e.key !== 'Enter') return;
-            e.preventDefault();
-            const codigo = e.target.value.trim().toUpperCase();
-            e.target.value = '';
-            if (!codigo) return;
-            const rollo = rollos.find(r => r.codigo.toUpperCase() === codigo);
-            const aviso = (texto, clase) => { estado.escaneo = { texto, clase }; };
-            if (!rollo) aviso(`${codigo} no está entre los rollos listos para cortar de esta tela.`, 'text-rose-600');
-            else if (!rollo.idAtributoColor) aviso(`${rollo.codigo} no tiene color: no se puede usar.`, 'text-rose-600');
-            else if (rollo.anchoCorto) aviso(`${rollo.codigo} es más angosto que el trazo: no se puede usar.`, 'text-rose-600');
-            else if (!rollo.sinMedir && rollo.capasMax < 1) aviso(`A ${rollo.codigo} no le cabe ni una capa del trazo.`, 'text-rose-600');
-            else if (estado.rollos.has(rollo.idRollo)) aviso(`${rollo.codigo} ya estaba en el tendido.`, 'text-slate-500');
-            else if (rollo.sinMedir) {
-                estado.rollos.set(rollo.idRollo, capasMaxDe(rollo));
-                aviso(`${rollo.codigo} agregado: escribe los metros que mide.`, 'text-amber-600');
-            } else {
-                estado.rollos.set(rollo.idRollo, rollo.capasMax);
-                aviso(`${rollo.codigo} agregado con ${rollo.capasMax} capa(s).`, 'text-emerald-700');
-            }
-            pintarRollos();
-            refrescar(false);
-            const porMedir = rollo?.sinMedir && estado.rollos.has(rollo.idRollo)
-                ? document.querySelector(`[data-rollo="${CSS.escape(rollo.idRollo)}"] [data-metros]`) : null;
-            (porMedir && !porMedir.value ? porMedir : $('escanear-rollo')).focus();
-        });
-    }
-
-    $('paso-rollos').addEventListener('change', (e) => {
-        const fila = e.target.closest('[data-rollo]');
-        if (!fila) return;
-        const rollo = estado.analisis.rollos.find(r => r.idRollo === fila.dataset.rollo);
-        if (e.target.matches('[data-elegir]')) {
-            if (e.target.checked) estado.rollos.set(rollo.idRollo, capasMaxDe(rollo));
-            else estado.rollos.delete(rollo.idRollo);
-            pintarRollos();
-            refrescar(false);
-        }
+    // La tabla es la misma del detalle de un corte guardado sin tela (selectorRollosCorte.js).
+    const selector = crearSelectorRollos({
+        contenedor: $('paso-rollos'),
+        capasMax: CAPAS_MAX,
+        titulo: `<h2 class="text-base font-bold text-slate-800 mb-1 flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-gh-primarySoft text-gh-primaryHover text-xs font-black flex items-center justify-center">3</span>
+                    Rollos y capas
+                 </h2>`,
+        alCambiar: () => refrescar(false),
+        separarAlCrear: true   // los en reposo se apartan al guardar el borrador (2026-12-16)
     });
-    // Las capas se escriben: solo se actualizan los totales, sin volver a pintar la tabla. El
-    // valor se guarda tal cual (aunque esté mal) para marcarlo: corregirlo en silencio
-    // escondería un error de digitación. Mismo rango que valida el servidor (validarCorte).
-    $('paso-rollos').addEventListener('input', (e) => {
-        if (!e.target.matches('[data-capas], [data-metros]')) return;
-        const fila = e.target.closest('[data-rollo]');
-        const rollo = estado.analisis.rollos.find(r => r.idRollo === fila.dataset.rollo);
-        const inpCapas = fila.querySelector('[data-capas]');
-        if (e.target.matches('[data-metros]')) {
-            // Al escribir los metros cambia lo que le cabe; si las capas estaban vacías o
-            // pasaban del nuevo máximo, se proponen todas las que caben.
-            const antes = estado.rollos.get(rollo.idRollo);
-            estado.metros.set(rollo.idRollo, e.target.value);
-            const max = capasMaxDe(rollo);
-            fila.querySelector('[data-caben]').innerHTML = textoCaben(rollo);
-            inpCapas.max = max ?? '';
-            if (max >= 1 && (!Number.isInteger(antes) || antes > max)) inpCapas.value = String(max);
-            fila.querySelector('[data-capas-ayuda]').textContent = ayudaCapas(rollo);
-        }
-        const n = inpCapas.value === '' ? null : Number(inpCapas.value);
-        estado.rollos.set(rollo.idRollo, n);
-        const invalido = !capasValidas(rollo, n);
-        inpCapas.toggleAttribute('aria-invalid', invalido);
-        inpCapas.classList.toggle('!border-rose-400', invalido);
-        inpCapas.classList.toggle('!ring-rose-200', invalido);
-        fila.querySelector('[data-capas-ayuda]').classList.toggle('hidden', !invalido);
-        pintarTotales();
-        pintarResultado();
-        pintarBoton();
-    });
-
-    /** Capas que el servidor acepta para ese rollo: entero de 1 a lo que le cabe. */
-    function capasValidas(rollo, capas) {
-        const max = capasMaxDe(rollo);
-        return max !== null && Number.isInteger(capas) && capas >= 1 && capas <= Math.min(max, CAPAS_MAX);
-    }
-    function ayudaCapas(rollo) {
-        const max = capasMaxDe(rollo);
-        return max === null ? 'Escribe primero los metros del rollo' : `Entre 1 y ${max}`;
-    }
-
-    const rollosElegidos = () => estado.analisis.rollos
-        .filter(r => estado.rollos.has(r.idRollo) && capasValidas(r, estado.rollos.get(r.idRollo)))
-        .map(r => ({ ...r, capas: estado.rollos.get(r.idRollo) }));
-    const rollosConCapasMal = () => estado.analisis.rollos
-        .filter(r => estado.rollos.has(r.idRollo) && !capasValidas(r, estado.rollos.get(r.idRollo)));
-
-    function capasPorColor() {
-        const colores = new Map();
-        for (const r of rollosElegidos()) {
-            if (!colores.has(r.idAtributoColor)) colores.set(r.idAtributoColor, { idAtributoColor: r.idAtributoColor, nombre: r.color, hex: r.colorHex, capas: 0 });
-            colores.get(r.idAtributoColor).capas += r.capas;
-        }
-        return [...colores.values()];
-    }
-
-    function pintarTotales() {
-        const cont = $('totales-rollos');
-        if (!cont) return;
-        const elegidos = rollosElegidos();
-        const capas = elegidos.reduce((s, r) => s + r.capas, 0);
-        cont.innerHTML = capas
-            ? `<div class="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl bg-slate-50 border border-slate-100 px-4 py-3 text-sm">
-                    <span><span class="text-slate-500">Capas:</span> <b class="tabular-nums">${capas}</b></span>
-                    <span><span class="text-slate-500">Tela:</span> <b class="tabular-nums">${metros(capas * estado.analisis.trazo.largoCm)}</b></span>
-                    ${capasPorColor().map(c => `<span>${chip(c.hex, c.nombre)} <b class="tabular-nums">${c.capas}</b></span>`).join('')}
-               </div>`
-            : '<p class="text-xs text-slate-400">Elige los rollos que se tienden en este corte.</p>';
-    }
+    const capasPorColor = () => selector.capasPorColor();
+    // Sin rollos elegidos (2026-12-11; desde el 2026-12-16 también con tela lista): el corte se
+    // guarda en borrador sin rollos y se le eligen en su detalle cuando lleguen o terminen de
+    // reposar. El servidor lo revalida.
+    const sinTela = () => Boolean(estado.analisis) && (!selector.hayTela() || !selector.elegidos().length);
 
     // ── 4. Resultado ─────────────────────────────────────────────────────────────────────
     function pintarResultado() {
         $('paso-resultado').classList.remove('hidden');
         const colores = capasPorColor();
         const filas = calcular().filter(c => !c.resultado.excluida && c.resultado.prendasPorCapa > 0);
+        if (sinTela()) {
+            $('tabla-resultado').innerHTML = `<div class="rounded-xl bg-amber-50 border border-amber-100 px-4 py-3 text-sm text-amber-800">
+                <p class="font-semibold">${selector.hayTela() ? 'No elegiste rollos para este corte.' : 'Todavía no hay tela para este corte.'}</p>
+                <p class="text-xs text-amber-700 mt-1">${selector.hayTela() ? 'Elige los rollos listos de arriba o guárdalo como borrador' : 'Guárdalo como borrador'}: cuando lleguen o terminen de reposar los rollos de ${esc(estado.analisis.tela.nombre)}, los eliges en el detalle del corte y ahí ves cuántas prendas salen.</p>
+            </div>`;
+            return;
+        }
         if (!filas.length || !colores.length) {
             $('tabla-resultado').innerHTML = '<p class="text-sm text-slate-400">Cuando respondas las referencias y elijas los rollos, aquí verás cuántas prendas salen.</p>';
             return;
@@ -592,11 +385,11 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
             if (!c.resultado.excluida) seCorta = true;
         }
         if (!seCorta) return 'Todas las referencias quedaron fuera del corte.';
-        const mal = rollosConCapasMal();
-        const sinMetros = mal.filter(r => r.sinMedir && metrosLeidos(r) === null);
-        if (sinMetros.length) return `Escribe los metros que mide ${sinMetros.map(r => r.codigo).join(', ')}: entró sin medir.`;
-        if (mal.length) return `Revisa las capas de ${mal.map(r => r.codigo).join(', ')}: entre 1 y lo que le cabe a cada rollo.`;
-        if (!rollosElegidos().length) return 'Elige al menos un rollo y sus capas.';
+        if (selector.separados().length && selector.elegidos().length) return 'Un corte con rollos elegidos no separa rollos en reposo: quita unos u otros.';
+        if (!sinTela()) {
+            const faltaRollos = selector.pendiente();
+            if (faltaRollos) return faltaRollos;
+        }
         const fecha = $('fecha-requerida').value;
         if (!fecha) return 'Elige para cuándo se necesitan las prendas.';
         if (fecha < (raiz.dataset.hoy || '')) return 'La fecha no puede ser anterior a hoy.';
@@ -606,6 +399,10 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
 
     function pintarBoton() {
         const falta = pendiente();
+        // Sin tela el botón guarda el borrador sin rollos; con tela, crea la orden como siempre.
+        $('btn-crear-corte').innerHTML = sinTela()
+            ? '<i class="fi fi-rr-disk" aria-hidden="true"></i> Guardar borrador'
+            : '<i class="fi fi-rr-scissors" aria-hidden="true"></i> Crear orden de corte';
         $('btn-crear-corte').disabled = Boolean(falta);
         $('btn-crear-corte').title = falta || '';
         $('falta-corte').textContent = falta && estado.analisis ? falta : '';
@@ -627,7 +424,7 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
     function pintarTodo() {
         pintarResumen();
         pintarReferencias();
-        pintarRollos();
+        selector.cargar(estado.analisis);
         pintarResultado();
         pintarBoton();
     }
@@ -654,7 +451,7 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
             notas: $('notas-corte').value,
             espejos: estado.espejos,
             referencias,
-            rollos: rollosElegidos().map(r => ({ idRollo: r.idRollo, capas: r.capas, ...(r.sinMedir && { metros: window.leerDecimal(estado.metros.get(r.idRollo) || '') }) }))
+            ...(sinTela() ? { sinTela: true, rollos: [], separar: selector.separados() } : { rollos: selector.paraServidor() })
         };
     };
 
@@ -663,18 +460,28 @@ import { aplicarEspejos, referenciasDeTrazo, recetaConEspejos, resultadoReferenc
         if (falta) return;
         const calculos = calcular();
         const nuevas = calculos.filter(c => !c.ref.ficha && c.r.modo !== 'vincular');
-        const elegidos = rollosElegidos();
+        const borrador = sinTela();
+        const elegidos = borrador ? [] : selector.elegidos();
         const capas = elegidos.reduce((s, r) => s + r.capas, 0);
         const contexto = [
-            `${capas} capa(s) de ${metros(estado.analisis.trazo.largoCm)} en ${elegidos.length} rollo(s): ${metros(capas * estado.analisis.trazo.largoCm)} de ${esc(estado.analisis.tela.nombre)}.`,
+            borrador
+                ? (selector.hayTela()
+                    ? `No elegiste rollos de ${esc(estado.analisis.tela.nombre)}: el corte se guarda sin tela.`
+                    : `Todavía no hay rollos de ${esc(estado.analisis.tela.nombre)} listos para cortar: el corte se guarda sin tela.`)
+                : `${capas} capa(s) de ${metros(estado.analisis.trazo.largoCm)} en ${elegidos.length} rollo(s): ${metros(capas * estado.analisis.trazo.largoCm)} de ${esc(estado.analisis.tela.nombre)}.`,
+            borrador && selector.separados().length
+                ? `Se separan para este corte: ${selector.separados().map(esc).join(', ')} (siguen en reposo; ninguna otra orden los podrá usar).` : '',
             nuevas.length ? `Se crean ${nuevas.length} ficha(s): ${nuevas.map(c => esc(c.ref.estilo)).join(', ')}.` : '',
-            'La orden queda en borrador: la tela sale de los rollos cuando registres el corte.'
+            borrador
+                ? 'Cuando lleguen o terminen de reposar los rollos, los eliges en el detalle del corte y después registras el corte.'
+                : 'La orden queda en borrador: la tela sale de los rollos cuando registres el corte.'
         ].filter(Boolean).join('<br>');
+        const accion = borrador ? 'Guardar borrador' : 'Crear orden de corte';
         const res = await Swal.fire(opcionesConfirmacion({
             variante: 'neutro',
-            html: `<div class="gh-conf-html">${cabeceraConfirmacion({ icono: 'fi-rr-scissors', badge: 'Crear orden de corte', contexto })}</div>`,
+            html: `<div class="gh-conf-html">${cabeceraConfirmacion({ icono: borrador ? 'fi-rr-disk' : 'fi-rr-scissors', badge: accion, contexto })}</div>`,
             showCancelButton: true,
-            confirmButtonText: 'Crear orden de corte',
+            confirmButtonText: accion,
             cancelButtonText: 'Volver',
             showLoaderOnConfirm: true,
             preConfirm: async () => {

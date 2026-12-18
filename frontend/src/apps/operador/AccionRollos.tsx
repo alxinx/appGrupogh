@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { CampoMotivo } from './CampoMotivo';
 import { Ventana } from '../../compartido/Ventana';
 import { Aviso, Boton, CampoCodigoEmpleado, LARGO_CODIGO_EMPLEADO } from '../../compartido/formulario';
 import { ErrorApi } from '../../compartido/api';
-import { devolverRollos, finalizarExtendido, verificarCodigo, MOTIVO_MAX, MOTIVO_MIN } from './api';
+import { devolverRollos, finalizarExtendido, MOTIVO_MAX, MOTIVO_MIN } from './api';
+import { useCodigoVerificado } from './codigoEmpleado';
 import { cuando, cuentaRegresiva, kilos, Muestra, reposo, telaColor } from './formato';
 
 // Una acción del cortador sobre rollos de un lote, con motivo y el CÓDIGO DE EMPLEADO de quien
@@ -51,6 +53,22 @@ const ACCIONES = {
     }
 } as const;
 
+/**
+ * El botón "Devolver" de la tarjeta de un rollo: UNA sola pieza para toda tarjeta que lo ofrezca
+ * (el rollo en reposo o listo, el rollo por medir en "Medir y Reposar"…). Solo avisa; quien lo
+ * usa abre esta misma ventana con `tipo="devolver"`, así que el motivo, el código de empleado y
+ * lo que se le dice al proveedor viven en un único lugar. `stopPropagation`: dentro de una
+ * tarjeta que se marca al tocarla, devolver no la marca.
+ */
+export function BotonDevolver({ codigo, onClick, className = '' }: { codigo: string; onClick: () => void; className?: string }) {
+    return (
+        <button type="button" onClick={(e) => { e.stopPropagation(); onClick(); }} title={`Devolver ${codigo} al proveedor`}
+            className={`flex-shrink-0 h-11 px-3 rounded-xl inline-flex items-center gap-1.5 text-sm font-semibold text-rose-600 cursor-pointer transition-[background-color,transform] duration-150 hover:bg-rose-50 active:scale-[0.97] active:bg-rose-100 ${className}`.trim()}>
+            <i className="fi fi-rr-undo leading-none" aria-hidden="true" />Devolver
+        </button>
+    );
+}
+
 export function AccionRollos({ tipo, lote, rollos, reloj, onCerrar, onListo, onSesionCerrada }: {
     tipo: TipoAccion; lote: LoteAccion; rollos: RolloAccion[]; reloj: number;
     onCerrar: () => void; onListo: (mensaje: string) => void;
@@ -62,9 +80,7 @@ export function AccionRollos({ tipo, lote, rollos, reloj, onCerrar, onListo, onS
     const [elegidos, setElegidos] = useState<Set<string>>(() => new Set(uno || a.todosMarcados ? rollos.map(r => r.codigo) : []));
     const [motivo, setMotivo] = useState('');
     const [codigo, setCodigo] = useState('');
-    // El código se revisa al completar los 5 dígitos (como en el panel): el botón se habilita
-    // solo con un código válido del empleado de esta sesión.
-    const [verificado, setVerificado] = useState<{ estado: 'ok' | 'error' | null; mensaje: string }>({ estado: null, mensaje: '' });
+    const verificado = useCodigoVerificado(codigo, onSesionCerrada);
     const [intento, setIntento] = useState(false);
     const [guardando, setGuardando] = useState(false);
     const [error, setError] = useState('');
@@ -80,19 +96,6 @@ export function AccionRollos({ tipo, lote, rollos, reloj, onCerrar, onListo, onS
     const largo = motivo.trim().length;
     const fallaMotivo = largo < MOTIVO_MIN ? `Escribe por qué (mínimo ${MOTIVO_MIN} caracteres).` : largo > MOTIVO_MAX ? `Máximo ${MOTIVO_MAX} caracteres.` : '';
 
-    useEffect(() => {
-        if (codigo.length !== LARGO_CODIGO_EMPLEADO) { setVerificado({ estado: null, mensaje: '' }); return; }
-        let vigente = true;
-        setVerificado({ estado: null, mensaje: 'Verificando…' });
-        verificarCodigo(codigo)
-            .then(r => { if (vigente) setVerificado({ estado: 'ok', mensaje: `Código verificado · ${r.nombre}` }); })
-            .catch(e => {
-                if (!vigente) return;
-                if (e instanceof ErrorApi && e.status === 401) return onSesionCerrada();
-                setVerificado({ estado: 'error', mensaje: e instanceof ErrorApi ? e.message : 'No se pudo verificar el código.' });
-            });
-        return () => { vigente = false; };
-    }, [codigo]);   // eslint-disable-line react-hooks/exhaustive-deps
     const codigoOk = verificado.estado === 'ok';
 
     const enviar = async () => {
@@ -135,21 +138,7 @@ export function AccionRollos({ tipo, lote, rollos, reloj, onCerrar, onListo, onS
 
                 <p className="text-sm text-slate-600">{a.explicacion(marcados.length, rollos.length, !!uno)}</p>
 
-                <div>
-                    <label htmlFor="motivo-accion" className="label">Motivo</label>
-                    <div className="flex flex-wrap gap-2 mb-2">
-                        {a.motivos.map(m => (
-                            <button key={m} type="button" onClick={() => setMotivo(m)}
-                                className={`rounded-full border px-3 py-1 text-sm font-semibold cursor-pointer ${motivo === m ? 'border-gh-primary bg-gh-primarySoft text-gh-primaryHover' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>
-                                {m}
-                            </button>
-                        ))}
-                    </div>
-                    <textarea id="motivo-accion" value={motivo} onChange={(e) => setMotivo(e.target.value.slice(0, MOTIVO_MAX))} rows={2}
-                        placeholder={a.placeholder} aria-invalid={intento && !!fallaMotivo}
-                        className={`field-text !h-auto py-2 ${intento && fallaMotivo ? 'field-text-error' : ''}`} />
-                    <p className="text-xs text-slate-400 text-right tabular-nums mt-1">{largo}/{MOTIVO_MAX}</p>
-                </div>
+                <CampoMotivo id="motivo-accion" motivos={a.motivos} valor={motivo} onCambio={setMotivo} placeholder={a.placeholder} error={intento && !!fallaMotivo} />
                 <CampoCodigoEmpleado centrado valor={codigo} onCambio={setCodigo} deshabilitado={guardando}
                     estado={verificado.estado ?? (intento && codigo.length !== LARGO_CODIGO_EMPLEADO ? 'error' : null)}
                     mensaje={verificado.mensaje || 'Escribe tu código para habilitar el botón.'} />
@@ -185,7 +174,7 @@ function TarjetaRollo({ tipo, lote, rollo, reloj, grande = false, marcado, onAlt
                 {!tendido ? <span className="text-sm font-semibold text-slate-500">Sin tender</span>
                     : rep.listo ? <span className="text-sm font-bold text-emerald-700">Listo</span>
                         : <>
-                            <span className={`block font-black text-amber-600 tabular-nums ${grande ? 'text-xl' : 'text-sm'}`}>Falta {cuentaRegresiva(rep.falta)}</span>
+                            <span className={`block font-black text-amber-800 tabular-nums ${grande ? 'text-xl' : 'text-sm'}`}>Falta {cuentaRegresiva(rep.falta)}</span>
                             {rollo.listoDesde && <span className="block text-xs text-slate-500">{grande ? 'Listo ' : ''}{grande ? cuando(rollo.listoDesde, reloj).toLowerCase() : cuando(rollo.listoDesde, reloj)}</span>}
                         </>}
             </span>

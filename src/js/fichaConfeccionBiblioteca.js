@@ -1,4 +1,5 @@
 import { escaparHtml as esc } from './escaparHtml.js';
+import { pesos } from './pesos.js';
 
 // Biblioteca de fichas de confección (admin/procesos/fichas-confeccion/biblioteca) —
 // listado filtrado y paginado por GET /admin/json/fichas-confeccion, mismo contrato y
@@ -20,7 +21,6 @@ import { escaparHtml as esc } from './escaparHtml.js';
     // una más nueva que ya llegó.
     let ultimaConsultaId = 0;
 
-    const pesos = (v) => `$${Math.round(Number(v) || 0).toLocaleString('es-CO')}`;
     const fecha = (d) => new Date(d).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' });
 
     // Mismos tonos que la mesa de trabajo de admin/confeccionistas.

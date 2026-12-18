@@ -1,4 +1,5 @@
 import { escaparHtml as esc } from './escaparHtml.js';
+import { pesos as money } from './pesos.js';
 
 // Historial de compras (admin/insumos/compra/historial). Búsqueda + tipo + estado y
 // paginación de servidor (window.generarPaginacion, src/js/paginador.js): nada se trae
@@ -24,7 +25,6 @@ import { escaparHtml as esc } from './escaparHtml.js';
     let tipo = '';
     let estado = '';
 
-    const money = (n) => `$ ${Math.round(n).toLocaleString('es-CO')}`;
     const fecha = (iso) => new Date(iso).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'America/Bogota' });
     const iniciales = (nombre) => String(nombre || '')
         .split(/\s+/).filter(p => /[\p{L}\p{N}]/u.test(p)).slice(0, 2)

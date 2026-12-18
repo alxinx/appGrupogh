@@ -303,8 +303,12 @@ test('al enviar, cada rollo toma su código de bodega: el panel lo ve e imprime,
     assert.equal(enCamino[0].despacho, 1);
     assert.doesNotMatch(JSON.stringify(enCamino), /idOrdenCompra|idDespacho|idRolloDeclarado|valorKg|costo/);
 
-    // La etiqueta sale solo de lo que ya llegó (2026-12-01): antes de recibir, ninguna.
-    assert.equal((await datosEtiquetasDespacho(orden.idOrdenCompra)).length, 0, 'sin recibir no se imprime');
+    // La etiqueta sale desde que el proveedor envía (2026-12-17), para adelantar trabajo: ya trae
+    // su código y su lote, y la fecha del envío mientras no llegue.
+    const antes = await datosEtiquetasDespacho(orden.idOrdenCompra);
+    assert.equal(antes.length, 3, 'antes de recibir ya se imprimen');
+    assert.deepEqual(antes.map(f => f.codigoRollo).sort(), [...codigos].sort());
+    assert.ok(antes.every(f => f.lote && f.createdAt), 'con lote y fecha');
     const actor = { origen: 'panel', idUsuario: null, nombreUsuario: 'test', empleado: null };
     await db.query("INSERT IGNORE INTO SECUENCIAS (nombre, valor) VALUES ('lote_tela', 0)");
     await db.transaction(async (transaction) => {

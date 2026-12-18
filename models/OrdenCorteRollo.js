@@ -20,7 +20,12 @@ const OrdenCorteRollo = db.define('ORDENES_CORTE_ROLLOS', {
     },
     capas: { type: DataTypes.INTEGER, allowNull: false },
     cmUsados: { type: DataTypes.DECIMAL(15, 4), allowNull: false },
-    costo: { type: DataTypes.DECIMAL(15, 2), allowNull: true }
+    costo: { type: DataTypes.DECIMAL(15, 2), allowNull: true },
+    // Lo que de verdad salió de este rollo, por pieza (OrdenCorteRolloPieza), lo anota el
+    // cortador en el portal (2026-12-15, solo constancia): cuándo, quién y por qué faltaron.
+    piezasRegistradasEn: { type: DataTypes.DATE, allowNull: true },
+    piezasRegistradasPor: { type: DataTypes.STRING(150), allowNull: true },
+    motivoFaltantes: { type: DataTypes.STRING(300), allowNull: true }
 }, {
     tableName: 'ORDENES_CORTE_ROLLOS',
     timestamps: true

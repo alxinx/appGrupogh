@@ -1,6 +1,7 @@
 import { opcionesConfirmacion, cabeceraConfirmacion, activarVerificacionCodigo } from './modalConfirmacion.js';
 import { campoCodigoEmpleado, codigoRequerido } from './codigoCajitas.js';
 import { escaparHtml as esc } from './escaparHtml.js';
+import { paginarCatalogo } from './catalogoFiltrable.js';
 
 // Tarjeta "Rollos de tela" del perfil de un insumo (views/administrador/produccion/insumoPerfil.pug).
 // Tender los rollos elegidos, adelantar un reposo o deshacer un tendido. Los tres piden
@@ -18,15 +19,36 @@ import { escaparHtml as esc } from './escaparHtml.js';
     const buscador = document.getElementById('buscar-rollo');
     const vacio = document.getElementById('buscar-rollo-vacio');
     const filasRollo = () => [...tarjeta.querySelectorAll('tr[data-rollo]')];
-    const visibles = () => filasRollo().filter(f => f.style.display !== 'none');
+    // La tabla se pagina de a 10 con el paginador del panel (paginarCatalogo, la misma pieza del
+    // catálogo de insumos): el buscador decide qué filas coinciden y el paginador, cuáles se ven.
+    const POR_PAGINA = 10;
+    const paginar = paginarCatalogo({ paginacion: '#rollos-paginacion', porPagina: POR_PAGINA });
+    let coincidentes = filasRollo();
+    const visibles = () => coincidentes;
     // La etiqueta trae "T-{orden}R-{rollo}" (helpers/etiquetaCodigo.js codigoEtiquetaRollo): lo
     // que identifica al rollo es el R-N global del final, así que el prefijo de la orden se quita.
     const sinOrden = (v) => v.trim().replace(/^t-\d+(?=r-\d+$)/i, '');
-    buscador?.addEventListener('input', () => {
-        const t = sinOrden(buscador.value).toLowerCase();
-        filasRollo().forEach(f => { f.style.display = f.dataset.buscar.includes(t) ? '' : 'none'; });
-        vacio?.classList.toggle('hidden', visibles().length > 0);
-    });
+    // Filtro por estado (las pastillas de arriba): una sola activa a la vez; tocarla otra vez la quita.
+    let estadoActivo = null;
+    const pastillas = [...tarjeta.querySelectorAll('[data-filtro-estado]')];
+    const aplicarFiltros = () => {
+        const t = buscador ? sinOrden(buscador.value).toLowerCase() : '';
+        coincidentes = filasRollo().filter(f => f.dataset.buscar.includes(t) && (!estadoActivo || f.dataset.estado === estadoActivo));
+        filasRollo().forEach(f => { if (!coincidentes.includes(f)) f.classList.add('hidden'); });
+        paginar(coincidentes);
+        vacio?.classList.toggle('hidden', coincidentes.length > 0);
+    };
+    buscador?.addEventListener('input', aplicarFiltros);
+    pastillas.forEach(p => p.addEventListener('click', () => {
+        estadoActivo = estadoActivo === p.dataset.filtroEstado ? null : p.dataset.filtroEstado;
+        pastillas.forEach(o => {
+            const activa = o.dataset.filtroEstado === estadoActivo;
+            o.setAttribute('aria-pressed', String(activa));
+            o.classList.toggle('opacity-50', !!estadoActivo && !activa);
+        });
+        aplicarFiltros();
+    }));
+    paginar(coincidentes);
     buscador?.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter') return;
         e.preventDefault();

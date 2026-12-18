@@ -153,7 +153,7 @@ export function pdfOrdenCorte(detalle, destino) {
         [
             { etiqueta: 'LARGO DEL TRAZO', valor: `${num(Number(corte.largoCm) / 100)} m × ${num(Number(corte.anchoCm) / 100)} m de ancho`, ancho: 0.34 },
             { etiqueta: 'APROVECHAMIENTO', valor: `${num(aprovechamiento)} %`, ancho: 0.33 },
-            { etiqueta: 'CAPAS', valor: `${capasTotal} · ${num(metrosTotal)} m de tela`, ancho: 0.33 }
+            { etiqueta: 'CAPAS', valor: rollos.length ? `${capasTotal} · ${num(metrosTotal)} m de tela` : 'SIN TELA TODAVÍA', ancho: 0.33 }
         ]
     ];
     for (const celdas of filasDatos) y = dibujarFila(doc, xDatos, y, wDatos, celdas);

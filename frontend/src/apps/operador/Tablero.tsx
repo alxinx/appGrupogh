@@ -1,37 +1,51 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { MarcoApp } from '../../compartido/MarcoApp';
-import { Aviso } from '../../compartido/formulario';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { MarcoApp, type SeccionMarco } from '../../compartido/MarcoApp';
 import { ErrorApi } from '../../compartido/api';
 import { useEnVivo, type EstadoEnVivo } from '../../compartido/enVivo';
-import { mostrar } from '../../compartido/numeros';
+import { Presencia } from '../../compartido/movimiento';
+import { Aviso } from '../../compartido/formulario';
+import { CabeceraLista, CuerpoLista, DetalleVacio, EsqueletoLista, ListaDetalle, ListaVacia, SeparadorLista } from '../../compartido/ListaDetalle';
 import { consultarTablero, salir, URL_EVENTOS, type LoteExtendido, type LotePendiente, type LotePorLlegar, type OrdenCorte, type RolloExtendido, type Operador, type Tablero as DatosTablero } from './api';
 import { MedirYTender } from './MedirYTender';
-import { ListaExtendidos } from './Extendidos';
+import { DetalleMesa, FilaMesa, listosDe } from './Extendidos';
 import { AccionRollos, type TipoAccion } from './AccionRollos';
-import { ListaPorLlegar } from './PorLlegar';
-import { ListaOrdenesCorte } from './OrdenesCorte';
-import { cuando, duracion, kilos, Muestra, telaColor } from './formato';
+import { DetallePendiente, FilaPendiente } from './Pendientes';
+import { DetallePorLlegar, FilaPorLlegar } from './PorLlegar';
+import { DetalleCorte, FilaCorte } from './OrdenesCorte';
+import { SepararRollos, type CorteDestino, type RolloSeparable } from './SepararRollos';
+import { AsignarRollo } from './AsignarRollo';
+import { CorregirMedida, type RolloMedida } from './CorregirMedida';
+import { VerCorte } from './VerCorte';
+import { kilos, plural, reposo } from './formato';
+import { buscarEnTablero, claveMesa, enReposo, type Resultado, type VistaTablero } from './buscarTablero';
+import { ResultadosBusqueda } from './ResultadosBusqueda';
 
-// Panel de corte y tendido (diseño del dueño, 2026-12-01). Lotes confirmados en bodega por
-// medir y tender, y lotes extendidos en mesa con su tiempo de reposo. Se actualiza solo: el
-// canal en vivo (SSE) avisa cuando algo de los rollos cambia y se vuelve a pedir el tablero.
-// La sesión es la cookie httpOnly: este código nunca ve un token.
+// Corte y Tendido (rediseño del 2026-12-11, vista dividida como una app de iPad: la tablet de
+// la mesa de corte, en horizontal). A la izquierda las secciones con su cuenta; en el centro la
+// lista de la sección; a la derecha el detalle de lo elegido, con sus acciones. Abre en "Listo
+// para cortar": es lo primero que busca el cortador.
 //
-// Menú de tres vistas (2026-12-02): "Panel de corte", "Órdenes de corte" (las que salen del
-// panel: por cortar y cortadas hace poco) y "Por llegar" (lotes que el proveedor ya despachó y
-// bodega no ha recibido). Todas salen del mismo tablero y del mismo canal en vivo.
+// Todo sale del mismo tablero (GET /operador/api/tablero) y se actualiza solo: el canal en vivo
+// (SSE) avisa cuando algo cambia y se vuelve a pedir. La sesión es la cookie httpOnly: este
+// código nunca ve un token.
 
-type Vista = 'panel' | 'cortes' | 'por_llegar';
-type Filtro = 'todos' | 'extendidos' | 'por_medir';
-const coincide = (l: LotePendiente | LoteExtendido | LotePorLlegar, q: string) =>
-    !q || [l.lote, l.orden, l.tela, l.color, l.proveedor, 'mesa' in l ? l.mesa : null].some(v => v?.toLowerCase().includes(q));
-/** Un corte coincide por su número, tela, referencias o cualquiera de sus rollos (código, lote, color). */
-const coincideCorte = (c: OrdenCorte, q: string) =>
-    !q || [c.numero, c.tela, ...c.referencias.map(r => r.estilo), ...c.rollos.flatMap(r => [r.codigo, r.lote, r.color])].some(v => v?.toLowerCase().includes(q));
-const TEXTOS: Record<Vista, { miga: string; titulo: string; sub: string; buscar: string }> = {
-    panel: { miga: 'Panel de cortadores', titulo: 'Panel de Corte y Tendido', sub: 'Lotes confirmados en bodega listos para medir y tiempo de las telas en reposo.', buscar: 'Buscar lote, OC, tela o color…' },
-    cortes: { miga: 'Órdenes de corte', titulo: 'Órdenes de corte', sub: 'Lo que hay que cortar: el trazo, las referencias con sus prendas por talla y los rollos de cada color.', buscar: 'Buscar corte, referencia, rollo o color…' },
-    por_llegar: { miga: 'Por llegar', titulo: 'Telas por llegar', sub: 'Lotes que el proveedor ya despachó y que todavía no se reciben en bodega. Al recibirlos pasan solos al panel de corte.', buscar: 'Buscar lote, OC, tela o color…' }
+type Vista = VistaTablero;
+
+// Un solo buscador para todo el portal: encuentra el rollo, lote, orden de compra o corte donde
+// esté y lleva a donde se trabaja (buscarTablero.ts).
+const PLACEHOLDER_BUSQUEDA = 'Rollo (R-16), lote, orden de compra o corte';
+
+const TEXTOS: Record<Vista, { titulo: string; volver: string; vacio: [string, string]; icono: string }> = {
+    listo: { titulo: 'Listo para cortar', volver: 'Listos', icono: 'fi-rr-scissors',
+        vacio: ['Nada listo todavía', 'Cuando un rollo termina su reposo aparece aquí solo.'] },
+    reposo: { titulo: 'En reposo', volver: 'En reposo', icono: 'fi-rr-hourglass-end',
+        vacio: ['No hay telas en reposo', 'Mide un lote de "Por medir" y ponlo a reposar.'] },
+    por_medir: { titulo: 'Por medir', volver: 'Por medir', icono: 'fi-rr-ruler-combined',
+        vacio: ['No hay lotes por medir', 'Los lotes que se reciben en bodega aparecen aquí para medirlos y ponerlos a reposar.'] },
+    cortes: { titulo: 'Órdenes de corte', volver: 'Órdenes', icono: 'fi-rr-document',
+        vacio: ['No hay órdenes por cortar', 'Las órdenes de corte se crean en el panel, desde el trazo.'] },
+    por_llegar: { titulo: 'Por llegar', volver: 'Por llegar', icono: 'fi-rr-truck-side',
+        vacio: ['No hay telas en camino', 'Ningún proveedor tiene despachos pendientes de recibir.'] }
 };
 
 export function Tablero({ operador, alSalir }: { operador: Operador; alSalir: () => void }) {
@@ -39,13 +53,32 @@ export function Tablero({ operador, alSalir }: { operador: Operador; alSalir: ()
     const [error, setError] = useState('');
     const [desfase, setDesfase] = useState(0);              // reloj del servidor − reloj de la tablet
     const [ahora, setAhora] = useState(() => Date.now());
-    const [vista, setVista] = useState<Vista>('panel');
-    const [filtro, setFiltro] = useState<Filtro>('todos');
+    const [vista, setVista] = useState<Vista>('listo');
     const [busqueda, setBusqueda] = useState('');
-    const [tendiendo, setTendiendo] = useState<LotePendiente | null>(null);
+    // Lo elegido en cada sección (se recuerda al ir y volver) y, en pantallas angostas, si el
+    // detalle está abierto encima de la lista.
+    const [elegido, setElegido] = useState<Partial<Record<Vista, string>>>({});
+    const [detalleAbierto, setDetalleAbierto] = useState(false);
+    /** Lote que se está midiendo y, si se tocó un rollo, ese rollo (llega marcado). */
+    const [tendiendo, setTendiendo] = useState<{ lote: LotePendiente; rollo?: string } | null>(null);
     // Finalizar reposo o devolver rollos: la misma ventana (AccionRollos).
+    // Separar o soltar rollos para un corte sin tela: lo que la ventana necesita.
+    const [separando, setSeparando] = useState<{ modo: 'separar' | 'soltar'; cortes: CorteDestino[]; corteInicial: string; rollos: RolloSeparable[]; preseleccion: string[] } | null>(null);
     const [accion, setAccion] = useState<{ tipo: TipoAccion; lote: LoteExtendido | LotePendiente; rollos: (RolloExtendido | LotePendiente['rollos'][number])[] } | null>(null);
+    // Un rollo listo: su largo y el corte al que va (2026-12-15).
+    const [corrigiendo, setCorrigiendo] = useState<RolloMedida | null>(null);
+    // El resumen de un corte, abierto desde la ventana de largo y corte (2026-12-18).
+    const [viendoCorte, setViendoCorte] = useState<string | null>(null);
+    const [asignando, setAsignando] = useState<{ rollo: RolloSeparable; tela: string; cortes: CorteDestino[]; angostos: CorteDestino[]; desde?: string } | null>(null);
     const [aviso, setAviso] = useState('');
+    // El rollo que se buscó: al abrir su lote, la vista baja hasta él y lo resalta un momento.
+    const [resaltar, setResaltar] = useState<string | null>(null);
+    // "Medir y Reposar" siempre con el lote vigente: si se devuelve un rollo desde la ventana, el
+    // panel se recarga y el rollo sale de ella sin cerrarla. Sin rollos (se devolvieron todos), se cierra.
+    const medirAbierto = useMemo(() => {
+        const fresco = tendiendo && datos?.pendientes.find(l => l.lote === tendiendo.lote.lote);
+        return fresco ? { lote: fresco, rollo: tendiendo.rollo } : null;
+    }, [tendiendo, datos]);
 
     const cargar = useCallback(async () => {
         try {
@@ -62,264 +95,326 @@ export function Tablero({ operador, alSalir }: { operador: Operador; alSalir: ()
 
     useEffect(() => { cargar(); }, [cargar]);
     const enVivo = useEnVivo(URL_EVENTOS, 'tablero_actualizado', cargar, cargar);
-    // El reloj corre cada segundo: la cuenta regresiva de cada rollo ("Falta 2 h 10 min 05 s")
-    // y el avance del reposo se mueven solos, sin pedir nada al servidor.
+    // El reloj corre cada segundo: la cuenta regresiva de cada rollo y lo que pasa de "en reposo"
+    // a "listo" se mueven solos, sin pedir nada al servidor.
     useEffect(() => {
         const t = setInterval(() => setAhora(Date.now()), 1_000);
         return () => clearInterval(t);
     }, []);
+    useEffect(() => {
+        if (!resaltar || !datos) return;
+        const el = document.querySelector<HTMLElement>(`[data-rollo="${CSS.escape(resaltar)}"]`);
+        if (!el) return;      // todavía no se pintó (cambió la vista): vuelve a correr con `datos`/`vista`
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        const clases = ['ring-4', 'ring-gh-primary/60'];
+        el.classList.add(...clases);
+        setTimeout(() => el.classList.remove(...clases), 2_500);
+        setResaltar(null);
+    }, [resaltar, datos, vista, detalleAbierto]);
+    // Si el rollo no aparece (ya no está en pantalla), el pedido de resaltarlo no queda esperando.
+    useEffect(() => {
+        if (!resaltar) return;
+        const t = setTimeout(() => setResaltar(null), 3_000);
+        return () => clearTimeout(t);
+    }, [resaltar]);
+    // El aviso de lo que se hizo se va solo.
+    useEffect(() => {
+        if (!aviso) return;
+        const t = setTimeout(() => setAviso(''), 6_000);
+        return () => clearTimeout(t);
+    }, [aviso]);
     const reloj = ahora + desfase;
-
     const q = busqueda.trim().toLowerCase();
-    const pendientes = useMemo(() => (datos?.pendientes || []).filter(l => coincide(l, q)), [datos, q]);
-    const extendidos = useMemo(() => (datos?.extendidos || []).filter(l => coincide(l, q)), [datos, q]);
-    const porLlegar = useMemo(() => (datos?.porLlegar || []).filter(l => coincide(l, q)), [datos, q]);
-    const cortes = useMemo(() => (datos?.cortes || []).filter(c => coincideCorte(c, q)), [datos, q]);
-    const enPanel = vista === 'panel';
+
+    // Cada sección completa (para las cuentas) y filtrada por la búsqueda (para la lista).
+    const todo = useMemo(() => {
+        const ext = datos?.extendidos ?? [];
+        return {
+            listo: ext.filter(l => listosDe(l, reloj) > 0),
+            reposo: ext.filter(l => enReposo(l, reloj)),
+            por_medir: datos?.pendientes ?? [],
+            cortes: datos?.cortes ?? [],
+            por_llegar: datos?.porLlegar ?? []
+        };
+    }, [datos, reloj]);
+    const lista = todo;
+    // El buscador único: con algo escrito, la lista de la sección se reemplaza por lo que se
+    // encontró en TODO el tablero, cada resultado con su etapa.
+    const resultados = useMemo(() => (datos && q ? buscarEnTablero(datos, q, reloj) : []), [datos, q, reloj]);
+
+    const claves: Record<Vista, string[]> = {
+        listo: lista.listo.map(claveMesa), reposo: lista.reposo.map(claveMesa), por_medir: lista.por_medir.map(l => l.lote),
+        cortes: lista.cortes.map(c => c.numero), por_llegar: lista.por_llegar.map(l => l.lote)
+    };
+    // Lo elegido si sigue en la lista; si no (se fue, o nunca se eligió), el primero.
+    const actual = claves[vista].includes(elegido[vista] ?? '') ? elegido[vista]! : claves[vista][0] ?? null;
+    const elegir = (clave: string) => { setElegido(e => ({ ...e, [vista]: clave })); setDetalleAbierto(true); };
+    const cambiarVista = (v: Vista) => { setVista(v); setBusqueda(''); setDetalleAbierto(false); };
+    const volver = () => setDetalleAbierto(false);
+    // En "Por medir" la tarea es una sola: tocar el lote (o uno de sus rollos) abre "Medir y reposar".
+    // Al cerrarlo queda su detalle detrás, con "Devolver rollos".
+    const medir = (lote: LotePendiente, rollo?: string) => { setAviso(''); setTendiendo({ lote, rollo }); };
+    /** Desde un lote, abre su orden en "Órdenes de corte" ya elegida. */
+    const irACorte = (numero: string) => { setVista('cortes'); setBusqueda(''); setElegido(e => ({ ...e, cortes: numero })); setDetalleAbierto(true); };
+    // Separar rollos en reposo para un corte sin tela (2026-12-11). Los rollos, con su lote; los
+    // destinos, los cortes por cortar que esperan tela.
+    const separables: RolloSeparable[] = useMemo(() => (datos?.extendidos ?? []).flatMap(l => l.rollos
+        .map(r => ({ ...r, lote: l.lote, color: l.color, colorHex: l.colorHex }))), [datos]);
+    const destinos: CorteDestino[] = useMemo(() => (datos?.cortes ?? []).filter(c => c.estado === 'borrador')
+        .map(c => ({ numero: c.numero, anchoM: c.anchoM, largoM: c.largoM, fechaRequerida: c.fechaRequerida, conTela: !c.sinTela })), [datos]);
+    /** Desde la tarjeta de un rollo: separar (con los del mismo lote que también sirven) o soltar. */
+    const separarDesdeRollo = (modo: 'separar' | 'soltar', lote: string, codigo: string) => {
+        const x = separables.find(r => r.codigo === codigo);
+        if (!x) return;
+        const numeros = modo === 'separar' ? x.aptoPara : [x.separadoPara!];
+        const cortes = destinos.filter(d => numeros.includes(d.numero));
+        if (!cortes.length) return;
+        setAviso('');
+        setSeparando({ modo, cortes, corteInicial: cortes[0].numero, preseleccion: [codigo],
+            rollos: modo === 'separar' ? separables.filter(r => r.lote === lote) : [x] });
+    };
+    /** Desde la tarjeta de un rollo listo: los cortes por cortar de su tela que le sirven (o el suyo). */
+    const asignarDesdeRollo = (l: LoteExtendido, codigo: string) => {
+        const x = separables.find(r => r.codigo === codigo);
+        if (!x) return;
+        const numeros = x.separadoPara ? [x.separadoPara] : x.aptoPara;
+        setAviso('');
+        // Los de su tela que esperan pero cuyo trazo es más ancho que el rollo: para decir por qué no sale.
+        const deSuTela = new Set((datos?.cortes ?? []).filter(c => c.tela === l.tela).map(c => c.numero));
+        const angostos = x.separadoPara || x.anchoM === null ? []
+            : destinos.filter(d => deSuTela.has(d.numero) && !numeros.includes(d.numero) && d.anchoM > x.anchoM!);
+        setAsignando({ rollo: x, tela: l.tela, cortes: destinos.filter(d => numeros.includes(d.numero)), angostos });
+    };
+    /** Desde una orden sin tela: los rollos que le sirven (o los separados para ella). */
+    const separarDesdeCorte = (modo: 'separar' | 'soltar', numero: string, codigos: string[]) => {
+        const cortes = destinos.filter(d => d.numero === numero);
+        if (!cortes.length) return;
+        setAviso('');
+        setSeparando({ modo, cortes, corteInicial: numero, preseleccion: codigos, rollos: separables });
+    };
+    /**
+     * Lleva al cortador a donde se trabaja lo que buscó. Siempre abre la sección y elige el lote o
+     * la orden; con un rollo, además lo deja a la mano: por medir abre "Medir y reposar" con ese
+     * rollo marcado, un rollo listo sin orden abre su largo y corte, y en los demás casos el
+     * detalle baja hasta su tarjeta (donde están Finalizar, Separar, Devolver…).
+     */
+    const abrirResultado = (r: Resultado) => {
+        setBusqueda('');
+        setVista(r.vista);
+        setElegido(e => ({ ...e, [r.vista]: r.clave }));
+        setDetalleAbierto(true);
+        if (!r.rollo) return;
+        if (r.vista === 'por_medir') {
+            const l = datos?.pendientes.find(x => x.lote === r.clave);
+            if (l) medir(l, r.rollo);
+        } else if (r.vista === 'listo') {
+            const l = datos?.extendidos.find(x => claveMesa(x) === r.clave);
+            const x = l?.rollos.find(y => y.codigo === r.rollo);
+            if (l && x && !x.enCorte) {
+                if (x.separadoPara && x.metros !== null) return irACorte(x.separadoPara);
+                return asignarDesdeRollo(l, x.codigo);
+            }
+        }
+        setResaltar(r.rollo);
+    };
+    /** Enter (o el fin de lectura del lector de barras): abre el rollo exacto o el único resultado. */
+    const abrirPrimero = () => {
+        const primero = resultados[0];
+        if (primero && (primero.exacto || resultados.length === 1)) abrirResultado(primero);
+    };
     const textos = TEXTOS[vista];
+    const porCortar = todo.cortes.filter(c => c.estado === 'borrador');
+
+    const secciones = (id: Vista, texto: string, corto: string, icono: string, cuenta: number | null, extra: Partial<SeccionMarco<Vista>> = {}): SeccionMarco<Vista> =>
+        ({ id, texto, corto, icono, cuenta, ...extra });
+    const cuenta = (n: number) => (datos ? n : null);
+    const grupos = [
+        { nombre: 'Mesa de corte', secciones: [
+            secciones('listo', 'Listo para cortar', 'Listos', 'fi-rr-scissors', cuenta(todo.listo.length), { que: 'lotes listos' }),
+            secciones('reposo', 'En reposo', 'Reposo', 'fi-rr-hourglass-end', cuenta(todo.reposo.length), { que: 'lotes en reposo' }),
+            secciones('por_medir', 'Por medir', 'Medir', 'fi-rr-ruler-combined', cuenta(todo.por_medir.length), { que: 'lotes por medir' })
+        ] },
+        { nombre: 'Producción', secciones: [
+            secciones('cortes', 'Órdenes de corte', 'Órdenes', 'fi-rr-document', cuenta(porCortar.length), { globo: true, que: 'por cortar' }),
+            secciones('por_llegar', 'Por llegar', 'Llegan', 'fi-rr-truck-side', cuenta(todo.por_llegar.length), { globo: true, que: 'en camino' })
+        ] }
+    ];
+
+    const abrirAccion = (tipo: TipoAccion, lote: LoteExtendido | LotePendiente, rollos: (RolloExtendido | LotePendiente['rollos'][number])[]) => {
+        setAviso('');
+        setAccion({ tipo, lote, rollos });
+    };
 
     return (
-        <MarcoApp migas={['Producción', 'Corte y Tendido', textos.miga]} usuario={operador.nombre} rol="Cortador"
-            extra={<IndicadorEnVivo estado={enVivo} />} salir={salir} alSalir={alSalir}>
-            <Menu vista={vista} setVista={setVista} porLlegar={datos?.porLlegar.length ?? null}
-                porCortar={datos ? datos.cortes.filter(c => c.estado === 'borrador').length : null} />
-            <div className="flex flex-wrap items-start justify-between gap-6">
-                <div className="max-w-2xl">
-                    <h1 className="text-3xl font-black text-slate-900 tracking-tight">{textos.titulo}</h1>
-                    <p className="text-base text-slate-500 mt-1">{textos.sub}</p>
+        <MarcoApp titulo="Corte y Tendido" grupos={grupos} activa={vista} onCambiar={cambiarVista}
+            usuario={operador.nombre} rol="Cortador" extra={<IndicadorEnVivo estado={enVivo} />} cinta={<CintaConexion estado={enVivo} />} salir={salir} alSalir={alSalir}>
+            <ListaDetalle detalleAbierto={detalleAbierto && !!actual}
+                lista={<>
+                    <CabeceraLista titulo={q ? 'Buscar' : textos.titulo} onEnter={abrirPrimero}
+                        resumen={datos && (q ? plural(resultados.length, 'resultado', 'resultados') : resumen(vista, todo, reloj))}
+                        busqueda={busqueda} onBuscar={setBusqueda} placeholder={PLACEHOLDER_BUSQUEDA} />
+                    {error && <div className="px-5"><Aviso>{error}</Aviso></div>}
+                    <CuerpoLista>
+                        {!datos ? !error && <EsqueletoLista /> : q ? (
+                            resultados.length
+                                ? <ResultadosBusqueda resultados={resultados} onAbrir={abrirResultado} />
+                                : <ListaVacia titulo="Nada coincide" texto={`No encontré «${busqueda.trim()}» en rollos, lotes, órdenes de compra ni cortes.`}
+                                    accion={<button type="button" onClick={() => setBusqueda('')} className="btn btn-secondary">Borrar la búsqueda</button>} />
+                        ) : claves[vista].length === 0 ? (
+                            <ListaVacia titulo={textos.vacio[0]} texto={textos.vacio[1]} accion={irA(vista, todo, cambiarVista)} />
+                        ) : (
+                            <ul className="py-2">
+                                {vista === 'listo' && lista.listo.map(l => <FilaMesa key={claveMesa(l)} l={l} modo="listo" reloj={reloj} elegida={actual === claveMesa(l)} onElegir={() => elegir(claveMesa(l))} />)}
+                                {vista === 'reposo' && lista.reposo.map(l => <FilaMesa key={claveMesa(l)} l={l} modo="reposo" reloj={reloj} elegida={actual === claveMesa(l)} onElegir={() => elegir(claveMesa(l))} />)}
+                                {vista === 'por_medir' && lista.por_medir.map(l => <FilaPendiente key={l.lote} l={l} reloj={reloj} elegida={actual === l.lote} onElegir={() => { elegir(l.lote); medir(l); }} />)}
+                                {vista === 'por_llegar' && lista.por_llegar.map(l => <FilaPorLlegar key={l.lote} l={l} reloj={reloj} elegida={actual === l.lote} onElegir={() => elegir(l.lote)} />)}
+                                {vista === 'cortes' && <ListaCortes cortes={lista.cortes} reloj={reloj} actual={actual} elegir={elegir} separables={separables} />}
+                            </ul>
+                        )}
+                    </CuerpoLista>
+                </>}
+                detalle={detalle()} />
+
+            {aviso && (
+                <div className="fixed inset-x-0 bottom-6 z-40 flex justify-center px-4 pointer-events-none">
+                    <p key={aviso} role="status" className="gh-aparece pointer-events-auto max-w-lg rounded-2xl bg-slate-900 text-white text-[15px] font-semibold px-5 py-3 shadow-[0_12px_32px_-8px_rgb(15_23_42/0.45)] flex items-center gap-3">
+                        <i className="fi fi-rr-check-circle text-emerald-400 leading-none" aria-hidden="true" />{aviso}
+                    </p>
                 </div>
-                <div className="flex flex-col gap-3 w-full sm:w-auto">
-                    <label className="relative block">
-                        <span className="sr-only">Buscar</span>
-                        <i className="fi fi-rr-search absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 leading-none" aria-hidden="true" />
-                        <input type="search" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder={textos.buscar}
-                            className="field-text !pl-11 sm:!w-96" />
-                    </label>
-                    {datos && enPanel && <Filtros filtro={filtro} setFiltro={setFiltro} extendidos={extendidos.length} pendientes={pendientes.length} />}
-                </div>
-            </div>
-
-            <Aviso>{error}</Aviso>
-            <Aviso tipo="ok">{aviso}</Aviso>
-
-            {!datos ? !error && <Esqueleto /> : vista === 'cortes' ? (
-                <ListaOrdenesCorte cortes={cortes} reloj={reloj}
-                    vacio={q ? 'Ninguna orden de corte coincide con la búsqueda.' : 'No hay órdenes por cortar.'} />
-            ) : !enPanel ? (
-                <ListaPorLlegar lotes={porLlegar} total={datos.porLlegar.length} reloj={reloj}
-                    vacio={q ? 'Ningún lote por llegar coincide con la búsqueda.' : 'No hay telas en camino: ningún proveedor tiene despachos pendientes de recibir.'} />
-            ) : (
-                <>
-                    <Resumen datos={datos} reloj={reloj} />
-                    {filtro !== 'por_medir' && (
-                        <ListaExtendidos lotes={extendidos} total={datos.extendidos.length} reloj={reloj}
-                            vacio={q ? 'Ningún lote en reposo coincide con la búsqueda.' : 'No hay telas en reposo.'}
-                            onAccion={(tipo, lote, rollos) => { setAviso(''); setAccion({ tipo, lote, rollos }); }} />
-                    )}
-                    {filtro !== 'extendidos' && (
-                        <TablaPendientes lotes={pendientes} total={datos.pendientes.length} reloj={reloj}
-                            hayBusqueda={!!q} onTender={(l) => { setAviso(''); setTendiendo(l); }}
-                            onDevolver={(l) => { setAviso(''); setAccion({ tipo: 'devolver', lote: l, rollos: l.rollos }); }} />
-                    )}
-                </>
             )}
 
-            {tendiendo && datos && (
-                <MedirYTender lote={tendiendo} onCerrar={() => setTendiendo(null)}
-                    onListo={(mensaje) => { setTendiendo(null); setAviso(mensaje); cargar(); }} />
-            )}
-            {accion && (
-                <AccionRollos tipo={accion.tipo} lote={accion.lote} rollos={accion.rollos} reloj={reloj} onCerrar={() => setAccion(null)}
-                    onListo={(mensaje) => { setAccion(null); setAviso(mensaje); cargar(); }} onSesionCerrada={alSalir} />
-            )}
+            {/* Presencia: la ventana sale animada (de vuelta al botón que la abrió) en vez de desaparecer. */}
+            <Presencia valor={medirAbierto}>
+                {({ lote, rollo }) => <MedirYTender lote={lote} inicial={rollo} onCerrar={() => setTendiendo(null)}
+                    onDevolver={(r) => abrirAccion('devolver', lote, [r])}
+                    onListo={(mensaje) => { setTendiendo(null); setAviso(mensaje); cargar(); }} />}
+            </Presencia>
+            <Presencia valor={separando}>
+                {(s) => <SepararRollos {...s} reloj={reloj} onCerrar={() => setSeparando(null)}
+                    onListo={(mensaje) => { setSeparando(null); setAviso(mensaje); cargar(); }} onSesionCerrada={alSalir} />}
+            </Presencia>
+            <Presencia valor={asignando}>
+                {(a) => <AsignarRollo {...a} reloj={reloj} onCerrar={() => setAsignando(null)}
+                    onCorregirAncho={() => { setAsignando(null); setCorrigiendo({ medida: 'ancho', codigo: a.rollo.codigo, color: a.rollo.color, colorHex: a.rollo.colorHex, actualM: a.rollo.anchoM, kg: a.rollo.kg, separadoPara: a.rollo.separadoPara, listo: true }); }}
+                    onCorregirLargo={() => { setAsignando(null); setCorrigiendo({ medida: 'largo', codigo: a.rollo.codigo, color: a.rollo.color, colorHex: a.rollo.colorHex, actualM: a.rollo.metros, kg: a.rollo.kg, separadoPara: a.rollo.separadoPara, listo: true }); }}
+                    onVerCorte={setViendoCorte}
+                    onListo={(mensaje) => { setAsignando(null); setAviso(mensaje); cargar(); }} onSesionCerrada={alSalir} />}
+            </Presencia>
+            <Presencia valor={viendoCorte ? (datos?.cortes.find(c => c.numero === viendoCorte) ?? null) : null}>
+                {(c) => <VerCorte c={c} reloj={reloj} onCerrar={() => setViendoCorte(null)} />}
+            </Presencia>
+            <Presencia valor={corrigiendo}>
+                {(r) => <CorregirMedida rollo={r} onCerrar={() => setCorrigiendo(null)}
+                    onListo={(mensaje) => { setCorrigiendo(null); setAviso(mensaje); cargar(); }} onSesionCerrada={alSalir} />}
+            </Presencia>
+            <Presencia valor={accion}>
+                {(a) => <AccionRollos tipo={a.tipo} lote={a.lote} rollos={a.rollos} reloj={reloj} onCerrar={() => setAccion(null)}
+                    onListo={(mensaje) => { setAccion(null); setAviso(mensaje); cargar(); }} onSesionCerrada={alSalir} />}
+            </Presencia>
         </MarcoApp>
     );
+
+    function detalle(): ReactNode {
+        if (!datos) return null;
+        if (q) return <DetalleVacio icono="fi-rr-search" texto="Elige un resultado para abrirlo donde se trabaja." />;
+        if (!actual) return <DetalleVacio icono={textos.icono} texto={textos.vacio[1]} />;
+        const comun = { reloj, onVolver: volver, volverTexto: textos.volver };
+        if (vista === 'listo' || vista === 'reposo') {
+            const l = lista[vista].find(x => claveMesa(x) === actual)!;
+            const cortes = porCortar.filter(c => c.rollos.some(r => r.lote === l.lote));
+            return <DetalleMesa l={l} modo={vista} cortes={cortes} {...comun} onIrACorte={irACorte} onAccion={(tipo, rollos) => abrirAccion(tipo, l, rollos)}
+                onSeparar={(modo, x) => separarDesdeRollo(modo, l.lote, x.codigo)} onAsignar={(x) => asignarDesdeRollo(l, x.codigo)}
+                onCorregirAncho={(x) => { setAviso(''); setCorrigiendo({ medida: 'ancho', codigo: x.codigo, color: l.color, colorHex: l.colorHex, actualM: x.anchoM, kg: x.kg, separadoPara: x.separadoPara, listo: reposo(x.tendidoEn, x.listoDesde, reloj).listo }); }} />;
+        }
+        if (vista === 'por_medir') {
+            const l = lista.por_medir.find(x => x.lote === actual)!;
+            return <DetallePendiente l={l} {...comun} onTender={(rollo) => medir(l, rollo)} onDevolver={() => abrirAccion('devolver', l, l.rollos)} />;
+        }
+        if (vista === 'por_llegar') return <DetallePorLlegar l={lista.por_llegar.find(x => x.lote === actual)!} {...comun} />;
+        // key: la selección de rollos es de cada orden y arranca vacía al cambiar.
+        return <DetalleCorte key={actual} c={lista.cortes.find(c => c.numero === actual)!} {...comun} separables={separables}
+            onSeparar={(modo, codigos) => separarDesdeCorte(modo, actual, codigos)}
+            onMoverRollo={(r, numero) => {
+                const x = separables.find(y => y.codigo === r.codigo);
+                if (!x) return;
+                setAviso('');
+                // Los demás cortes por cortar de su tela a los que le sirve (aptoPara ya cuenta el ancho y la tela).
+                setAsignando({ rollo: x, tela: lista.cortes.find(c => c.numero === numero)?.tela ?? '', angostos: [], desde: numero,
+                    cortes: destinos.filter(d => d.numero !== numero && x.aptoPara.includes(d.numero)) });
+            }}
+            onCorregirLargo={(r, numero) => { setAviso(''); setCorrigiendo({ medida: 'largo', codigo: r.codigo, color: r.color, colorHex: r.colorHex, actualM: r.metros, separadoPara: null, enCorte: { numero, capas: r.capas }, listo: true }); }}
+            onListo={(mensaje) => { setAviso(mensaje); cargar(); }} onSesionCerrada={alSalir} />;
+    }
+}
+
+/** La línea bajo el título de la lista: cuánto hay en la sección. */
+function resumen(vista: Vista, todo: { listo: LoteExtendido[]; reposo: LoteExtendido[]; por_medir: LotePendiente[]; cortes: OrdenCorte[]; por_llegar: LotePorLlegar[] }, reloj: number): string {
+    if (vista === 'listo') {
+        const n = todo.listo.reduce((s, l) => s + listosDe(l, reloj), 0);
+        return todo.listo.length ? `${plural(n, 'rollo listo', 'rollos listos')} en ${plural(todo.listo.length, 'lote', 'lotes')}` : '';
+    }
+    if (vista === 'reposo') {
+        const n = todo.reposo.reduce((s, l) => s + l.rollos.length - listosDe(l, reloj), 0);
+        return todo.reposo.length ? `${plural(n, 'rollo reposando', 'rollos reposando')} en ${plural(todo.reposo.length, 'lote', 'lotes')}` : '';
+    }
+    if (vista === 'por_medir') {
+        const rollos = todo.por_medir.reduce((s, l) => s + l.rollos.length, 0);
+        return todo.por_medir.length ? `${plural(rollos, 'rollo', 'rollos')} · ${kilos(todo.por_medir.reduce((s, l) => s + l.kg, 0))} confirmados` : '';
+    }
+    if (vista === 'cortes') {
+        const porCortar = todo.cortes.filter(c => c.estado === 'borrador').length;
+        return `${plural(porCortar, 'por cortar', 'por cortar')} · ${todo.cortes.length - porCortar} cortadas en 7 días`;
+    }
+    const rollos = todo.por_llegar.reduce((s, l) => s + l.rollos.length, 0);
+    return todo.por_llegar.length ? `${plural(rollos, 'rollo despachado', 'rollos despachados')} por los proveedores` : '';
+}
+
+/** En una sección vacía, el atajo a donde sí hay algo (de reposo a listos, de listos a reposo…). */
+function irA(vista: Vista, todo: Record<Vista, unknown[]>, ir: (v: Vista) => void): ReactNode {
+    const destino: Partial<Record<Vista, [Vista, string]>> = { listo: ['reposo', 'Ver lo que está en reposo'], reposo: ['por_medir', 'Ver lo que falta medir'] };
+    const d = destino[vista];
+    if (!d || !todo[d[0]].length) return null;
+    return <button type="button" onClick={() => ir(d[0])} className="btn btn-secondary">{d[1]} ({todo[d[0]].length})</button>;
+}
+
+function ListaCortes({ cortes, reloj, actual, elegir, separables }: { cortes: OrdenCorte[]; reloj: number; actual: string | null; elegir: (c: string) => void; separables: RolloSeparable[] }) {
+    const porCortar = cortes.filter(c => c.estado === 'borrador');
+    const cortadas = cortes.filter(c => c.estado === 'cortada');
+    const filas = (lista: OrdenCorte[]) => lista.map(c => <FilaCorte key={c.numero} c={c} reloj={reloj} separados={separables.filter(r => r.separadoPara === c.numero).map(r => r.codigo)} elegida={actual === c.numero} onElegir={() => elegir(c.numero)} />);
+    return <>
+        {porCortar.length > 0 && <li><SeparadorLista>Por cortar</SeparadorLista><ul>{filas(porCortar)}</ul></li>}
+        {cortadas.length > 0 && <li><SeparadorLista>Cortadas · últimos 7 días</SeparadorLista><ul>{filas(cortadas)}</ul></li>}
+    </>;
 }
 
 /**
- * Menú del portal: las tres vistas. Si hay órdenes por cortar o lotes por llegar y esa pestaña
- * no está abierta, lleva el globo rojo de notificación (como los de Apple) con cuántos son.
+ * "La pantalla no miente": si el canal en vivo se cae, el cortador lo ve arriba en cualquier
+ * ancho (en el riel vertical el indicador es solo un punto). Espera 4 s antes de aparecer para
+ * no parpadear en la primera conexión ni en una reconexión rápida.
  */
-function Menu({ vista, setVista, porLlegar, porCortar }: { vista: Vista; setVista: (v: Vista) => void; porLlegar: number | null; porCortar: number | null }) {
-    const opciones: [Vista, string, string, number | null, string][] = [
-        ['panel', 'Panel de corte', 'fi-rr-scissors', null, ''],
-        ['cortes', 'Órdenes de corte', 'fi-rr-document', porCortar, 'por cortar'],
-        ['por_llegar', 'Por llegar', 'fi-rr-truck-side', porLlegar, 'en camino']
-    ];
+function CintaConexion({ estado }: { estado: EstadoEnVivo }) {
+    const [visible, setVisible] = useState(false);
+    useEffect(() => {
+        if (estado === 'en_vivo') { setVisible(false); return; }
+        const t = setTimeout(() => setVisible(true), 4000);
+        return () => clearTimeout(t);
+    }, [estado]);
+    if (!visible) return null;
+    const caido = estado === 'sin_conexion';
     return (
-        <nav aria-label="Menú del portal" className="flex gap-1 border-b border-slate-200 -mb-2">
-            {opciones.map(([valor, texto, icono, cuenta, que]) => (
-                <button key={valor} type="button" onClick={() => setVista(valor)} aria-current={vista === valor ? 'page' : undefined}
-                    aria-label={cuenta && vista !== valor ? `${texto}, ${cuenta} ${que}` : undefined}
-                    className={`relative h-12 px-5 -mb-px inline-flex items-center gap-2 text-base font-semibold border-b-2 cursor-pointer transition-colors ${vista === valor ? 'border-gh-primaryHover text-gh-primaryHover' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
-                    <i className={`fi ${icono} leading-none`} aria-hidden="true" />{texto}
-                    {cuenta !== null && cuenta > 0 && vista !== valor && (
-                        <span aria-hidden="true"
-                            className="absolute top-1 right-0 min-w-[22px] h-[22px] px-1.5 rounded-full bg-[#FF3B30] text-white text-xs font-bold leading-none inline-flex items-center justify-center tabular-nums ring-2 ring-white shadow-sm">
-                            {cuenta > 99 ? '99+' : cuenta}
-                        </span>
-                    )}
-                </button>
-            ))}
-        </nav>
+        <p role="status" className={`gh-aparece flex-shrink-0 flex items-center gap-2.5 px-5 py-2.5 text-[15px] font-semibold border-b ${caido ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-amber-50 text-amber-900 border-amber-200'}`}>
+            <i className={`fi ${caido ? 'fi-rr-wifi-slash' : 'fi-rr-refresh'} leading-none`} aria-hidden="true" />
+            {caido ? 'Sin conexión: lo que ves puede estar desactualizado. Reintentando…' : 'Conectando… los cambios aparecerán solos en cuanto vuelva la conexión.'}
+        </p>
     );
 }
 
 function IndicadorEnVivo({ estado }: { estado: EstadoEnVivo }) {
     const [texto, punto] = estado === 'en_vivo' ? ['En vivo', 'bg-emerald-500'] : estado === 'conectando' ? ['Conectando…', 'bg-amber-400'] : ['Sin conexión', 'bg-rose-500'];
     return (
-        <span className="hidden md:inline-flex items-center gap-2 h-9 px-3.5 rounded-full bg-slate-100 text-sm font-semibold text-slate-700" role="status">
-            <span className={`w-2 h-2 rounded-full ${punto}`} aria-hidden="true" />{texto}
+        <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-slate-600 lg:px-0.5" role="status" title={texto}>
+            <span className={`w-2 h-2 rounded-full ${punto} ${estado === 'en_vivo' ? 'shadow-[0_0_0_3px_rgb(16_185_129/0.18)]' : ''}`} aria-hidden="true" />
+            <span className="hidden lg:inline">{texto}</span>
         </span>
-    );
-}
-
-function Filtros({ filtro, setFiltro, extendidos, pendientes }: { filtro: Filtro; setFiltro: (f: Filtro) => void; extendidos: number; pendientes: number }) {
-    const opciones: [Filtro, string][] = [['todos', `Todos (${extendidos + pendientes})`], ['extendidos', `En reposo (${extendidos})`], ['por_medir', `Por medir (${pendientes})`]];
-    return (
-        <div className="inline-flex self-start sm:self-end gap-1 p-1 rounded-2xl border border-slate-200 bg-white" role="group" aria-label="Filtrar lotes">
-            {opciones.map(([valor, texto]) => (
-                <button key={valor} type="button" aria-pressed={filtro === valor} onClick={() => setFiltro(valor)}
-                    className="h-9 px-4 rounded-xl text-sm font-semibold text-slate-600 cursor-pointer hover:text-gh-primaryHover aria-pressed:bg-gh-primaryHover aria-pressed:text-white">
-                    {texto}
-                </button>
-            ))}
-        </div>
-    );
-}
-
-function Resumen({ datos, reloj }: { datos: DatosTablero; reloj: number }) {
-    const rollosPorMedir = datos.pendientes.reduce((s, l) => s + l.rollos.length, 0);
-    const kg = datos.pendientes.reduce((s, l) => s + l.kg, 0);
-    const listos = datos.extendidos.filter(l => l.listoDesde && new Date(l.listoDesde).getTime() <= reloj).length;
-    // El que lleva más tiempo tendido (la lista viene ordenada por cuándo queda listo).
-    const masViejo = datos.extendidos.filter(l => l.tendidoEn).sort((a, b) => a.tendidoEn!.localeCompare(b.tendidoEn!))[0];
-    const kgTendidos = datos.extendidos.reduce((s, l) => s + l.kg, 0);
-    const rollosTendidos = datos.extendidos.reduce((s, l) => s + l.rollos.length, 0);
-    return (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-            <Cifra titulo="Por medir y reposar" valor={String(datos.pendientes.length)} unidad="lotes" icono="fi-rr-clipboard-check" tono="rosa"
-                nota={`${mostrar(rollosPorMedir, 0)} rollos · ${mostrar(kg, 1)} kg confirmados`} />
-            <Cifra titulo="En reposo" valor={String(datos.extendidos.length)} unidad="lotes" icono="fi-rr-memo-pad" tono="verde"
-                nota={`${listos} listo${listos === 1 ? '' : 's'} para corte · ${datos.extendidos.length - listos} en reposo`} notaClase="text-emerald-700 font-semibold" />
-            <Cifra titulo="Mayor tiempo en reposo" valor={masViejo?.tendidoEn ? duracion(reloj - new Date(masViejo.tendidoEn).getTime()).replace(' min', 'm').replace(' h ', 'h ') : '—'} icono="fi-rr-clock" tono="ambar"
-                nota={masViejo ? `${masViejo.lote}${masViejo.mesa ? ` · ${masViejo.mesa}` : ''}` : 'Nada en reposo'} />
-            <Cifra titulo="Peso en reposo" valor={mostrar(kgTendidos, 1)} unidad="kg" icono="fi-rr-scale" tono="gris"
-                nota={`${mostrar(rollosTendidos, 0)} rollo${rollosTendidos === 1 ? '' : 's'} tendido${rollosTendidos === 1 ? '' : 's'}`} />
-        </div>
-    );
-}
-
-const TONOS = {
-    rosa: 'bg-gh-primarySoft text-gh-primaryHover border-pink-100',
-    verde: 'bg-emerald-50 text-emerald-700 border-emerald-100',
-    ambar: 'bg-amber-50 text-amber-600 border-amber-100',
-    gris: 'bg-slate-50 text-slate-600 border-slate-200'
-};
-
-function Cifra({ titulo, valor, unidad, nota, icono, tono, notaClase = 'text-slate-500' }: {
-    titulo: string; valor: string; unidad?: string; nota: string; icono: string; tono: keyof typeof TONOS; notaClase?: string;
-}) {
-    return (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex items-start justify-between gap-4">
-            <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-600">{titulo}</p>
-                <p className="mt-2 flex items-baseline gap-2">
-                    <span className="text-4xl font-black text-slate-900 tabular-nums leading-none">{valor}</span>
-                    {unidad && <span className="text-lg font-semibold text-slate-500">{unidad}</span>}
-                </p>
-                <p className={`text-sm mt-3 ${notaClase}`}>{nota}</p>
-            </div>
-            <span className={`w-12 h-12 rounded-xl border flex items-center justify-center flex-shrink-0 ${TONOS[tono]}`}>
-                <i className={`fi ${icono} text-lg leading-none`} aria-hidden="true" />
-            </span>
-        </div>
-    );
-}
-
-function TablaPendientes({ lotes, total, reloj, hayBusqueda, onTender, onDevolver }: {
-    lotes: LotePendiente[]; total: number; reloj: number; hayBusqueda: boolean; onTender: (l: LotePendiente) => void;
-    /** Un rollo del lote con defecto, antes de tenderlo: vuelve al proveedor. */
-    onDevolver: (l: LotePendiente) => void;
-}) {
-    return (
-        <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="px-8 py-6 flex flex-wrap items-start justify-between gap-3">
-                <div>
-                    <h2 className="text-xl font-bold text-slate-900 flex items-center gap-3">
-                        Lotes confirmados — pendientes de medir y reposar
-                        <span className="text-sm font-semibold border rounded-full px-3 py-0.5 bg-gh-primarySoft text-gh-primaryHover border-pink-200">{total} en bodega</span>
-                    </h2>
-                    <p className="text-sm text-slate-500 mt-1">Material recibido y confirmado en bodega. Se mide el ancho de cada rollo y se tiende.</p>
-                </div>
-            </div>
-            {lotes.length ? (
-                <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                        <thead>
-                            <tr className="text-left text-xs font-bold uppercase tracking-wider text-slate-500 bg-slate-50 border-y border-slate-200">
-                                <th className="py-4 pl-8 pr-4">Lote / Orden</th><th className="py-4 px-4">Tela y color</th><th className="py-4 px-4">Rollos y peso</th>
-                                <th className="py-4 px-4">Confirmado en bodega</th><th className="py-4 px-4">Estado</th><th className="py-4 pr-8 pl-4 text-right">Acción</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {lotes.map((l) => (
-                                <tr key={l.lote} className="border-b border-slate-100 last:border-0">
-                                    <td className="py-5 pl-8 pr-4">
-                                        <p className="font-mono text-base font-bold text-slate-900">{l.lote}</p>
-                                        <p className="text-slate-500">{[l.orden, l.proveedor].filter(Boolean).join(' · ')}</p>
-                                    </td>
-                                    <td className="py-5 px-4">
-                                        <div className="flex items-center gap-3">
-                                            <Muestra hex={l.colorHex} />
-                                            <div>
-                                                <p className="text-base font-semibold text-slate-900">{telaColor(l)}</p>
-                                                <p className="text-slate-500">Ancho por medir</p>
-                                            </div>
-                                        </div>
-                                    </td>
-                                    <td className="py-5 px-4">
-                                        <p className="text-base font-semibold text-slate-900">{l.rollos.length} rollo{l.rollos.length === 1 ? '' : 's'}</p>
-                                        <p className="text-slate-500 tabular-nums">{kilos(l.kg)} recibidos</p>
-                                    </td>
-                                    <td className="py-5 px-4">
-                                        <p className="text-base font-semibold text-slate-900">{cuando(l.confirmado, reloj)}</p>
-                                        <p className="text-slate-500">hace {duracion(reloj - new Date(l.confirmado).getTime())}</p>
-                                    </td>
-                                    <td className="py-5 px-4">
-                                        {l.sinMedir
-                                            ? <span className="inline-flex items-center rounded-full border px-3 py-1 font-semibold bg-amber-50 text-amber-700 border-amber-200">Listo para medir</span>
-                                            : <span className="inline-flex items-center rounded-full border px-3 py-1 font-semibold bg-emerald-50 text-emerald-700 border-emerald-200">Medido · por tender</span>}
-                                    </td>
-                                    <td className="py-5 pr-8 pl-4 text-right">
-                                        {/* Todos iguales: ninguno se resalta mientras no haya una prioridad real (2026-12-02). */}
-                                        <div className="inline-flex items-center gap-2">
-                                            <button type="button" onClick={() => onDevolver(l)} title="Devolver rollos de este lote al proveedor"
-                                                className="btn btn-secondary !text-rose-600 hover:!border-rose-300 whitespace-nowrap">
-                                                <i className="fi fi-rr-undo leading-none" aria-hidden="true" />Devolver
-                                            </button>
-                                            <button type="button" onClick={() => onTender(l)} className="btn btn-secondary whitespace-nowrap">
-                                                Medir y Reposar
-                                            </button>
-                                        </div>
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-            ) : <Vacio texto={hayBusqueda ? 'Ningún lote pendiente coincide con la búsqueda.' : 'No hay lotes pendientes de medir y reposar.'} />}
-        </section>
-    );
-}
-
-const Vacio = ({ texto }: { texto: string }) => <p className="text-sm text-slate-400 text-center py-10">{texto}</p>;
-
-/** Mientras llega el primer tablero: la forma de la pantalla, sin datos inventados. */
-function Esqueleto() {
-    return (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5" aria-hidden="true">
-            {[0, 1, 2, 3].map(i => <div key={i} className="h-36 rounded-2xl bg-white/70 border border-slate-200 animate-pulse" />)}
-        </div>
     );
 }

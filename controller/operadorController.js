@@ -11,12 +11,15 @@ import { usuarioDeSesion } from '../middlewares/authMiddleware.js';
 import { OPCIONES_COOKIE_SESION } from '../helpers/genToken.js';
 import { PORTAL_URL } from '../config/marca.js';
 import { tableroCorte, avisarPanelCorte, CANAL_PANEL_CORTE } from '../helpers/tableroCorte.js';
-import { validarMedirYTender, medirYTenderLote, validarFinalizarExtendido, finalizarExtendidoLote, validarRollosConMotivo, LOTE_RE } from '../helpers/rollosTela.js';
+import { validarMedirYTender, medirYTenderLote, validarFinalizarExtendido, finalizarExtendidoLote, validarRollosConMotivo, leerCodigosRollos, LOTE_RE } from '../helpers/rollosTela.js';
+import { separarRollosParaCorte, soltarRollosDeCorte, mensajeSeparados, leerLargosRollos, pasarACortarSeparados, mensajePasarACortar, leerAsignacionRollo, asignarRolloListo, mensajeAsignado, leerPiezasRollo, registrarPiezasRollo, mensajePiezasRollo, leerCorreccionAncho, corregirAnchoRollo, mensajeAnchoCorregido, leerCorreccionLargo, corregirLargoRollo, mensajeLargoCorregido, quitarRolloDeCorte, moverRolloDeCorte, leerMoverRollo, mensajeQuitado, mensajeMovido } from '../helpers/ordenesCorte.js';
 import { devolverRollosDeBodega } from '../helpers/despachosProveedor.js';
 import { avisarPortal } from '../helpers/portalProveedor.js';
 import { enviarDevolucionRollos } from '../helpers/mailPedidoProveedor.js';
 import { abrirCanalSse } from '../helpers/sseManager.js';
 import db from '../config/bd.js';
+import { OrdenCorte } from '../models/index.js';
+import { enviarPdfCorte } from './ordenCorteController.js';
 
 export const ROL_OPERADOR = 'OPERADOR';
 
@@ -181,4 +184,198 @@ export const verificarCodigoOperador = (req, res) =>
 export const salirOperador = (req, res) => {
     res.clearCookie('_token', OPCIONES_COOKIE_SESION);
     return res.json({ ok: true });
+};
+
+// ── Separar rollos en reposo para un corte sin tela (2026-12-11) ─────────────────────────
+
+const CORTE_RE = /^CT-\d+$/;
+
+/**
+ * POST /operador/api/cortes/:numero/separar y …/soltar — { rollos: ['R-1', …], codigoEmpleado }.
+ * Separar aparta rollos en reposo, que sirven por ancho, para un corte guardado sin tela;
+ * soltar los deja libres otra vez (helpers/ordenesCorte.js). Código de empleado de ESTA sesión
+ * (en la ruta); cada paso queda en la bitácora del rollo.
+ */
+const accionSeparar = (separar) => async (req, res) => {
+    const numeroCorte = String(req.params.numero || '');
+    if (!CORTE_RE.test(numeroCorte)) return res.status(404).json({ ok: false, mensaje: 'Esa orden de corte no existe.' });
+    const { codigos, error } = leerCodigosRollos(req.body);
+    if (error) return res.status(400).json({ ok: false, mensaje: error });
+    let rollos;
+    try {
+        ({ rollos } = await db.transaction(transaction => (separar ? separarRollosParaCorte : soltarRollosDeCorte)({
+            numeroCorte, codigos, actor: actorDelOperador(req), transaction
+        })));
+    } catch (e) {
+        if (e.publico) return res.status(e.status || 400).json({ ok: false, mensaje: e.message });
+        console.error(`operadorController(${separar ? 'separar' : 'soltar'}):`, e);
+        return res.status(500).json({ ok: false, mensaje: separar ? 'No se pudo separar el rollo. Intenta de nuevo.' : 'No se pudo soltar el rollo. Intenta de nuevo.' });
+    }
+    avisarPanelCorte();   // el portal y la pantalla de rollos del panel lo ven en vivo
+    return res.json({ ok: true, mensaje: mensajeSeparados(rollos, numeroCorte, separar) });
+};
+export const separarRollosOperador = accionSeparar(true);
+export const soltarRollosOperador = accionSeparar(false);
+
+/**
+ * POST /operador/api/cortes/:numero/rollos — { rollos: [{ codigo, metros? }] } (2026-12-12).
+ * Un corte sin tela toma sus rollos separados ya listos, cada uno con el largo que escribió el
+ * cortador (si estaba sin medir) y todas las capas que le caben (helpers/ordenesCorte.js
+ * pasarACortarSeparados → asignarRollosCorte, lo mismo que el panel). Con su usuario, sin
+ * código: igual que medir al tender. Queda en la bitácora del corte y de cada rollo.
+ */
+export const pasarACortarOperador = async (req, res) => {
+    const numeroCorte = String(req.params.numero || '');
+    if (!CORTE_RE.test(numeroCorte)) return res.status(404).json({ ok: false, mensaje: 'Esa orden de corte no existe.' });
+    const { rollos, error } = leerLargosRollos(req.body);
+    if (error) return res.status(400).json({ ok: false, mensaje: error });
+    let hecho;
+    try {
+        hecho = await db.transaction(transaction => pasarACortarSeparados({ numeroCorte, rollos, actor: actorDelOperador(req), transaction }));
+    } catch (e) {
+        if (e.publico) return res.status(e.status || 400).json({ ok: false, mensaje: e.message });
+        console.error('operadorController(pasar a cortar):', e);
+        return res.status(500).json({ ok: false, mensaje: 'No se pudo guardar el largo. Intenta de nuevo.' });
+    }
+    avisarPanelCorte();   // el portal y el panel lo ven en vivo
+    return res.json({ ok: true, mensaje: mensajePasarACortar(numeroCorte, hecho.rollos, hecho.capas) });
+};
+
+/**
+ * POST /operador/api/rollos/:codigo/asignar — { metros?, corte? } (2026-12-15). Desde la tarjeta
+ * de un rollo listo: su largo (si estaba sin medir) y/o el corte sin tela al que va
+ * (asignarRolloListo). Con su usuario, sin código: igual que escribir el largo en la orden.
+ */
+export const asignarRolloOperador = async (req, res) => {
+    const codigo = String(req.params.codigo || '');
+    if (!/^R-\d+$/.test(codigo)) return res.status(404).json({ ok: false, mensaje: 'Ese rollo no existe.' });
+    const { cm, numeroCorte, error } = leerAsignacionRollo(req.body);
+    if (error) return res.status(400).json({ ok: false, mensaje: error });
+    let hecho;
+    try {
+        hecho = await db.transaction(transaction => asignarRolloListo({ codigo, cm, numeroCorte, actor: actorDelOperador(req), transaction }));
+    } catch (e) {
+        if (e.publico) return res.status(e.status || 400).json({ ok: false, mensaje: e.message });
+        console.error('operadorController(asignar rollo):', e);
+        return res.status(500).json({ ok: false, mensaje: 'No se pudo guardar. Intenta de nuevo.' });
+    }
+    avisarPanelCorte();
+    return res.json({ ok: true, mensaje: mensajeAsignado(hecho) });
+};
+
+/**
+ * POST /operador/api/rollos/:codigo/largo — { metros, motivo } (2026-12-18). Corrige el largo de
+ * un rollo ya medido mientras no se haya confirmado su despiece ni registrado el corte
+ * (corregirLargoRollo). Con su usuario, sin código; el motivo queda en la constancia del rollo.
+ */
+export const corregirLargoOperador = async (req, res) => {
+    const codigo = String(req.params.codigo || '');
+    if (!/^R-\d+$/.test(codigo)) return res.status(404).json({ ok: false, mensaje: 'Ese rollo no existe.' });
+    const { cm, motivo, error } = leerCorreccionLargo(req.body);
+    if (error) return res.status(400).json({ ok: false, mensaje: error });
+    let hecho;
+    try {
+        hecho = await db.transaction(transaction => corregirLargoRollo({ codigo, cm, motivo, actor: actorDelOperador(req), transaction }));
+    } catch (e) {
+        if (e.publico) return res.status(e.status || 400).json({ ok: false, mensaje: e.message });
+        console.error('operadorController(corregir largo):', e);
+        return res.status(500).json({ ok: false, mensaje: 'No se pudo guardar. Intenta de nuevo.' });
+    }
+    avisarPanelCorte();
+    return res.json({ ok: true, mensaje: mensajeLargoCorregido(hecho) });
+};
+
+/**
+ * POST /operador/api/rollos/:codigo/ancho — { anchoM, motivo } (2026-12-16). Corrige el ancho de
+ * un rollo tendido que no está en ninguna orden (corregirAnchoRollo). Con su usuario, sin código,
+ * igual que medir al tender; el motivo queda en la constancia del rollo.
+ */
+export const corregirAnchoOperador = async (req, res) => {
+    const codigo = String(req.params.codigo || '');
+    if (!/^R-\d+$/.test(codigo)) return res.status(404).json({ ok: false, mensaje: 'Ese rollo no existe.' });
+    const { anchoCm, motivo, error } = leerCorreccionAncho(req.body);
+    if (error) return res.status(400).json({ ok: false, mensaje: error });
+    let hecho;
+    try {
+        hecho = await db.transaction(transaction => corregirAnchoRollo({ codigo, anchoCm, motivo, actor: actorDelOperador(req), transaction }));
+    } catch (e) {
+        if (e.publico) return res.status(e.status || 400).json({ ok: false, mensaje: e.message });
+        console.error('operadorController(corregir ancho):', e);
+        return res.status(500).json({ ok: false, mensaje: 'No se pudo guardar. Intenta de nuevo.' });
+    }
+    avisarPanelCorte();
+    return res.json({ ok: true, mensaje: mensajeAnchoCorregido(hecho) });
+};
+
+/**
+ * POST /operador/api/cortes/:numero/rollos/:codigo/piezas — { piezas: [{ clave, sacadas }], motivo? }
+ * (2026-12-15). Lo que de verdad salió de un rollo de la orden, por pieza del trazo, y por qué
+ * faltaron (registrarPiezasRollo). Solo constancia; con su usuario, sin código.
+ */
+export const piezasRolloOperador = async (req, res) => {
+    const numeroCorte = String(req.params.numero || '');
+    const codigo = String(req.params.codigo || '');
+    if (!CORTE_RE.test(numeroCorte) || !/^R-\d+$/.test(codigo)) return res.status(404).json({ ok: false, mensaje: 'Ese rollo no está en esta orden.' });
+    const { piezas, motivo, error } = leerPiezasRollo(req.body);
+    if (error) return res.status(400).json({ ok: false, mensaje: error });
+    let hecho;
+    try {
+        hecho = await db.transaction(transaction => registrarPiezasRollo({ numeroCorte, codigo, piezas, motivo, actor: actorDelOperador(req), transaction }));
+    } catch (e) {
+        if (e.publico) return res.status(e.status || 400).json({ ok: false, mensaje: e.message });
+        console.error('operadorController(piezas del rollo):', e);
+        return res.status(500).json({ ok: false, mensaje: 'No se pudieron guardar las piezas. Intenta de nuevo.' });
+    }
+    avisarPanelCorte();
+    return res.json({ ok: true, mensaje: mensajePiezasRollo(hecho) });
+};
+
+/**
+ * POST /operador/api/cortes/:numero/rollos/:codigo/quitar y /mover — { corte } (2026-12-18).
+ * Un rollo de una orden por cortar, antes de confirmar su despiece: vuelve a "listo para cortar"
+ * (quitarRolloDeCorte) o pasa a otro corte de su tela (moverRolloDeCorte). Con su usuario, sin código.
+ */
+const sacarRolloDeCorte = (mover) => async (req, res) => {
+    const numeroCorte = String(req.params.numero || '');
+    const codigo = String(req.params.codigo || '');
+    if (!CORTE_RE.test(numeroCorte) || !/^R-\d+$/.test(codigo)) return res.status(404).json({ ok: false, mensaje: 'Ese rollo no está en esta orden.' });
+    const { numeroCorte: hacia, error } = mover ? leerMoverRollo(req.body) : {};
+    if (error) return res.status(400).json({ ok: false, mensaje: error });
+    let mensaje;
+    try {
+        mensaje = await db.transaction(async transaction => {
+            const actor = actorDelOperador(req);
+            return mover
+                ? mensajeMovido(await moverRolloDeCorte({ desde: numeroCorte, hacia, codigo, actor, transaction }))
+                : mensajeQuitado(await quitarRolloDeCorte({ numeroCorte, codigo, actor, transaction }));
+        });
+    } catch (e) {
+        if (e.publico) return res.status(e.status || 400).json({ ok: false, mensaje: e.message });
+        console.error('operadorController(sacar rollo del corte):', e);
+        return res.status(500).json({ ok: false, mensaje: 'No se pudo guardar. Intenta de nuevo.' });
+    }
+    avisarPanelCorte();
+    return res.json({ ok: true, mensaje });
+};
+export const quitarRolloOperador = sacarRolloDeCorte(false);
+export const moverRolloOperador = sacarRolloDeCorte(true);
+
+/**
+ * GET /operador/api/cortes/:numero/pdf — la hoja de la orden de corte, la misma del panel
+ * (enviarPdfCorte, 2026-12-12). Solo de las órdenes que el portal muestra (por cortar o
+ * cortadas); la app la pide con fetch, la muestra en una ventana y desde ahí se descarga (la
+ * URL escrita en la barra da 404).
+ */
+export const pdfCorteOperador = async (req, res) => {
+    const fallo = (status, mensaje) => res.status(status).json({ ok: false, mensaje });
+    const numeroCorte = String(req.params.numero || '');
+    if (!CORTE_RE.test(numeroCorte)) return fallo(404, 'Esa orden de corte no existe.');
+    try {
+        const corte = await OrdenCorte.findOne({ where: { numeroCorte, estado: ['borrador', 'cortada'] }, attributes: ['idOrdenCorte'] });
+        if (!corte) return fallo(404, 'Esa orden de corte no existe.');
+        return enviarPdfCorte(res, corte.idOrdenCorte, { fallo });
+    } catch (e) {
+        console.error('operadorController(pdf):', e);
+        return fallo(500, 'No se pudo generar el PDF del corte.');
+    }
 };
