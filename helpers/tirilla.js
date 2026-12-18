@@ -1,9 +1,5 @@
 import PDFDocument from 'pdfkit';
-import path from 'path';
-import { fileURLToPath } from 'url';
-
-const __dirname_tirilla = path.dirname(fileURLToPath(import.meta.url));
-const LOGO_PATH = path.resolve(__dirname_tirilla, '../public/img/logo.png');
+import { LOGO_ARCHIVO as LOGO_PATH } from '../config/marca.js';
 
 // Base de las tirillas de 80mm del panel. Antes cada comprobante repetía las mismas
 // funciones (`hr`, `hrDot`, `rowKV`), la misma cabecera con logo y razón social y el

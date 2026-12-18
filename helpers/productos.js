@@ -6,7 +6,7 @@ import VariacionesProducto from '../models/VariacionesProducto.js';
 import { normalizarFamilia } from './helpers.js';
 import { siguienteNumero } from './secuencias.js';
 
-// Compartido entre el alta manual de producto (adminControllers.js#saveProduct) y el
+// Compartido entre el alta manual de producto (controller/admin/productosController.js#saveProduct) y el
 // importador masivo de Excel (importacionesController.js). Antes vivían duplicadas: ya nos
 // pasó una vez con el algoritmo de kitting que dos copias del mismo cálculo se
 // desalinearon sin que nadie lo notara — un solo lugar evita que vuelva a pasar acá.

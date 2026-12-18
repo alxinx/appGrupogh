@@ -1,8 +1,7 @@
-import { fileURLToPath } from 'url';
-import path from 'path';
 import PDFDocument from 'pdfkit';
 import { NOMBRE_EMPRESA } from '../config/marca.js';
 import { ETIQUETA_ESTADO_CORTE } from './ordenesCorte.js';
+import { LOGO_ARCHIVO as LOGO_PATH } from '../config/marca.js';
 
 // Hoja de la orden de corte para el cortador (GET /admin/procesos/cortes/:id/pdf). Sigue el
 // formato que el taller usaba a mano (taller/CORTES/ORDEN DE CORTE (1).pdf): encabezado con
@@ -11,8 +10,6 @@ import { ETIQUETA_ESTADO_CORTE } from './ordenesCorte.js';
 // esa hoja no tenía y el sistema ya sabe: rollos con sus capas, prendas por color y talla.
 // Los datos llegan ya presentados por `detalleCorte` (controller/ordenCorteController.js),
 // la misma copia que pinta la pantalla. Se escribe en streaming sobre `destino` (§11).
-
-const LOGO_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public/img/logo.png');
 
 // Paleta de marca (CLAUDE.md §4.1/§4.3), la misma de helpers/fichaConfeccionPdf.js.
 const PINK = '#E24C95';

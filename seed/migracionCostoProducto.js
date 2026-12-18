@@ -8,7 +8,7 @@ dotenv.config();
 //
 // Es un campo TEMPORAL: por eso la migración trae su reversión. Si se decide retirarlo,
 // correr con --revertir y quitar el campo del modelo, del formulario y de la whitelist
-// de adminControllers.
+// de controller/admin/productosController.js.
 //
 //   node ./seed/migracionCostoProducto.js
 //   node ./seed/migracionCostoProducto.js --revertir

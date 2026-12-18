@@ -1,4 +1,6 @@
 import dotenv from 'dotenv';
+import path from 'path';
+import { fileURLToPath } from 'url';
 dotenv.config();
 
 // Fuente única de la marca para todo lo que sale del backend hacia afuera: correos,
@@ -27,6 +29,9 @@ export const WEB_STORE_URL = sinBarraFinal(process.env.WEB_STORE_URL || 'https:/
 export const PORTAL_PROVEEDORES_URL = sinBarraFinal(process.env.PORTAL_PROVEEDORES_URL || WEB_STORE_URL);
 
 export const LOGO_URL = `${WEB_STORE_URL}/logo.png`;
+
+// El mismo logo como archivo, para los PDF que lo dibujan (tirillas, informes, órdenes).
+export const LOGO_ARCHIVO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public/img/logo.png');
 
 /**
  * Panel/API de este backend, como URL absoluta y alcanzable desde afuera.

@@ -50,7 +50,7 @@ const Productos = db.define('PRODUCTOS', {
     // al sumar. Mismo (10,2) que los precios de esta tabla para poder compararlos
     // sin conversiones.
     // Para retirarlo: quitar este bloque, el campo del formulario, la whitelist de
-    // adminControllers y correr la migración con --revertir.
+    // controller/admin/productosController.js y correr la migración con --revertir.
     costo: {
         type: DataTypes.DECIMAL(10, 2),
         allowNull: true,

@@ -18,13 +18,8 @@ import { validarDescripcionEgreso } from '../helpers/descripcionEgreso.js';
 import { listarSubcuentasPuc, subcuentaPucValida, MENSAJE_PUC_REQUERIDA, INCLUDE_PUC, etiquetaPuc } from '../helpers/pucEgresos.js';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
-import { fileURLToPath } from 'url';
-import path from 'path';
 import db from '../config/bd.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname  = path.dirname(__filename);
-const LOGO_PATH  = path.resolve(__dirname, '../public/img/logo.png');
 import { addClient, removeClient, sendEvent, broadcast } from '../helpers/sseManager.js';
 import { resolverIds } from '../middlewares/verificarPermisoEmpleado.js';
 import { Upload } from '@aws-sdk/lib-storage';
@@ -34,6 +29,7 @@ import { tituloLista } from '../helpers/textoLista.js';
 import { prepararVoucher } from '../helpers/voucherTraslado.js';
 import { resumenPendientes, wherePendienteAceptar } from '../helpers/trasladosPendientes.js';
 import { generarPDFTraslado, buscarTrasladoParaPDF } from '../helpers/pdfTraslado.js';
+import { LOGO_ARCHIVO as LOGO_PATH } from '../config/marca.js';
 import { invalidarContadoresAdmin } from '../middlewares/adminMenuMiddleware.js';
 import { randomUUID } from 'crypto';
 import { crearConCodigo, siguienteNumero } from '../helpers/secuencias.js';
@@ -1632,7 +1628,7 @@ const misClienteDetallePage = async (req, res) => {
 // cada una) entre las facturas de crédito pendientes de este cliente EN ESTA TIENDA
 // únicamente — mismo criterio FIFO (más antigua primero, y dentro de una misma factura,
 // las líneas de pago se aplican en el orden en que las mandó el operador) que el "abono
-// global" de administración (controller/adminControllers.js `abonoGlobalCliente`, que solo
+// global" de administración (controller/admin/abonosClientesController.js `abonoGlobalCliente`, que solo
 // admite una línea), pero acotado por idPuntoDeVenta: un vendedor no debe poder mover el
 // saldo de una factura de otra sede que ni siquiera puede ver en esta página.
 //
@@ -4407,7 +4403,6 @@ const getTotalEgresosHoy = async (req, res) => {
         return res.status(500).json({ success: false });
     }
 };
-
 
 // ─── TRASLADO DE EFECTIVO A UNA CAJA O CUENTA DEL NEGOCIO ────────────────────
 //

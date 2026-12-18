@@ -17,16 +17,14 @@ import {
 const codigoDosificacion = (idDosificacion) =>
     `D${String(idDosificacion || '').substring(0, 4).toUpperCase()}`;
 import dotenv from "dotenv"
-import path from 'path';
-import { fileURLToPath } from 'url';
 import QRCode from 'qrcode';
 import { broadcast } from '../helpers/sseManager.js';
 import { crearConCodigo } from '../helpers/secuencias.js';
 import { calcularKitting } from '../src/js/dosificador.js';
 import { PORTAL_URL } from '../config/marca.js';
+import { LOGO_ARCHIVO } from '../config/marca.js';
 
 dotenv.config()
-
 
 //DASHBOARD DOSIDI
 const homeDose = async (req, res) => {
@@ -48,7 +46,6 @@ const newDose = async (req, res) => {
         btnName: "Guardar Dosificación"
     })
 }
-
 
 const guardarDosificacion = async (req, res) => {
     // 1. Extraer ID del JWT (Estructura: usuario { id: { id: "..." } })
@@ -80,7 +77,6 @@ const guardarDosificacion = async (req, res) => {
             mapaPrecios[p.idProducto] = p.valorUnidad;
         });
 
-
         for (const [index, grupo] of resultadoKitting.packs.entries()) {
 
             // El contador debe moverse dentro del map para que cada pack sea único
@@ -103,7 +99,6 @@ const guardarDosificacion = async (req, res) => {
                 transaction: t,
                 returning: true
             });
-
 
             // Preparar los detalles para este grupo de bultos
             const detallesBulk = [];
@@ -164,7 +159,6 @@ function ejecutarAlgoritmoKittingBackend(productosArray, capacidad) {
     });
     return calcularKitting(stock, capacidad);
 }
-
 
 const obtenerDosificacionesPaginadas = async (req, res) => {
     try {
@@ -237,7 +231,6 @@ const obtenerDosificacionesPaginadas = async (req, res) => {
         res.status(500).json({ error: 'Error optimizado' });
     }
 };
-
 
 //VISUAL DE LA DOSIFICACION
 const verDosificacion = async (req, res) => {
@@ -321,7 +314,6 @@ const verDosificacion = async (req, res) => {
     }
 }
 
-
 //formatearFecha
 
 const obtenerMetadataDose = async (req, res) => {
@@ -358,7 +350,6 @@ const obtenerMetadataDose = async (req, res) => {
 
         const calculoSobrantes = dose.capacidadBolsa > 0 ? (totalPrendas % dose.capacidadBolsa) : 0;
 
-
         res.json({
             fechaFormateada: formatearFecha(dose.createdAt),
             // Forzamos la conversión a número por si vienen como String de la DB
@@ -373,7 +364,6 @@ const obtenerMetadataDose = async (req, res) => {
         res.status(500).json({ error: 'Error interno' });
     }
 };
-
 
 const obtenerProductosPorDose = async (req, res) => {
     try {
@@ -412,9 +402,7 @@ const obtenerProductosPorDose = async (req, res) => {
     }
 };
 
-
 //STATS
-
 
 const widgetGlobales = async (req, res) => {
     const [totalDose, totalP] = await Promise.all([
@@ -427,7 +415,6 @@ const widgetGlobales = async (req, res) => {
         totalPacks: totalP
     });
 };
-
 
 const trasladarPacks = async (req, res) => {
     const { packs, idDestino, notas } = req.body;
@@ -593,7 +580,6 @@ const imprimirEtiquetasLote = async (req, res) => {
     }
 };
 
-
 const imprimirEtiquetasPorPack = async (req, res) => {
     try {
         const { idPack } = req.params;
@@ -655,7 +641,6 @@ const imprimirEtiquetasPorPack = async (req, res) => {
 const imprimirComprobanteTraslado = async (req, res) => {
     try {
         const { idTraslado } = req.params;
-        const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
         const fmtFechaHora = (raw) => {
             if (!raw) return '________________________________';
@@ -782,7 +767,7 @@ const imprimirComprobanteTraslado = async (req, res) => {
         let y = MARGIN;
 
         // --- LOGO ---
-        const logoPath = path.join(__dirname, '../public/img/logo.png');
+        const logoPath = LOGO_ARCHIVO;
         try {
             const logoW = 45;
             doc.image(logoPath, (PAGE_W - logoW) / 2, y, { width: logoW });
@@ -988,7 +973,6 @@ const imprimirComprobanteTraslado = async (req, res) => {
 const imprimirGuiaEmpaque = async (req, res) => {
     try {
         const { idDosificacion } = req.params;
-        const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
         // Mismo include/orden que verDosificacion: agrupar por numLote depende de que
         // los bultos lleguen ya ordenados por codigoEtiqueta.
@@ -1061,7 +1045,7 @@ const imprimirGuiaEmpaque = async (req, res) => {
 
         // --- ENCABEZADO ---
         try {
-            doc.image(path.join(__dirname, '../public/img/logo.png'), MARGIN, y, { width: 55 });
+            doc.image(LOGO_ARCHIVO, MARGIN, y, { width: 55 });
         } catch (_) { /* sin logo, seguimos sin bloquear el documento */ }
 
         doc.fillColor('#111827').fontSize(18).font('Helvetica-Bold')

@@ -1,15 +1,11 @@
 import PDFDocument from 'pdfkit';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import { tituloLista } from './textoLista.js';
 import { pesos } from './formatMoney.js';
 import {
     TrasladoEfectivo, TrasladoEfectivoHistorial,
     Empleados, PuntosDeVenta, CajasYBancos
 } from '../models/index.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const LOGO_PATH = path.resolve(__dirname, '../public/img/logo.png');
+import { LOGO_ARCHIVO as LOGO_PATH } from '../config/marca.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Comprobante de un traslado de efectivo.

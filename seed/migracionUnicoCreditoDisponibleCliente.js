@@ -6,7 +6,7 @@ dotenv.config();
 
 // Un cliente puede tener varias filas tipo 'Saldo a Favor' en CREDITO_DISPONIBLE_CLIENTE,
 // pero nunca más de una 'Credito' — esa fila es el cupo del cliente, no una transacción
-// repetible (ver comentario en controller/adminControllers.js `asignarCreditoDisponibleCliente`,
+// repetible (ver comentario en controller/admin/creditoClientesController.js `asignarCreditoDisponibleCliente`,
 // que ya rechaza la segunda con un 409). Pero ese chequeo es "leer y luego crear": dos
 // peticiones casi simultáneas (doble clic, dos pestañas) pueden las dos pasar el `findOne`
 // antes de que cualquiera cree su fila, y quedar dos 'Credito' para el mismo cliente —

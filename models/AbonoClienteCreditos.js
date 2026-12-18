@@ -2,7 +2,7 @@ import { DataTypes } from "sequelize";
 import db from "../config/bd.js";
 
 // Ledger append-only de abonos a facturas de crédito de cliente — mismo patrón que
-// CUENTAS_POR_PAGAR (proveedores, controller/adminControllers.js `registrarAbonoProveedor`):
+// CUENTAS_POR_PAGAR (proveedores, controller/admin/cuentasPorPagarController.js `registrarAbonoProveedor`):
 // cada abono es una fila nueva que ya trae el saldo restante después de aplicarse
 // (`valorPorPagar`), no una suma que hay que recalcular cada vez. La fila más reciente por
 // factura (`createdAt` DESC) es la deuda actual de esa factura.

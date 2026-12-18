@@ -15,7 +15,7 @@ import { listarConfeccionistas, resumenConfeccionistas, keyFotoConfeccionista, E
 import { INCLUDES_IMAGEN_FICHA, INCLUDE_CREADOR_FICHA, keyImagenFicha, detalleBibliotecaFichas, presentarFichaBiblioteca } from '../helpers/bibliotecaFichas.js';
 
 // Caja de recorte de la foto de un material: igual a la de una foto de producto
-// (FOTO_PRODUCTO en adminControllers.js) — cuadrada, sin recortar ('inside'), porque acá
+// (FOTO_PRODUCTO en controller/admin/productosController.js) — cuadrada, sin recortar ('inside'), porque acá
 // también importa ver la pieza completa, no solo un recorte centrado.
 const FOTO_INSUMO = { ancho: 1000, alto: 1000, ajuste: 'inside' };
 
@@ -177,7 +177,7 @@ const homeFichasConfeccion = (req, res) => {
 const homeFichaConfeccionNueva = async (req, res) => {
     try {
         // Familias existentes para el datalist de "Crear familia" del paso 1 — mismo
-        // criterio que el datalist de familia del alta de producto (adminControllers.js
+        // criterio que el datalist de familia del alta de producto (controller/admin/productosController.js
         // dashboardInventorys): escribir el nombre exacto de una que ya existe es lo que
         // hace que crearFamiliaDxf la asocie en vez de crear una nueva (CLAUDE.md DRY).
         const familias = await Familia.findAll({ attributes: ['idFamilia', 'nombreFamilia'], order: [['nombreFamilia', 'ASC']] });
@@ -203,7 +203,7 @@ const homeFichaConfeccionNueva = async (req, res) => {
 // GET /admin/procesos/fichas-confeccion/biblioteca — la página es solo el molde (filtros +
 // tabla vacía); el listado en sí lo trae filterFichaConfeccionListJson por fetch, igual
 // patrón que el listado de inventario (src/js/productList.js + controller/
-// adminControllers.js filterProductListJson, CLAUDE.md DRY).
+// controller/admin/productosController.js filterProductListJson, CLAUDE.md DRY).
 const homeFichaConfeccionBiblioteca = async (req, res) => {
     try {
         const [familias, telas] = await Promise.all([
@@ -225,7 +225,7 @@ const homeFichaConfeccionBiblioteca = async (req, res) => {
 
 // Condiciones del listado de la Biblioteca — las usa solo filterFichaConfeccionListJson
 // hoy, pero en un único lugar por si mañana hace falta compartirlas con una exportación
-// (mismo criterio que condicionesListadoProductos, adminControllers.js). `referencia` y
+// (mismo criterio que condicionesListadoProductos, helpers/listadoProductos.js). `referencia` y
 // `materialNombre` son las fotos congeladas de familia/tela en la propia fila (CLAUDE.md
 // §7) — filtrar contra ellas directo evita el join a FICHAS_CONFECCION_DXF que, si la ficha
 // tiene dos telas, ni siquiera identificaría una sola fila de forma simple.

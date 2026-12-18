@@ -1,5 +1,3 @@
-import { fileURLToPath } from 'url';
-import path from 'path';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import sharp from 'sharp';
@@ -8,9 +6,7 @@ import { bajarObjetoPrivado } from './almacenamientoDocumentos.js';
 import { money } from './formatMoney.js';
 import { NOMBRE_EMPRESA } from '../config/marca.js';
 import { urlVerVideo } from './cloudflareStream.js';
-
-const __dirname_ficha = path.dirname(fileURLToPath(import.meta.url));
-const LOGO_PATH = path.resolve(__dirname_ficha, '../public/img/logo.png');
+import { LOGO_ARCHIVO as LOGO_PATH } from '../config/marca.js';
 
 // Paleta — mismo rosa de marca que el resto del proyecto (CLAUDE.md §4.1/§4.3:
 // --color-gh-primaryHover / --color-gh-primarySoft), nunca uno nuevo para este documento.
@@ -36,7 +32,6 @@ const BORDE = '#F0E4EA';
 // generación con IA) y la imagen aprobada de la IA se guarda en WebP (controller/
 // fichaConfeccionMoldeController.js aprobarMoldeIa) — se convierte a PNG acá con sharp antes
 // de `doc.image()`.
-
 
 /**
  * @param {object} ficha - FichaConfeccion con sus includes: dxf, molde, moldeIaIntento,

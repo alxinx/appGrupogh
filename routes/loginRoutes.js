@@ -1,5 +1,4 @@
 import express from "express";
-//import {adminLogin,registerLogin, forgotLogin, registerLoginPost, loginUser} from "../controller/adminControllers.js";
 import {adminLogin,registerLogin, forgotLogin, forgotPost, restablecerGet, restablecerPost, cambiarContrasenaGet, cambiarContrasenaPost, registerLoginPost, loginUser, logout} from "../controller/loginControllers.js";
 import { rutaProtegida } from '../middlewares/authMiddleware.js';
 

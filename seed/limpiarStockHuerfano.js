@@ -7,7 +7,7 @@ dotenv.config();
 // Filas de STOCKS que apuntan a un producto que ya no existe.
 //
 // Quedan cuando se borra un producto sin limpiar su stock. No son inertes: el inventario
-// de la tienda (adminControllers.js, la consulta que arma la vista por punto de venta) une
+// de la tienda (controller/admin/tiendasController.js, la consulta que arma la vista por punto de venta) une
 // con PRODUCTOS por LEFT JOIN, así que estas filas aparecen en la lista con el nombre en
 // blanco. Y las que todavía declaran existencia suman unidades que no se pueden vender,
 // porque el producto al que pertenecían ya no está.

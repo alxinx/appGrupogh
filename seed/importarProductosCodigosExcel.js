@@ -22,7 +22,7 @@ dotenv.config();
 //   · Fila cuyo nombre o código ya existe (en el Excel más arriba, o ya en PRODUCTOS) → azul,
 //     no se crea — así no se pisa ni se duplica nada.
 //   · Familia: coincidencia EXACTA normalizada (mismo criterio que resolverIdFamilia en
-//     adminControllers.js), nunca similitud difusa: el archivo tiene familias que se
+//     controller/admin/productosController.js), nunca similitud difusa: el archivo tiene familias que se
 //     parecen mucho pero son artículos distintos (TOP CAROLINA / CAROLA / CARO).
 //
 // El original NUNCA se toca: es un .xlsm con macros y esta librería no garantiza
@@ -52,7 +52,7 @@ const generarSlugDe = (texto) => texto.toString().toLowerCase().trim()
     .normalize('NFD').replace(/[̀-ͯ]/g, '')
     .replace(/\s+/g, '-').replace(/[^\w\-]+/g, '').replace(/\-\-+/g, '-');
 
-// Mismo comportamiento que slugUnico() en adminControllers.js: numera -2, -3... si choca.
+// Mismo comportamiento que slugUnico() de helpers/productos.js: numera -2, -3... si choca.
 const slugUnico = async (base, transaction) => {
     const limpio = (base || '').trim() || 'producto';
     let candidato = limpio;

@@ -1,8 +1,6 @@
 import { Op, QueryTypes, UniqueConstraintError } from 'sequelize';
 import { avisarPanelCorte } from '../helpers/tableroCorte.js';
 import { randomUUID } from 'crypto';
-import { fileURLToPath } from 'url';
-import path from 'path';
 import PDFDocument from 'pdfkit';
 import db from '../config/bd.js';
 import {
@@ -23,6 +21,7 @@ import { estadoPortalDeOrden, crearEnlacePedido, avisarPortal, MOTIVO_REVOCACION
 import { enviarCorreoDelEnlace, enviarDevolucionRollos } from '../helpers/mailPedidoProveedor.js';
 import { despachosDeOrden, totalesPorLinea, reubicarRollosBorrador, datosEtiquetasDespacho, lineasEtiquetaDeclarado, seDeclaraEnPortal, devolverRollosDeclarados, devolucionesSinReemplazo } from '../helpers/despachosProveedor.js';
 import { nuevoDocEtiquetas, paginaEtiqueta, codigoEtiquetaRollo } from '../helpers/etiquetaCodigo.js';
+import { LOGO_ARCHIVO as LOGO_PATH_ORDENES } from '../config/marca.js';
 import {
     TIPOS_ORDEN, ESTADOS_ORDEN, IVA_PORCENTAJE_DEFECTO, UNIDAD_ETIQUETA_CORTA, coloresSimplesDisponibles, materialesDisponibles,
     validarLineaOrden, calcularTotalesOrden, validarCabeceraOrden, validarColorNuevo, revisarLineasOrden, mensajeErrorLineas,
@@ -32,8 +31,6 @@ import {
 
 const SECUENCIA_ORDEN = 'orden_compra_insumo';
 const PREFIJO_ORDEN = 'OC-';
-const __dirname_ordenes = path.dirname(fileURLToPath(import.meta.url));
-const LOGO_PATH_ORDENES = path.resolve(__dirname_ordenes, '../public/img/logo.png');
 
 // Una sola función para "Enviada" en vez de repetir ESTADOS_ORDEN.find(...) en el PDF, el
 // resumen de edición y el historial de movimientos.
@@ -1209,7 +1206,7 @@ const recibirOrden = async (req, res) => {
 const fmtCantidad = (d) => Number(a4(d)).toLocaleString('es-CO', { maximumFractionDigits: 4 });
 
 // GET /admin/insumos/compra/:idOrdenCompra/pdf — comprobante en PDF de la orden/cotización.
-// Mismo patrón A4 que generarInformeCreditoPDF (adminControllers.js): streaming directo con
+// Mismo patrón A4 que generarInformeCreditoPDF (controller/admin/creditoClientesController.js): streaming directo con
 // doc.pipe(res), nunca acumulado completo en memoria (CLAUDE.md §11). Es solo lectura — no
 // pide código de empleado, igual que cualquier otro export del panel.
 const pdfOrdenCompra = async (req, res) => {
