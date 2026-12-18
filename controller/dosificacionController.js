@@ -1,7 +1,7 @@
 import { Dosificaciones, Pack, DetallesPack, Productos, Traslados, DetalleTraslados, Empleados, PuntosDeVenta, InsidenciaTraslado } from '../models/index.js';
 import PDFDocument from 'pdfkit';
 import bwipjs from 'bwip-js';
-import { formatearFecha } from '../helpers/helpers.js';
+import { formatearFecha, offsetDePagina } from '../helpers/helpers.js';
 import db from '../config/bd.js';
 import { Op } from 'sequelize';
 import { enviarExcelCodigos } from '../helpers/excelCodigos.js';
@@ -164,9 +164,9 @@ const obtenerDosificacionesPaginadas = async (req, res) => {
     try {
         const { query } = req.params;
 
-        const { pagina = 1, estado = '' } = req.query;
+        const { pagina, estado = '' } = req.query;
         const limite = parseInt(process.env.LIMIT_PER_PAGE)
-        const offset = (pagina - 1) * limite;
+        const offset = offsetDePagina(pagina, limite);
 
         let whereCondition = {};
         // if (query && query !== 'all') {

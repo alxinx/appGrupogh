@@ -20,6 +20,7 @@ import {
 } from '../helpers/ordenesCorte.js';
 import { presentarMaterial } from '../helpers/insumos.js';
 import { VIDEOS_POR_FICHA_MAX } from '../helpers/fichaConfeccionDatos.js';
+import { paginaPedida } from '../helpers/helpers.js';
 
 // Órdenes de corte (admin/procesos/cortes). Las reglas viven en helpers/ordenesCorte.js y la
 // lectura del trazo en helpers/trazo.js; esto es la capa del panel. Permiso Procesos
@@ -43,7 +44,7 @@ const POR_PAGINA = 50;
 const homeCortes = async (req, res) => {
     try {
         const filtro = Object.hasOwn(FILTROS, req.query.estado) ? req.query.estado : 'todos';
-        const pagina = Math.max(1, parseInt(req.query.pagina, 10) || 1);
+        const pagina = paginaPedida(req.query.pagina);
         const { rows, count } = await OrdenCorte.findAndCountAll({
             where: FILTROS[filtro] ? { estado: FILTROS[filtro] } : {},
             attributes: ['idOrdenCorte', 'numeroCorte', 'estado', 'largoCm', 'fechaRequerida', 'createdAt', 'nombreArchivo'],

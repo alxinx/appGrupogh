@@ -218,3 +218,8 @@ export const getAvailability = (cantidad) => {
 
 // La validación y conversión de imágenes subidas vive en helpers/imagenSegura.js
 // (validarImagen / imagenAWebpSegura): un solo filtro para todo el proyecto.
+
+// La página que pide un listado (`?pagina=`): un entero desde 1. Sin ella, o con basura o un
+// negativo, es la 1; antes `parseInt(pagina) - 1` daba `OFFSET NaN` y la consulta fallaba.
+export const paginaPedida = (pagina) => Math.max(1, parseInt(pagina) || 1);
+export const offsetDePagina = (pagina, limite) => (paginaPedida(pagina) - 1) * limite;

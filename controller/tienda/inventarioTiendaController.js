@@ -4,6 +4,7 @@ import { PuntosDeVenta, Pack, DetallesPack, Productos, Stock, Imagenes } from '.
 import { Op, fn, col, literal } from 'sequelize';
 import db from '../../config/bd.js';
 import { bloquearPacksDeTienda, vaciarStockDePacks, TrasladoRechazadoError } from '../../helpers/traslados.js';
+import { offsetDePagina, paginaPedida } from '../../helpers/helpers.js';
 
 const getInventarioLista = async (req, res) => {
     return res.render('./tienda/inventario/lista', {
@@ -20,7 +21,7 @@ const getInventarioJSON = async (req, res) => {
 
     const { busqueda = '', pagina = 1 } = req.query;
     const limite = parseInt(process.env.LIMIT_PER_PAGE) || 10;
-    const offset = (parseInt(pagina) - 1) * limite;
+    const offset = offsetDePagina(pagina, limite);
     const q = busqueda.trim();
 
     try {
@@ -107,7 +108,7 @@ const getInventarioJSON = async (req, res) => {
             packs: stockPacks,
             productos,
             totalPaginas: Math.ceil(count / limite),
-            paginaActual: parseInt(pagina),
+            paginaActual: paginaPedida(pagina),
             total: count
         });
     } catch (e) {

@@ -11,6 +11,7 @@ import { Sequelize } from 'sequelize';
 import { subirComprobantes, borrarComprobantes } from '../../helpers/comprobantesMovimiento.js';
 import { urlDocumento, esKeyPrivada } from '../../helpers/almacenamientoDocumentos.js';
 import { obtenerDatosSelectores } from '../../helpers/selectoresUbicacion.js';
+import { paginaPedida, offsetDePagina } from '../../helpers/helpers.js';
 
 
 const dashboardSupplier = async (req, res) => {
@@ -463,10 +464,10 @@ const saveSupplier = async (req, res) => {
 
 const filterSupplierListJson = async (req, res) => {
     try {
-        const { busqueda, categoria, pagina = 1 } = req.query;
+        const { busqueda, categoria, pagina } = req.query;
         //const limit = 10;
         const limit = parseInt(process.env.LIMIT_PER_PAGE) || 10;
-        const offset = (pagina - 1) * limit;
+        const offset = offsetDePagina(pagina, limit);
 
         // Los suspendidos no salen en la búsqueda; solo con el filtro "Suspendidos"
         // (helpers/proveedores.js PROVEEDOR_ACTIVO).
@@ -509,7 +510,7 @@ const filterSupplierListJson = async (req, res) => {
             success: true,
             provedores: rows,
             totalPaginas: Math.ceil(count / limit),
-            paginaActual: parseInt(pagina),
+            paginaActual: paginaPedida(pagina),
             totalRegistros: count
         });
 

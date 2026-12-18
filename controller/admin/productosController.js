@@ -7,7 +7,7 @@ import s3Client from '../../config/r2.js';
 import db from '../../config/bd.js';
 import { Atributos, Categorias, Productos, VariacionesProducto, Imagenes, Stock, Traslados, DetalleTraslados, Familia } from '../../models/index.js';
 import { broadcast } from '../../helpers/sseManager.js';
-import { montoNoNegativo, sanitizarHTML, normalizarFamilia, familiaDesdeNombre, prefijoFamilia } from '../../helpers/helpers.js';
+import { montoNoNegativo, sanitizarHTML, normalizarFamilia, familiaDesdeNombre, prefijoFamilia, paginaPedida } from '../../helpers/helpers.js';
 import { generarSlugDe, slugUnico, resolverIdFamilia, obtenerAtributosOrdenadosPorUso, siguienteSkuInterno } from '../../helpers/productos.js';
 import { Op, fn, col } from 'sequelize';
 import { crearConCodigo } from '../../helpers/secuencias.js';
@@ -678,7 +678,7 @@ const filterProductListJson = async (req, res) => {
     try {
         // 1. Capturamos la página y aseguramos que sea un número
         const { pagina = 1 } = req.query;
-        const numPagina = parseInt(pagina) || 1;
+        const numPagina = paginaPedida(pagina);
 
         const limite = parseInt(process.env.LIMIT_PER_PAGE) || 10;
         const offset = (numPagina - 1) * limite;

@@ -4,7 +4,7 @@ import { validationResult } from 'express-validator';
 import db from '../../config/bd.js';
 import { Departamentos, PuntosDeVenta, RegimenFacturacion, Imagenes, Documentacion, Empleados, CajaTienda, Traslados, DetalleTraslados } from '../../models/index.js';
 import { RESPONSABILIDADES_FISCALES as responsabiliidadFiscal, TIPOS_PERSONA_JURIDICA as tipoPersonaJuridica, TIPOS_FACTURA as tipoFacturas } from '../../helpers/catalogos.js';
-import { getAvailability } from '../../helpers/helpers.js';
+import { getAvailability, paginaPedida, offsetDePagina } from '../../helpers/helpers.js';
 import { Sequelize, Op } from 'sequelize';
 import { subirComprobantes, borrarComprobantes, urlComprobante } from '../../helpers/comprobantesMovimiento.js';
 import { tiendasConEstadoCaja } from '../../helpers/tiendasEstadoCaja.js';
@@ -267,7 +267,7 @@ const getTrasladosTiendaJSON = async (req, res) => {
     const { estado, pagina = 1 } = req.query;
     try {
         const limite = parseInt(process.env.LIMIT_PER_PAGE) || 15;
-        const offset = (parseInt(pagina) - 1) * limite;
+        const offset = offsetDePagina(pagina, limite);
 
         const where = { [Op.or]: [{ idOrigen: idPuntoDeVenta }, { idDestino: idPuntoDeVenta }] };
         if (estado) where.estado = estado;
@@ -297,7 +297,7 @@ const getTrasladosTiendaJSON = async (req, res) => {
                 esOrigen:       t.idOrigen === idPuntoDeVenta
             })),
             totalPaginas: Math.ceil(count / limite),
-            paginaActual: parseInt(pagina), total: count
+            paginaActual: paginaPedida(pagina), total: count
         });
     } catch (e) {
         console.error('getTrasladosTiendaJSON:', e);
@@ -376,7 +376,7 @@ const filterStoreInventoryJson = async (req, res) => {
     const { idPuntoDeVenta } = req.params;
     const { busqueda, pagina } = req.query;
     const limit = parseInt(process.env.LIMIT_PER_PAGE) || 5;
-    const offset = (parseInt(pagina) - 1) * limit;
+    const offset = offsetDePagina(pagina, limit);
 
     try {
         const searchPattern = `%${busqueda || ''}%`;
@@ -499,7 +499,7 @@ const filterStoreInventoryJson = async (req, res) => {
             success: true,
             inventory: processedInventory,
             totalPaginas,
-            paginaActual: parseInt(pagina) || 1
+            paginaActual: paginaPedida(pagina)
         });
 
     } catch (error) {

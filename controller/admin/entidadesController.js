@@ -5,6 +5,7 @@ import { Entidades, CajasYBancos, MovimientosCajasBancos } from '../../models/in
 import { resumenPendientes } from '../../helpers/trasladosPendientes.js';
 import { entidadFinancieraPorNombre } from '../../helpers/catalogos.js';
 import { Sequelize, fn, col, literal } from 'sequelize';
+import { offsetDePagina, paginaPedida } from '../../helpers/helpers.js';
 
 // ─── ENTIDADES BANCARIAS ──────────────────────────────────────────────────────
 const listarEntidades = async (req, res) => {
@@ -166,7 +167,7 @@ const getTransaccionesEntidad = async (req, res) => {
         const { idEntidad } = req.params;
         const { pagina = 1, exportar, desde, hasta, referencia } = req.query;
         const limit = parseInt(process.env.LIMIT_PER_PAGE) || 10;
-        const offset = (parseInt(pagina) - 1) * limit;
+        const offset = offsetDePagina(pagina, limit);
 
         let dateFilter = '';
         const replacements = { idEntidad };
@@ -209,7 +210,7 @@ const getTransaccionesEntidad = async (req, res) => {
             transacciones,
             total,
             totalPaginas: Math.ceil(total / limit),
-            paginaActual: parseInt(pagina),
+            paginaActual: paginaPedida(pagina),
         });
     } catch (e) {
         console.error('getTransaccionesEntidad:', e);

@@ -21,6 +21,7 @@ import { sincronizarReservas, demandaDeOtrosJson, ajustarPorStock, reconciliarPo
 import { idInteresDeTokenBaja } from '../helpers/bajaInteresados.js';
 import { sendOrderConfirmation } from '../helpers/emailSes.js';
 import { WEB_STORE_URL, SOPORTE_EMAIL, SOPORTE_WHATSAPP } from '../config/marca.js';
+import { paginaPedida } from '../helpers/helpers.js';
 
 
 
@@ -242,7 +243,7 @@ async function obtenerTopVentas() {
 export const getCatalogo = async (req, res) => {
     try {
         const { categoria, subcategorias, q, orden = 'nombre_asc', pagina = '1', limite = '15', talla, color, precioMin, precioMax } = req.query;
-        const page  = Math.max(1, parseInt(pagina) || 1);
+        const page  = paginaPedida(pagina);
         const limit = Math.min(60, Math.max(1, parseInt(limite) || 15));
         const offset = (page - 1) * limit;
 

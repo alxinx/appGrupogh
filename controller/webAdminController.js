@@ -6,7 +6,7 @@ import {
     VisitantesWeb, Entidades, PedidosWebHistorialEstado
 } from '../models/index.js';
 import { procesarPagoAprobado } from './webApiController.js';
-import { sanitizarContenidoPagina } from '../helpers/helpers.js';
+import { sanitizarContenidoPagina, paginaPedida } from '../helpers/helpers.js';
 import s3Client from '../config/r2.js';
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
@@ -655,7 +655,7 @@ function construirWherePedidosWeb({ q, estado, tipoEntrega, fecha }) {
 // GET /admin/web/pedidos/json — listado filtrado y paginado
 export const jsonPedidosWeb = async (req, res) => {
     try {
-        const pagina = Math.max(1, parseInt(req.query.pagina) || 1);
+        const pagina = paginaPedida(req.query.pagina);
         const where = construirWherePedidosWeb(req.query);
 
         const { rows: pedidos, count: total } = await PedidosWeb.findAndCountAll({

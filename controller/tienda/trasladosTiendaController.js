@@ -6,6 +6,7 @@ import db from '../../config/bd.js';
 import { broadcast } from '../../helpers/sseManager.js';
 import { bloquearYValidarTraslado, bloquearPacksDeTienda, vaciarStockDePacks, detallesDelBody, filaDeTraslado, registrarEnvio, registrarRechazo, TrasladoRechazadoError, ACTOR_JOB_EXPIRADOS, segundosMaximosEnTransito, crearStockRow, recibirDevolucionTraslado, cargarDetalleTraslado, esOrigenProduccion } from '../../helpers/traslados.js';
 import { broadcastEstadoTraslado, crearTraslado } from '../../helpers/trasladosTienda.js';
+import { offsetDePagina, paginaPedida } from '../../helpers/helpers.js';
 
 const getTraslados = async (req, res) => {
     return res.render('./tienda/traslados/getTraslados', {
@@ -45,7 +46,7 @@ const getHistorialJSON = async (req, res) => {
 
     const { busqueda = '', pagina = 1 } = req.query;
     const limite = parseInt(process.env.LIMIT_PER_PAGE) || 10;
-    const offset = (parseInt(pagina) - 1) * limite;
+    const offset = offsetDePagina(pagina, limite);
 
     try {
         let where = {
@@ -76,7 +77,7 @@ const getHistorialJSON = async (req, res) => {
             traslados: rows,
             idPdv,
             totalPaginas: Math.ceil(count / limite),
-            paginaActual: parseInt(pagina),
+            paginaActual: paginaPedida(pagina),
             total: count
         });
     } catch (e) {

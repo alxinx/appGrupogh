@@ -44,8 +44,10 @@ import { contarHasta } from './contarHasta.js';
     };
 
     // ─── STATS TARJETAS ───────────────────────────────────────────────────────
+    // `siempre`: la tarjeta arranca en "—"; un 0 también se pinta.
     const countUp = (el, to, formateador) => contarHasta(el, to, {
         redondear: false,
+        siempre: true,
         formato: formateador || ((n) => Math.round(n).toLocaleString('es-CO'))
     });
 

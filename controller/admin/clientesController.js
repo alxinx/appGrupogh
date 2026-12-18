@@ -6,6 +6,7 @@ import { crearClienteCompleto, toPascal, TIPOS_DOC_CLIENTE_NATURAL, resolverUbic
 import { Op } from 'sequelize';
 import { subirComprobantes, borrarComprobantes } from '../../helpers/comprobantesMovimiento.js';
 import { tienePermisoCredito, ubicacionPrincipalCliente, ultimoVendedorCliente } from '../../helpers/clientesPanel.js';
+import { offsetDePagina, paginaPedida } from '../../helpers/helpers.js';
 
 const dashboardCustomers = async (req, res) => {
     return res.status(201).render('./administrador/customers', {
@@ -471,7 +472,7 @@ const getClienteHistorial = async (req, res) => {
     const { idCliente } = req.params;
     const { pagina = 1 } = req.query;
     const limite = 6;
-    const offset = (parseInt(pagina) - 1) * limite;
+    const offset = offsetDePagina(pagina, limite);
     try {
         const [rows, countRows] = await Promise.all([
             db.query(`
@@ -500,7 +501,7 @@ const getClienteHistorial = async (req, res) => {
             success:        true,
             facturas:       rows,
             totalPaginas:   Math.ceil(total / limite),
-            paginaActual:   parseInt(pagina),
+            paginaActual:   paginaPedida(pagina),
             totalRegistros: total
         });
     } catch (e) {
@@ -529,7 +530,7 @@ const filterClientesListJson = async (req, res) => {
     try {
         const { busqueda = '', pagina = 1 } = req.query;
         const limite = parseInt(process.env.LIMIT_PER_PAGE) || 10;
-        const offset = (parseInt(pagina) - 1) * limite;
+        const offset = offsetDePagina(pagina, limite);
         const term   = busqueda.trim();
         const termLike = term ? `%${term}%` : null;
 
@@ -579,7 +580,7 @@ const filterClientesListJson = async (req, res) => {
             success:        true,
             clientes:       rows,
             totalPaginas:   Math.ceil(total / limite),
-            paginaActual:   parseInt(pagina),
+            paginaActual:   paginaPedida(pagina),
             totalRegistros: total,
         });
     } catch (e) {

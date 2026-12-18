@@ -15,6 +15,7 @@ import {
     ETIQUETA_ESTADO_ORDEN, LIMITES_ORDEN, tallasDeFicha, etiquetaTalla, validarOrdenBody,
     escribirDetalleOrden, revisarMaterial, totalPrendas
 } from '../helpers/ordenesProduccion.js';
+import { paginaPedida } from '../helpers/helpers.js';
 
 // Órdenes de producción (admin/procesos/ordenes). Las reglas viven en
 // helpers/ordenesProduccion.js; esto es la capa del panel. Permiso: recurso Procesos
@@ -145,7 +146,7 @@ const POR_PAGINA = 50;
 const homeOrdenesProduccion = async (req, res) => {
     try {
         const filtro = Object.hasOwn(FILTROS, req.query.estado) ? req.query.estado : 'abiertas';
-        const pagina = Math.max(1, parseInt(req.query.pagina, 10) || 1);
+        const pagina = paginaPedida(req.query.pagina);
         const where = FILTROS[filtro] ? { estado: FILTROS[filtro] } : {};
         const { rows, count } = await OrdenProduccion.findAndCountAll({
             where,

@@ -8,6 +8,7 @@ import { tituloLista } from '../../helpers/textoLista.js';
 import { buscarAbonosPeriodo, sumarAbonosPorMetodo, ventasYPagosPeriodo, bucketPagosVacio, acumularEnBucketPagos, METODOS_PAGO } from '../../helpers/abonosCredito.js';
 import { INCLUDE_PUC, etiquetaPuc } from '../../helpers/pucEgresos.js';
 import { hoyRango, rangoDia } from '../../helpers/rangosFecha.js';
+import { offsetDePagina, paginaPedida } from '../../helpers/helpers.js';
 
 //
 const billingToday = async (req, res) => {
@@ -24,7 +25,7 @@ const getFacturasJSON = async (req, res) => {
         const fechaHoy = `${_hoy.getFullYear()}-${String(_hoy.getMonth()+1).padStart(2,'0')}-${String(_hoy.getDate()).padStart(2,'0')}`;
         const fechaFiltro = fecha || fechaHoy;
         const limite  = exportar === '1' ? 2000 : (parseInt(process.env.LIMIT_PER_PAGE) || 15);
-        const offset  = exportar === '1' ? 0 : (parseInt(pagina) - 1) * limite;
+        const offset  = exportar === '1' ? 0 : offsetDePagina(pagina, limite);
 
         const { count, rows } = await FacturaClientes.findAndCountAll({
             where: { idPuntoDeVenta, fechaEmision: fechaFiltro },
@@ -86,7 +87,7 @@ const getFacturasJSON = async (req, res) => {
             success: true,
             facturas: facturasMapped,
             totalPaginas: exportar === '1' ? 1 : Math.ceil(count / limite),
-            paginaActual: parseInt(pagina),
+            paginaActual: paginaPedida(pagina),
             total: count
         });
     } catch (e) {

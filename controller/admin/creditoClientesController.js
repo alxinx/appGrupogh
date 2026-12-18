@@ -7,6 +7,7 @@ import { facturasCreditoCliente } from '../../helpers/abonosCredito.js';
 import { round2, pesos } from '../../helpers/formatMoney.js';
 import { tienePermisoCredito, ubicacionPrincipalCliente, ultimoVendedorCliente } from '../../helpers/clientesPanel.js';
 import { LOGO_ARCHIVO as LOGO_PATH_ADMIN } from '../../config/marca.js';
+import { paginaPedida } from '../../helpers/helpers.js';
 
 // ─── OTORGAR / SUSPENDER CRÉDITO DE CLIENTE ──────────────────────────────────
 // Las dos acciones comparten todo salvo el sentido del cambio: mismo permiso, mismo
@@ -344,7 +345,7 @@ const dashboardClienteCredito = async (req, res) => {
 
         const totalRegistros = facturasFiltradas.length;
         const totalPaginas   = Math.max(1, Math.ceil(totalRegistros / limite));
-        const paginaActual   = Math.min(Math.max(1, parseInt(pagina) || 1), totalPaginas);
+        const paginaActual   = Math.min(paginaPedida(pagina), totalPaginas);
         const facturasPagina = facturasFiltradas.slice((paginaActual - 1) * limite, paginaActual * limite);
 
         const contadores = {

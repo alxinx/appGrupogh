@@ -8,7 +8,7 @@ import { Departamentos, Municipios, PuntosDeVenta, Documentacion, Empleados, Usu
 import { CATALOGO_TIPOS_DOCUMENTO, normalizarNumeroDocumento } from '../../helpers/tiposDocumento.js';
 import { avisarCambioDePermisos } from '../../helpers/permisosEnVivo.js';
 import { CONTRATOS_LABORALES as contratosLaborales } from '../../helpers/catalogos.js';
-import { montoNoNegativo } from '../../helpers/helpers.js';
+import { montoNoNegativo, offsetDePagina, paginaPedida } from '../../helpers/helpers.js';
 import { mailWelcomeEmployer } from '../../helpers/mailNewEmployer.js';
 import { CODIGOS_TIPO_DOCUMENTO_EMPLEADO, validarDatosEmpleado, buscarConflictosEmpleado, responderErroresEmpleado, leerPermisosJSON, verificarPermisosAsignables, rolDeCargo } from '../../helpers/empleados.js';
 import { sincronizarContrasenaInicial } from '../../helpers/contrasena.js';
@@ -166,7 +166,7 @@ const filterEmployeeListJson = async (req, res) => {
     try {
         const { busqueda, pagina = 1 } = req.query;
         const limite = parseInt(process.env.LIMIT_PER_PAGE) || 10;
-        const offset = (parseInt(pagina) - 1) * limite;
+        const offset = offsetDePagina(pagina, limite);
 
         let condiciones = {};
         if (busqueda && busqueda.trim() !== '') {
@@ -193,7 +193,7 @@ const filterEmployeeListJson = async (req, res) => {
             success: true,
             empleados,
             totalPaginas: Math.ceil(count / limite),
-            paginaActual: parseInt(pagina),
+            paginaActual: paginaPedida(pagina),
             totalRegistros: count,
         });
     } catch (error) {

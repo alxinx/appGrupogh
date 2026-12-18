@@ -4,6 +4,7 @@ import { Productos, Stock, Imagenes, PedidosWeb, DetallesPedidoWeb, PagosPedidoW
 import { Op, fn, col } from 'sequelize';
 import { resolverPagoWebParaFactura } from '../../helpers/pagoWeb.js';
 import { resumenPedidoWebPos } from '../../helpers/pedidosWebTienda.js';
+import { paginaPedida } from '../../helpers/helpers.js';
 
 // ─── PEDIDOS WEB (asignados a esta tienda para despachar) ───────────────────
 
@@ -115,7 +116,7 @@ const getPedidosWebListaJSON = async (req, res) => {
     if (!idPdv) return res.status(403).json({ success: false });
 
     const { estado = '' } = req.query;
-    const pagina  = Math.max(1, parseInt(req.query.pagina) || 1);
+    const pagina  = paginaPedida(req.query.pagina);
     const limite  = parseInt(process.env.LIMIT_PER_PAGE) || 10;
     const offset  = (pagina - 1) * limite;
 

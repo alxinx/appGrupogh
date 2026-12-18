@@ -13,6 +13,7 @@ import { imagenAWebpSegura } from '../helpers/imagenSegura.js';
 import { borrarObjetos, urlDocumento } from '../helpers/almacenamientoDocumentos.js';
 import { listarConfeccionistas, resumenConfeccionistas, keyFotoConfeccionista, ETAPAS_EN_CURSO } from '../helpers/confeccionistas.js';
 import { INCLUDES_IMAGEN_FICHA, INCLUDE_CREADOR_FICHA, keyImagenFicha, detalleBibliotecaFichas, presentarFichaBiblioteca } from '../helpers/bibliotecaFichas.js';
+import { paginaPedida } from '../helpers/helpers.js';
 
 // Caja de recorte de la foto de un material: igual a la de una foto de producto
 // (FOTO_PRODUCTO en controller/admin/productosController.js) — cuadrada, sin recortar ('inside'), porque acá
@@ -264,7 +265,7 @@ const condicionesListadoFichas = ({ busqueda, familia, tela, estado } = {}) => {
 const filterFichaConfeccionListJson = async (req, res) => {
     try {
         const { pagina = 1 } = req.query;
-        const numPagina = parseInt(pagina) || 1;
+        const numPagina = paginaPedida(pagina);
         const limite = parseInt(process.env.LIMIT_PER_PAGE) || 10;
         const offset = (numPagina - 1) * limite;
 

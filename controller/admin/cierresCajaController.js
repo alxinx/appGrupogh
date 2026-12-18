@@ -5,6 +5,7 @@ import { broadcast } from '../../helpers/sseManager.js';
 import { Op } from 'sequelize';
 import { enviarPdfCuadre } from '../../helpers/pdfCuadreCaja.js';
 import { resolverIds } from '../../middlewares/verificarPermisoEmpleado.js';
+import { offsetDePagina, paginaPedida } from '../../helpers/helpers.js';
 
 // Resuelve el rango de fechas de un cierre de caja. Retorna { caja, inicio, fin } o null.
 const _getRangoCaja = async (idCajaTienda, idPuntoDeVenta) => {
@@ -123,7 +124,7 @@ const getCierreFacturasJSON = async (req, res) => {
         if (!rango) return res.status(404).json({ success: false });
         const { inicio, fin } = rango;
         const limite = parseInt(process.env.LIMIT_PER_PAGE) || 15;
-        const offset = (parseInt(pagina) - 1) * limite;
+        const offset = offsetDePagina(pagina, limite);
 
         const { count, rows } = await FacturaClientes.findAndCountAll({
             where: { idPuntoDeVenta, createdAt: { [Op.between]: [inicio, fin] } },
@@ -160,7 +161,7 @@ const getCierreFacturasJSON = async (req, res) => {
         return res.json({
             success: true, facturas,
             totalPaginas: Math.ceil(count / limite),
-            paginaActual: parseInt(pagina), total: count
+            paginaActual: paginaPedida(pagina), total: count
         });
     } catch (e) {
         console.error('getCierreFacturasJSON:', e);
