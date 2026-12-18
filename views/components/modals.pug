@@ -78,7 +78,7 @@ mixin modalDetalleProductoTemplate()
               h2(id="mdp-nombre" class="font-display text-3xl text-gh-primary mt-1 leading-tight")
             button(class="btn-close-modal flex-shrink-0 w-9 h-9 flex items-center justify-center text-slate-400 hover:text-gh-primary hover:bg-gray-100 rounded-xl transition-colors cursor-pointer ml-3")
               i.fi-rr-cross-small.text-2xl
-          p(id="mdp-descripcion" class="text-slate-500 text-sm leading-relaxed mt-2")
+          div(id="mdp-descripcion" class="text-slate-500 text-sm leading-relaxed mt-2 [&_p]:mb-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_h3]:font-bold [&_h3]:mb-1 [&_a]:text-gh-primaryHover [&_a]:underline")
 
         //- Variantes
         div(class="px-8 pb-4 flex-shrink-0 space-y-3")

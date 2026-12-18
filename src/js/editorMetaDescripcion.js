@@ -14,47 +14,7 @@
  * DOM no gana nada.
  */
 
-// Espejo exacto de helpers/helpers.js -> sanitizarHTML. Si allá cambia, acá también.
-const ETIQUETAS = ['b', 'i', 'em', 'strong', 'p', 'br', 'ul', 'ol', 'li', 'h3', 'h4', 'a'];
-const ATRIBUTOS = { a: ['href', 'target', 'rel'] };
-const ESQUEMAS  = ['http:', 'https:', 'mailto:'];
-
-/** Deja solo lo que el servidor va a aceptar. Devuelve HTML seguro para la vista previa. */
-function sanear(html) {
-    const doc = new DOMParser().parseFromString(`<div id="raiz">${html}</div>`, 'text/html');
-    const raiz = doc.getElementById('raiz');
-
-    const limpiar = (nodo) => {
-        [...nodo.children].forEach(el => {
-            const tag = el.tagName.toLowerCase();
-            if (!ETIQUETAS.includes(tag)) {
-                // Se conserva el texto interior, igual que hace sanitize-html por defecto.
-                el.replaceWith(...el.childNodes);
-                return;
-            }
-            const permitidos = ATRIBUTOS[tag] || [];
-            [...el.attributes].forEach(at => {
-                if (!permitidos.includes(at.name)) { el.removeAttribute(at.name); return; }
-                if (at.name === 'href') {
-                    // Bloquea javascript: y data:; solo pasan los esquemas de la lista.
-                    try {
-                        const u = new URL(at.value, window.location.origin);
-                        if (!ESQUEMAS.includes(u.protocol)) el.removeAttribute('href');
-                    } catch { el.removeAttribute('href'); }
-                }
-            });
-            limpiar(el);
-        });
-    };
-    limpiar(raiz);
-    return raiz.innerHTML;
-}
-
-/** Texto plano: es lo que termina en la etiqueta <meta name="description">. */
-const aTextoPlano = (html) => {
-    const d = new DOMParser().parseFromString(html, 'text/html');
-    return (d.body.textContent || '').replace(/\s+/g, ' ').trim();
-};
+import { sanearHtml, aTextoPlano } from './sanearHtml.js';
 
 document.addEventListener('DOMContentLoaded', () => {
     const area = document.getElementById('meta_descripcion');
@@ -108,7 +68,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     const refrescar = () => {
-        const limpio = sanear(area.value || '');
+        const limpio = sanearHtml(area.value || '');
         if (previa) previa.innerHTML = limpio || '<span class="text-gray-300">La vista previa aparece acá…</span>';
         if (contador) {
             const n = aTextoPlano(limpio).length;
