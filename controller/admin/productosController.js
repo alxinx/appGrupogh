@@ -12,8 +12,7 @@ import { generarSlugDe, slugUnico, resolverIdFamilia, obtenerAtributosOrdenadosP
 import { Op, fn, col } from 'sequelize';
 import { crearConCodigo } from '../../helpers/secuencias.js';
 import { imagenAWebpSegura } from '../../helpers/imagenSegura.js';
-import { CAMPOS_EXPORTAR_PRODUCTOS } from './exportarProductosController.js';
-import { condicionesListadoProductos } from '../../helpers/listadoProductos.js';
+import { CAMPOS_EXPORTAR_PRODUCTOS, condicionesListadoProductos } from '../../helpers/listadoProductos.js';
 
 const FOTO_PRODUCTO   = { ancho: 1000, alto: 1000, ajuste: 'inside' };
 

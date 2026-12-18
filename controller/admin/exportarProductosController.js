@@ -5,26 +5,10 @@ import { PuntosDeVenta, Categorias, Productos, Stock, Familia } from '../../mode
 import { Op, fn, col } from 'sequelize';
 import ExcelJS from 'exceljs';
 import { tituloLista } from '../../helpers/textoLista.js';
-import { condicionesListadoProductos } from '../../helpers/listadoProductos.js';
 import { FORMATO_PESOS, TANDA_EXPORT, crearAyudasHoja } from '../../helpers/ayudasHojaExcel.js';
+import { CAMPOS_EXPORTAR_PRODUCTOS, condicionesListadoProductos } from '../../helpers/listadoProductos.js';
 
 // ── EXPORTAR PRODUCTOS A EXCEL ───────────────────────────────────────────────
-// Campos que el operador puede prender o apagar en la ventana de exportación
-// (src/js/exportarProductos.js los recibe de la vista: una sola lista). SKU y nombre van
-// siempre: sin ellos una fila no identifica nada. El costo arranca apagado: es un dato
-// interno y un Excel se reenvía con facilidad.
-const CAMPOS_EXPORTAR_PRODUCTOS = [
-    { clave: 'familia',      grupo: 'Catálogo',   etiqueta: 'Familia',                porDefecto: true },
-    { clave: 'categorias',   grupo: 'Catálogo',   etiqueta: 'Categorías',             porDefecto: true },
-    { clave: 'ean',          grupo: 'Catálogo',   etiqueta: 'Código de barras (EAN)', porDefecto: false },
-    { clave: 'estado',       grupo: 'Catálogo',   etiqueta: 'Estado y publicación web', porDefecto: true },
-    { clave: 'precios',      grupo: 'Precios',    etiqueta: 'Precios de venta',       porDefecto: true,  detalle: 'Público, mayorista y mayorista surtido' },
-    { clave: 'costo',        grupo: 'Precios',    etiqueta: 'Costo',                  porDefecto: false, detalle: 'Dato interno: cuidado al compartir el archivo' },
-    { clave: 'stock',        grupo: 'Inventario', etiqueta: 'Stock total',            porDefecto: true },
-    { clave: 'stockTiendas', grupo: 'Inventario', etiqueta: 'Stock por tienda',       porDefecto: false, detalle: 'Una columna por punto de venta' },
-    { clave: 'creado',       grupo: 'Inventario', etiqueta: 'Fecha de creación',      porDefecto: false }
-];
-
 // GET /admin/inventario/exportar?alcance=filtrados|todos&campos=a,b,c&<filtros del listado>
 // Un .xlsx en streaming (CLAUDE.md §2, §11): los productos se piden de a tandas, se
 // escriben y se descartan; el archivo nunca existe completo en memoria.
@@ -223,6 +207,5 @@ const exportarProductos = async (req, res) => {
 };
 
 export {
-    CAMPOS_EXPORTAR_PRODUCTOS,
     exportarProductos
 };
