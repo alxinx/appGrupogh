@@ -30,7 +30,7 @@ const DetallesPagosFactura = db.define('DETALLES_PAGOS_FACTURA', {
     // financiando al cliente — no entra plata, es un derecho de cobro futuro. idEntidad
     // se queda null en este caso, igual que en 'Efectivo': no hay una ENTIDADES de por
     // medio. Ver CLAUDE.md antes de tratarla como si fuera la misma cosa que "Créditos"
-    // en cualquier reporte — el cuadre de caja (storeControllers._calcularTransaccionesCaja)
+    // en cualquier reporte — el cuadre de caja (calcularTransaccionesCaja, helpers/cajaTienda.js)
     // ya la separa en su propio bucket.
     metodoPago: {
         type: DataTypes.ENUM('Banco', 'Billetera Virtual', 'Entidad Crediticia', 'Tarjeta Credito', 'Efectivo', 'Credito En Tienda'),

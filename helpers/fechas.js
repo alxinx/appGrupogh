@@ -37,3 +37,9 @@ export function inicioDelDiaBogota(referencia = new Date()) {
 export function fechaHoyBogota(referencia = new Date()) {
     return new Date(referencia.getTime() - OFFSET_BOGOTA_MS).toISOString().slice(0, 10);
 }
+
+// Un día 'YYYY-MM-DD' (el de un filtro "desde"/"hasta") como el instante en que empieza o
+// termina en Bogotá. Sin esto, "desde el 18" significaba la medianoche del servidor, que en
+// un host en UTC deja afuera las primeras cinco horas del día en la tienda.
+export const inicioDeFechaBogota = (iso) => new Date(`${iso}T00:00:00.000-05:00`);
+export const finDeFechaBogota    = (iso) => new Date(`${iso}T23:59:59.999-05:00`);

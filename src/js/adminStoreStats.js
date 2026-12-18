@@ -21,7 +21,7 @@ import { contarHasta } from './contarHasta.js';
     // ─── DÍA ELEGIDO ──────────────────────────────────────────────────────────
     // Las ocho tarjetas y el detalle que abren son del mismo día. Hoy se actualizan en vivo;
     // un día pasado queda fijo. La fecha viaja como YYYY-MM-DD en la hora local, que es la
-    // que el servidor usa para cortar el día (_rangoDia en adminControllers.js).
+    // que el servidor usa para cortar el día (rangoDia en adminControllers.js).
     const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const hoyISO = () => iso(new Date());
     const desplazar = (f, dias) => { const d = new Date(`${f}T00:00:00`); d.setDate(d.getDate() + dias); return iso(d); };

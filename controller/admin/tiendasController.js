@@ -10,7 +10,6 @@ import { subirComprobantes, borrarComprobantes, urlComprobante } from '../../hel
 import { tiendasConEstadoCaja } from '../../helpers/tiendasEstadoCaja.js';
 import { obtenerDatosSelectores } from '../../helpers/selectoresUbicacion.js';
 
-//PRINCIPAL TIENDAS
 const dashboardStores = async (req, res) => {
 
     const tiendas = await tiendasConEstadoCaja();

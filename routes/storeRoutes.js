@@ -1,67 +1,16 @@
 import express from "express";
-import {
-    dashboardStores,
-    getTraslados,
-    getInventarioLista,
-    sseConnect,
-    getPendientesJSON,
-    getHistorialJSON,
-    getDetalleTrasladoJSON,
-    aceptarTrasladoAPI,
-    resolverControversiaAPI,
-    getInventarioJSON,
-    getDestinosJSON,
-    desempacarPackAPI,
-    trasladarDesdeStoreAPI,
-    getPerfilProducto,
-    buscarPosProducto, buscarPackPos,
-    sincronizarReservasPos,
-    liberarReservasPos,
-    getPosProductoJSON,
-    buscarClientePorDoc,
-    getClienteCreditoJSON,
-    validarCreditoTiendaJSON,
-    misClientesPage,
-    misClienteDetallePage,
-    abonoGlobalClienteStore,
-    getVoucherAbonoPDF,
-    getMunicipiosStoreJSON,
-    guardarCliente,
-    getEntidadesJSON,
-    procesarFactura,
-    getTirillaPDF,
-    buscarProductoPorSKU,
-    crearTrasladoSueltos,
-    getExpensesPage,
-    crearEgreso,
-    getEgresosJSON,
-    getEfectivoDisponible,
-    getTotalEgresosHoy,
-    getEgresoComprobantePDF,
-    crearTrasladoEfectivo,
-    getTrasladoEfectivoPDF,
-    getAvisosTraslado,
-    marcarAvisoTrasladoVisto,
-    abrirCajaAPI,
-    cuadrarCajaPage,
-    getCuadreCajaDatos,
-    cerrarCajaAPI,
-    iniciarCuadreCaja,
-    liberarCuadreCaja,
-    getEstadoCuadreCaja,
-    getCuadrePDF,
-    getSalesPage,
-    getVentasMes,
-    getDetalleDia,
-    validarEmpleadoTraslado,
-    trasladarDesdePerfil,
-    getTrasladosAlertaJSON,
-    validarEmpleadoTienda,
-    getPedidosWebPendientesJSON,
-    getPedidoWebParaCargarJSON,
-    pedidosWebStorePage,
-    getPedidosWebListaJSON
-} from '../controller/storeControllers.js';
+import { dashboardStores, sseConnect, validarEmpleadoTienda } from '../controller/tienda/tableroTiendaController.js';
+import { getTraslados, getPendientesJSON, getHistorialJSON, getDetalleTrasladoJSON, aceptarTrasladoAPI, resolverControversiaAPI, getDestinosJSON, trasladarDesdeStoreAPI, crearTrasladoSueltos, getAvisosTraslado, marcarAvisoTrasladoVisto, validarEmpleadoTraslado, trasladarDesdePerfil, getTrasladosAlertaJSON } from '../controller/tienda/trasladosTiendaController.js';
+import { getInventarioLista, getInventarioJSON, desempacarPackAPI, getPerfilProducto, buscarProductoPorSKU } from '../controller/tienda/inventarioTiendaController.js';
+import { buscarPosProducto, buscarPackPos, sincronizarReservasPos, liberarReservasPos, getPosProductoJSON, buscarClientePorDoc, getClienteCreditoJSON, validarCreditoTiendaJSON, getEntidadesJSON, procesarFactura } from '../controller/tienda/posController.js';
+import { misClientesPage, misClienteDetallePage, getMunicipiosStoreJSON, guardarCliente } from '../controller/tienda/clientesTiendaController.js';
+import { abonoGlobalClienteStore, getVoucherAbonoPDF } from '../controller/tienda/abonosTiendaController.js';
+import { getTirillaPDF } from '../controller/tienda/tirillaFacturaController.js';
+import { getExpensesPage, crearEgreso, getEgresosJSON, getTotalEgresosHoy, getEgresoComprobantePDF } from '../controller/tienda/egresosTiendaController.js';
+import { getEfectivoDisponible, abrirCajaAPI, cuadrarCajaPage, getCuadreCajaDatos, cerrarCajaAPI, iniciarCuadreCaja, liberarCuadreCaja, getEstadoCuadreCaja, getCuadrePDF } from '../controller/tienda/cajaTiendaController.js';
+import { crearTrasladoEfectivo, getTrasladoEfectivoPDF } from '../controller/tienda/trasladosEfectivoTiendaController.js';
+import { getSalesPage, getVentasMes, getDetalleDia } from '../controller/tienda/ventasTiendaController.js';
+import { getPedidosWebPendientesJSON, getPedidoWebParaCargarJSON, pedidosWebStorePage, getPedidosWebListaJSON } from '../controller/tienda/pedidosWebTiendaController.js';
 import { imprimirComprobanteTraslado } from '../controller/dosificacionController.js';
 import { cargarPuntoDeVenta } from '../middlewares/storeMiddleware.js';
 import verificarCodigoEmpleado    from '../middlewares/verificarCodigoEmpleado.js';

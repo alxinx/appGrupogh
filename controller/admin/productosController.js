@@ -17,7 +17,6 @@ import { condicionesListadoProductos } from '../../helpers/listadoProductos.js';
 
 const FOTO_PRODUCTO   = { ancho: 1000, alto: 1000, ajuste: 'inside' };
 
-//PRINCIPAL INVENTARIOS
 const dashboardInventorys = async (req, res) => {
 
     //Obtengo los atributos (colores ordenados por uso real, ver helpers/productos.js)

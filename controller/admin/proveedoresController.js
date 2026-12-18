@@ -12,7 +12,6 @@ import { subirComprobantes, borrarComprobantes } from '../../helpers/comprobante
 import { urlDocumento, esKeyPrivada } from '../../helpers/almacenamientoDocumentos.js';
 import { obtenerDatosSelectores } from '../../helpers/selectoresUbicacion.js';
 
-//PROVEDORES
 
 const dashboardSupplier = async (req, res) => {
 

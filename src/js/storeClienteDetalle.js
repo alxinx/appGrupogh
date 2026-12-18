@@ -22,7 +22,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ── CAJA EN CUADRE — mismas reglas y mismo webhook en vivo que el POS ───────────────
     // Mientras se cuadra la caja del turno, esta tienda no registra dinero nuevo por ningún
-    // canal (ver storeControllers.js `abonoGlobalClienteStore`, que rechaza con 409 igual
+    // canal (ver controller/tienda/abonosTiendaController.js `abonoGlobalClienteStore`, que rechaza con 409 igual
     // que procesarFactura). storeGlobal.js ya mantiene la conexión SSE a /store/sse y llama
     // a window.__posCajaEnCuadre cuando el evento "caja_en_cuadre" llega — se reutiliza el
     // mismo hook que usa pos.js, no uno aparte, para que sea una sola fuente de verdad.

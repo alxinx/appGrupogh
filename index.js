@@ -17,7 +17,7 @@ import { rutaProtegida, verificarRol } from "./middlewares/authMiddleware.js"
 import permisosAdmin from "./middlewares/permisosAdmin.js"
 import cabecerasSeguridad from "./middlewares/cabecerasSeguridad.js"
 import db from "./config/bd.js";
-import { verificarTrasladosExpirados } from "./controller/storeControllers.js";
+import { verificarTrasladosExpirados } from './controller/tienda/trasladosTiendaController.js';
 import { cargarContadoresAdmin } from './middlewares/adminMenuMiddleware.js';
 import { tituloLista } from './helpers/textoLista.js';
 import { AREAS_OPERATIVAS, ETIQUETA_AREA_OPERATIVA } from './helpers/empleados.js';

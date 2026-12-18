@@ -7,10 +7,7 @@ import {
 } from './bdPrueba.js';
 import db from '../config/bd.js';
 import { Traslados, DetalleTraslados, Pack, Stock } from '../models/index.js';
-import {
-    aceptarTrasladoAPI, trasladarDesdeStoreAPI, verificarTrasladosExpirados, crearTrasladoSueltos,
-    resolverControversiaAPI
-} from '../controller/storeControllers.js';
+import { aceptarTrasladoAPI, trasladarDesdeStoreAPI, verificarTrasladosExpirados, crearTrasladoSueltos, resolverControversiaAPI } from '../controller/tienda/trasladosTiendaController.js';
 import { trasladarPacks } from '../controller/dosificacionController.js';
 import { recibirDevolucionAdmin, listarControversiasJSON, listarHistorialJSON } from '../controller/trasladosAdminController.js';
 import { bloquearYValidarTraslado, ACTOR_JOB_EXPIRADOS, segundosMaximosEnTransito } from '../helpers/traslados.js';

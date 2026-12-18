@@ -5,7 +5,7 @@ import db from '../config/bd.js';
 
 // Todos los métodos de pago posibles de una factura (venta de mostrador o pedido web) —
 // antes vivía como METODOS_PAGO repetido en adminControllers.js y como un objeto literal
-// calcado (mismas 6 claves, a mano) en el broadcast SSE de storeControllers.js
+// calcado (mismas 6 claves, a mano) en el broadcast SSE de controller/tienda/posController.js
 // `procesarFactura`. Incluye 'Credito En Tienda' — a diferencia de METODOS_ABONO, acá sí
 // aplica: es exactamente lo que puede llegar en un pago de factura.
 export const METODOS_PAGO = ['Efectivo', 'Banco', 'Billetera Virtual', 'Entidad Crediticia', 'Tarjeta Credito', 'Credito En Tienda'];
@@ -18,7 +18,7 @@ export const METODOS_ELECTRONICOS = ['Banco', 'Billetera Virtual', 'Tarjeta Cred
 // Mismo set de métodos en las tres formas de abonar del proyecto (una factura puntual,
 // abono global de admin, abono global de tienda) — antes vivía como METODOS_VALIDOS
 // repetido (¡dos veces en el mismo archivo!) en adminControllers.js y como
-// METODOS_ABONO_STORE en storeControllers.js. 'Credito En Tienda' queda afuera: es la
+// METODOS_ABONO_STORE en controller/tienda/abonosTiendaController.js. 'Credito En Tienda' queda afuera: es la
 // tienda misma financiando, no un cobro; no aplica a pagar una deuda ya existente.
 export const METODOS_ABONO = ['Banco', 'Billetera Virtual', 'Entidad Crediticia', 'Tarjeta Credito', 'Efectivo'];
 // Subconjunto que necesita un banco/tarjeta/financiera específico — lo usa hoy solo el
@@ -77,7 +77,7 @@ export const sumarAbonosPorMetodo = (abonos) => {
 // (comprobado en una simulación real: dos abonos de $120.000 en paralelo, uno terminaba en
 // "Error al registrar el abono" en vez de un rechazo claro). Acá el segundo simplemente
 // ESPERA a que el primero confirme (mismo patrón que el lock de CajaTienda en
-// storeControllers.js `crearTrasladoEfectivo`) y recién ahí lee el saldo real, ya con lo
+// controller/tienda/trasladosEfectivoTiendaController.js `crearTrasladoEfectivo`) y recién ahí lee el saldo real, ya con lo
 // que aplicó el primero.
 //
 // Devuelve las facturas en orden FIFO (más antigua primero) con su deudaActual calculada
@@ -208,7 +208,7 @@ export const aplicarAbonoFIFO = async ({ lineas, facturas, loteAbonoGlobal = nul
     for (const linea of lineas) {
         // El ingreso a la cuenta se registra una sola vez por línea de pago, antes de
         // repartirla entre facturas. `idCajaBanco` es opcional: el abono de tienda
-        // todavía no elige cuenta y sigue funcionando como antes (ver storeControllers).
+        // todavía no elige cuenta y sigue funcionando como antes (ver controller/tienda/abonosTiendaController.js).
         if (linea.idCajaBanco) {
             movimientosCreados.push(await registrarIngresoDeAbono({ linea, empleado, transaction }));
         }
@@ -262,7 +262,7 @@ export const aplicarAbonoFIFO = async ({ lineas, facturas, loteAbonoGlobal = nul
 // Ventas y desglose de pagos (por nombre completo de método, ver METODOS_PAGO) de un rango
 // —opcionalmente acotado a un punto de venta—, incluyendo los abonos a crédito recibidos
 // en ese rango. Antes era `_getVentasPeriodo` en adminControllers.js (una copia, solo por
-// tienda) y otra copia más, sin abonos, en el broadcast SSE que storeControllers.js
+// tienda) y otra copia más, sin abonos, en el broadcast SSE que controller/tienda/posController.js
 // `procesarFactura` dispara después de cada venta — ese último ni siquiera tenía la
 // corrección de abonos: cada venta nueva volvía a pisar el dashboard en vivo del admin
 // con un número que no los contaba.
@@ -330,7 +330,7 @@ export const pagosATransBucket = (pagos) => {
 // deudaActual ya calculada desde el ledger (la fila más reciente por factura en
 // ABONO_CLIENTE_CREDITOS da el saldo — mismo criterio que CUENTAS_POR_PAGAR del lado
 // proveedores). Antes vivía como `_facturasCreditoCliente` en adminControllers.js, y
-// storeControllers.js `misClienteDetallePage` tenía su propia copia (recortada, solo para
+// controller/tienda/clientesTiendaController.js `misClienteDetallePage` tenía su propia copia (recortada, solo para
 // sumar "consumido") de la misma consulta.
 /**
  * Cuánto se FINANCIÓ realmente en una factura a crédito.

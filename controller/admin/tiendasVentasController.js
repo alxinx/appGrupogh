@@ -3,7 +3,7 @@
 import db from '../../config/bd.js';
 import { PuntosDeVenta, Empleados, Egresos, FacturaClientes, DetallesFactura, DetallesPagosFactura, Clientes, CajaTienda, CajasYBancos } from '../../models/index.js';
 import { Sequelize, Op, fn, col } from 'sequelize';
-import { _calcularTransaccionesCaja, _efectivoDisponibleParaTraslado } from '../storeControllers.js';
+import { calcularTransaccionesCaja, efectivoDisponibleParaTraslado } from '../../helpers/cajaTienda.js';
 import { tituloLista } from '../../helpers/textoLista.js';
 import { buscarAbonosPeriodo, sumarAbonosPorMetodo, ventasYPagosPeriodo, bucketPagosVacio, acumularEnBucketPagos, METODOS_PAGO } from '../../helpers/abonosCredito.js';
 import { INCLUDE_PUC, etiquetaPuc } from '../../helpers/pucEgresos.js';
@@ -119,7 +119,7 @@ const _egresosDelDia = async (idPuntoDeVenta, { inicio, fin }) => {
 
 // Efectivo de venta que hay (o hubo) en el cajón, SIN la base: lo recaudado en efectivo
 // menos lo que salió en efectivo. Es el mismo número que la tienda ve como tope para
-// transferir, porque sale de las mismas funciones del cuadre (storeControllers.js).
+// transferir, porque sale de las mismas funciones del cuadre (helpers/cajaTienda.js).
 //
 //   · hoy con la caja abierta → lo que hay ahora en el cajón ('abierta')
 //   · un día con caja ya cerrada → lo que había al cerrar cada turno de ese día, sumado
@@ -130,7 +130,7 @@ const _egresosDelDia = async (idPuntoDeVenta, { inicio, fin }) => {
 // ningún listado.
 const _efectivoDelDia = async (idPuntoDeVenta, { inicio, fin, esHoy }) => {
     if (esHoy) {
-        const vivo = await _efectivoDisponibleParaTraslado(idPuntoDeVenta);
+        const vivo = await efectivoDisponibleParaTraslado(idPuntoDeVenta);
         if (vivo.hayCaja) {
             return { estado: 'abierta', recaudado: vivo.recaudado, salidas: vivo.egresosEfectivo, disponible: vivo.disponible };
         }
@@ -147,7 +147,7 @@ const _efectivoDelDia = async (idPuntoDeVenta, { inicio, fin, esHoy }) => {
     // 'liquidada': al cerrar la caja, lo del turno queda liquidado (mismo criterio que el
     // PDF del cuadre de una caja cerrada).
     const turnos = await Promise.all(cajas.map((c) =>
-        _calcularTransaccionesCaja(idPuntoDeVenta, new Date(c.fechaApertura), new Date(c.fechaCierre), 'liquidada')));
+        calcularTransaccionesCaja(idPuntoDeVenta, new Date(c.fechaApertura), new Date(c.fechaCierre), 'liquidada')));
     const recaudado = turnos.reduce((s, t) => s + t.sEfectivo, 0);
     const salidas   = turnos.reduce((s, t) => s + t.sEgresosEfectivo, 0);
     return { estado: 'cerrada', recaudado, salidas, disponible: Math.max(0, recaudado - salidas) };
@@ -386,7 +386,7 @@ const getTiendasStatsHoy = async (req, res) => {
 
         // Totales globales por método de pago (helpers/abonosCredito.js
         // `bucketPagosVacio`/`acumularEnBucketPagos` — mismo bucket que usa el broadcast SSE
-        // de storeControllers.js `procesarFactura`, antes cada uno con su propio switch).
+        // de controller/tienda/posController.js `procesarFactura`, antes cada uno con su propio switch).
         // `facturasHoy` se reusa de la consulta de arriba en vez de volver a pedirla.
         let pagosGlobales = bucketPagosVacio();
         if (facturasHoy.length) {

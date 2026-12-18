@@ -7,7 +7,6 @@ import { Op } from 'sequelize';
 import { subirComprobantes, borrarComprobantes } from '../../helpers/comprobantesMovimiento.js';
 import { tienePermisoCredito, ubicacionPrincipalCliente, ultimoVendedorCliente } from '../../helpers/clientesPanel.js';
 
-//PRINCIPAL CLIENTES
 const dashboardCustomers = async (req, res) => {
     return res.status(201).render('./administrador/customers', {
         pagina: "Clientes",

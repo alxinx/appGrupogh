@@ -267,7 +267,7 @@ export const validarLineaOrden = async (linea = {}) => {
 
 // Suma las líneas ya validadas (ver validarLineaOrden) en los totales de la cabecera.
 // round2 en cada paso, nunca al final sobre una suma ya arrastrando error de punto
-// flotante — mismo patrón que storeControllers.js (_round2 por línea).
+// flotante — mismo patrón que `procesarFactura` (round2 por línea, controller/tienda/posController.js).
 // Una línea con precio POR DEFINIR (valorTotal null) no suma: el total de la orden es el de
 // lo que ya tiene precio, y la pantalla avisa cuántas líneas faltan (lineasSinPrecio).
 export const calcularTotalesOrden = (lineasValidas, porcentajeIva = IVA_PORCENTAJE_DEFECTO) => {

@@ -17,7 +17,7 @@ export const fmtHora  = d => new Date(d).toLocaleTimeString('es-CO', { hour: '2-
 /**
  * Fila de varias columnas que pueden partirse en varios renglones: cada columna se escribe
  * desde `startY` y la fila termina debajo de la más alta. `cols` = [{ txt, x, w, align,
- * bold, size }]. La usan las tirillas de factura del POS (storeControllers.js), que tenían
+ * bold, size }]. La usan las tirillas de factura del POS (controller/tienda/tirillaFacturaController.js), que tenían
  * cada una su copia.
  */
 export function filaColumnas(doc, cols, startY) {

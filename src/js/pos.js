@@ -1073,7 +1073,7 @@ import { escaparHtml as esc } from './escaparHtml.js';
         const atMax  = item.cantidad >= item.stock;
         // Precio real (detal) tachado: solo tiene sentido mostrarlo cuando la orden calificó
         // como mayorista Y esta línea puntual efectivamente se está cobrando más barato —
-        // mismo criterio que usa el backend para descuentoLinea (storeControllers.js).
+        // mismo criterio que usa el backend para descuentoLinea (controller/tienda/posController.js).
         const tieneDescuento = getModo() === 'mayorista' && item.precioDetal > precio;
         // Sin controles cuando es un pedido web: mostrar botones que no hacen nada
         // confunde más que ayudar. Se ve la cantidad, y ya.

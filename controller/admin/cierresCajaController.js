@@ -3,7 +3,7 @@
 import { Empleados, Usuarios, Egresos, FacturaClientes, DetallesFactura, DetallesPagosFactura, Clientes, CajaTienda, UserPermisos, Entidades } from '../../models/index.js';
 import { broadcast } from '../../helpers/sseManager.js';
 import { Op } from 'sequelize';
-import { enviarPdfCuadre } from '../storeControllers.js';
+import { enviarPdfCuadre } from '../../helpers/pdfCuadreCaja.js';
 import { resolverIds } from '../../middlewares/verificarPermisoEmpleado.js';
 
 // Resuelve el rango de fechas de un cierre de caja. Retorna { caja, inicio, fin } o null.
@@ -322,7 +322,7 @@ const getCajasAbiertasPorFecha = async (req, res) => {
         const inicio = new Date(`${fechaFiltro}T00:00:00`);
         const fin    = new Date(`${fechaFiltro}T23:59:59`);
 
-        // Mismo umbral que dashboardStores en storeControllers
+        // Mismo umbral que dashboardStores en controller/tienda/tableroTiendaController.js
         const maxCajaHours = parseInt(process.env.MAX_CAJA_HOURS) || 0;
         const limiteCaja = new Date();
         if (maxCajaHours > 0) {

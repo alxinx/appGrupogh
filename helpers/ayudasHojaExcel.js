@@ -2,7 +2,6 @@
 // (Salió de controller/adminControllers.js, 2026-12-18.)
 import { XLS } from './estilosXls.js';
 
-// ─── INFORME DE MOVIMIENTOS EN EXCEL ─────────────────────────────────────────
 
 // `#,##0` usa los separadores del Excel de quien abre el archivo, así que en un equipo
 // configurado en Colombia sale $2.400.000 sin que haya que forzar el punto.

@@ -6,7 +6,7 @@ import {
     crearStock, crearPack, stockTotal
 } from './bdPrueba.js';
 import { DetallesPack, Pack, Stock } from '../models/index.js';
-import { desempacarPackAPI } from '../controller/storeControllers.js';
+import { desempacarPackAPI } from '../controller/tienda/inventarioTiendaController.js';
 
 // Desempacar saca un bulto del inventario y mete sus prendas sueltas. Lo que se fija acá es
 // que esa mercancía ni se duplique ni se pierda: el pack se abre una sola vez, pase lo que

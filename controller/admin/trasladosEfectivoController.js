@@ -6,7 +6,7 @@ import { broadcast } from '../../helpers/sseManager.js';
 import { resumenPendientes } from '../../helpers/trasladosPendientes.js';
 import { invalidarContadoresAdmin } from '../../middlewares/adminMenuMiddleware.js';
 import { generarPDFTraslado, buscarTrasladoParaPDF } from '../../helpers/pdfTraslado.js';
-import { _calcularTransaccionesCaja } from '../storeControllers.js';
+import { calcularTransaccionesCaja } from '../../helpers/cajaTienda.js';
 import { validarCodigoConPermiso } from '../../middlewares/verificarPermisoEmpleado.js';
 import { tituloLista } from '../../helpers/textoLista.js';
 import { pesos } from '../../helpers/formatMoney.js';
@@ -177,7 +177,7 @@ const decidirTrasladoEfectivo = async (req, res) => {
                 // plata sin origen — el mismo agujero que la regla de la caja menor tapa
                 // del otro lado.
                 const cerrada = !!cajaTurno?.fechaCierre;
-                const { sEfectivo, sEgresosEfectivo } = await _calcularTransaccionesCaja(
+                const { sEfectivo, sEgresosEfectivo } = await calcularTransaccionesCaja(
                     traslado.idTiendaOrigen,
                     new Date(cajaTurno.fechaApertura),
                     cerrada ? new Date(cajaTurno.fechaCierre) : new Date(),

@@ -21,7 +21,7 @@ import { exportarMovimientosCuenta } from '../controller/admin/movimientosExcelC
 import { otorgarCreditoCliente, suspenderCreditoCliente, asignarCreditoDisponibleCliente, verificarCodigoEmpleadoCredito, dashboardClienteCredito, generarInformeCreditoPDF, modificarCreditoCliente } from '../controller/admin/creditoClientesController.js';
 import { abonarFactura, abonoGlobalCliente, getTirillaAbonoCliente } from '../controller/admin/abonosClientesController.js';
 import { getFacturasPendientesProveedores, getDetalleFacturaPendiente, registrarAbonoProveedor, getTirillaAbonoProveedor } from '../controller/admin/cuentasPorPagarController.js';
-import { getTirillaPDF } from "../controller/storeControllers.js"
+import { getTirillaPDF } from '../controller/tienda/tirillaFacturaController.js';
 import { subirQrEntidad, toggleQrEntidad, previewQrEntidad } from "../controller/qrPagoControllers.js"
 import { PuntosDeVenta } from "../models/index.js";
 
