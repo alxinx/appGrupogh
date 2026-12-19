@@ -617,6 +617,21 @@ test('admin: el código de otro empleado se rechaza igual que uno inexistente y 
     assert.equal(ultimo.res.cookieBorrada, true);
 });
 
+test('admin: un código a medio escribir se rechaza sin contar para el bloqueo', async () => {
+    const yo = await crearEmpleadoConUsuario();
+    // Diez consultas incompletas (más que el tope de 5): ninguna cierra la sesión.
+    for (let i = 0; i < 10; i++) {
+        const { res, paso } = await pedirCodigo(yo.idUsuario, yo.codigoEmpleado.slice(0, 1 + (i % 4)));
+        assert.equal(paso, null);
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.cookieBorrada, false);
+        assert.match(res.body.mensaje, /5 dígitos/);
+    }
+    // Y el código completo sigue entrando: no se le gastó ningún intento.
+    const { paso } = await pedirCodigo(yo.idUsuario, yo.codigoEmpleado);
+    assert.equal(paso?.idEmpleado, yo.idEmpleado);
+});
+
 test('admin: un empleado despedido no autoriza ni con su propio código', async () => {
     const yo = await crearEmpleadoConUsuario({ estado: 'despedido' });
     const { res, paso } = await pedirCodigo(yo.idUsuario, yo.codigoEmpleado);

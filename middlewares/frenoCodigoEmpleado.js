@@ -18,6 +18,22 @@ const cerrarSesion = (res) => {
 /** El código que llegó en el body, como se guarda. */
 export const codigoDelBody = (req) => String(req.body?.codigoEmpleado || '').trim().toUpperCase();
 
+// EMPLEADOS.codigoEmpleado es STRING(5) con ceros a la izquierda: todo código tiene 5.
+export const LARGO_CODIGO_EMPLEADO = 5;
+
+/**
+ * Un código vacío o incompleto se rechaza SIN contar como intento: no puede ser el de nadie,
+ * así que no le sirve a quien prueba códigos, y contarlo le cerraba la sesión a quien solo
+ * estaba escribiendo. Devuelve la respuesta enviada, o null si el código tiene su largo.
+ */
+export function rechazarCodigoIncompleto(codigo, res) {
+    if (!codigo) return res.status(400).json({ success: false, mensaje: 'Código de empleado requerido.' });
+    if (codigo.length < LARGO_CODIGO_EMPLEADO) {
+        return res.status(400).json({ success: false, mensaje: `El código de empleado tiene ${LARGO_CODIGO_EMPLEADO} dígitos.` });
+    }
+    return null;
+}
+
 export function crearFrenoCodigo() {
     const limitador = crearLimitador({ max: MAX, ventanaMs: VENTANA_MS, claves: (req) => [`u:${req.usuario?.idUsuario}`] });
     return {

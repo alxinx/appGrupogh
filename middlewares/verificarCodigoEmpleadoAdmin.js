@@ -1,5 +1,5 @@
 import { Empleados } from '../models/index.js';
-import { crearFrenoCodigo, codigoDelBody } from './frenoCodigoEmpleado.js';
+import { crearFrenoCodigo, codigoDelBody, rechazarCodigoIncompleto } from './frenoCodigoEmpleado.js';
 import { ESTADOS_SIN_AUTORIZACION } from '../helpers/empleados.js';
 
 // Segundo factor operativo para acciones sensibles del panel admin (marcar un pedido web
@@ -43,8 +43,7 @@ const verificarCodigoEmpleadoAdmin = async (req, res, next) => {
     if (!userId) return res.status(401).json({ success: false, mensaje: 'No autorizado.' });
 
     const codigo = codigoDelBody(req);
-    if (!codigo)
-        return res.status(400).json({ success: false, mensaje: 'Código de empleado requerido.' });
+    if (rechazarCodigoIncompleto(codigo, res)) return;
 
     if (freno.bloqueado(req, res)) return;
 

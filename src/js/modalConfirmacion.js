@@ -1,4 +1,4 @@
-import { pintarCodigo } from './codigoCajitas.js';
+import { pintarCodigo, LARGO as LARGO_CODIGO } from './codigoCajitas.js';
 import { escaparHtml as esc } from './escaparHtml.js';
 // Ventana de confirmación del proyecto — la hoja de estilos vive en
 // views/components/modalConfirmacion.pug y hay que incluirla en la vista que la use.
@@ -125,6 +125,13 @@ export function activarVerificacionCodigo(inputId, estadoId, onVerificado, { acc
         clearTimeout(timer);
         const codigo = input.value.trim();
         if (!codigo) { setEstado('info', ''); return; }
+        // Solo se consulta el código completo: cada consulta errada cuenta para el bloqueo
+        // de 5 intentos, y uno a medio escribir no es un intento.
+        if (codigo.length < LARGO_CODIGO) {
+            const faltan = LARGO_CODIGO - codigo.length;
+            setEstado('info', `Falta${faltan === 1 ? '' : 'n'} ${faltan} dígito${faltan === 1 ? '' : 's'}`);
+            return;
+        }
         setEstado('info', 'Verificando código...');
         timer = setTimeout(async () => {
             try {

@@ -20,7 +20,7 @@
 // escribe con gente alrededor, por eso todos estos campos ya eran type="password".
 // ─────────────────────────────────────────────────────────────────────────────
 
-const LARGO = 5; // EMPLEADOS.codigoEmpleado es STRING(5), siempre dígitos
+export const LARGO = 5; // EMPLEADOS.codigoEmpleado es STRING(5), siempre dígitos
 const SELECTOR = 'input[data-codigo-empleado]';
 
 // Los estilos (.gh-codigo, .gh-codigo-caja…) viven en public/css/input.css: una sola copia

@@ -1,5 +1,5 @@
 import { Empleados } from '../models/index.js';
-import { crearFrenoCodigo, codigoDelBody } from './frenoCodigoEmpleado.js';
+import { crearFrenoCodigo, codigoDelBody, rechazarCodigoIncompleto } from './frenoCodigoEmpleado.js';
 import { EMPLEADO_AUTORIZA } from '../helpers/empleados.js';
 
 const freno = crearFrenoCodigo();
@@ -12,8 +12,7 @@ const verificarCodigoEmpleado = async (req, res, next) => {
         return res.status(403).json({ success: false, mensaje: 'Sin punto de venta asignado.' });
 
     const codigo = codigoDelBody(req);
-    if (!codigo)
-        return res.status(400).json({ success: false, mensaje: 'Código de empleado requerido.' });
+    if (rechazarCodigoIncompleto(codigo, res)) return;
 
     if (freno.bloqueado(req, res)) return;
 
