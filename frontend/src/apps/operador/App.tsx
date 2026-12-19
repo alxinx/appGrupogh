@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ErrorApi } from '../../compartido/api';
+import { mensajeDeError } from '../../compartido/api';
 import { TarjetaAuth } from '../../compartido/TarjetaAuth';
 import { Aviso, Boton } from '../../compartido/formulario';
 import { consultarSesion, type Sesion } from './api';
@@ -17,7 +17,7 @@ export function App() {
         try {
             setSesion(await consultarSesion());
         } catch (e) {
-            setError(e instanceof ErrorApi ? e.message : 'No se pudo cargar el portal.');
+            setError(mensajeDeError(e, 'No se pudo cargar el portal.'));
         }
     }, []);
 

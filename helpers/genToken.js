@@ -36,7 +36,13 @@ const igualarTiempoBcrypt = async (password) => {
 };
 
 
+/** Pone la cookie de sesión. Lo usan el login, restablecer y cambiar contraseña. */
+const iniciarSesion = (res, usuario) => {
+    const tkn = generarJwt({ id: usuario.idUsuario, name: usuario.nombreUsuario, rol: usuario.permisos });
+    return res.cookie('_token', tkn, { ...OPCIONES_COOKIE_SESION, maxAge: DURACION_SESION_MS });
+};
+
 export {
     generarJwt, verificarJwt, igualarTiempoBcrypt,
-    OPCIONES_COOKIE_SESION, DURACION_SESION_MS
+    OPCIONES_COOKIE_SESION, DURACION_SESION_MS, iniciarSesion
 }

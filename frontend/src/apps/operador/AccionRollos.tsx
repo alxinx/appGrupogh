@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { CampoMotivo } from './CampoMotivo';
 import { Ventana } from '../../compartido/Ventana';
 import { Aviso, Boton, CampoCodigoEmpleado, LARGO_CODIGO_EMPLEADO } from '../../compartido/formulario';
-import { ErrorApi } from '../../compartido/api';
+import { sesionVencida, mensajeDeError } from '../../compartido/api';
 import { devolverRollos, finalizarExtendido, MOTIVO_MAX, MOTIVO_MIN } from './api';
 import { useCodigoVerificado } from './codigoEmpleado';
 import { cuando, cuentaRegresiva, kilos, Muestra, reposo, telaColor } from './formato';
@@ -109,9 +109,9 @@ export function AccionRollos({ tipo, lote, rollos, reloj, onCerrar, onListo, onS
             const r = await a.enviar(lote.lote, { rollos: marcados.map(x => x.codigo), motivo: motivo.trim(), codigoEmpleado: codigo });
             onListo(r.mensaje);
         } catch (e) {
-            if (e instanceof ErrorApi && e.status === 401) return onSesionCerrada();
+            if (sesionVencida(e)) return onSesionCerrada();
             setCodigo('');
-            setError(e instanceof ErrorApi ? e.message : a.error);
+            setError(mensajeDeError(e, a.error));
             setGuardando(false);
         }
     };

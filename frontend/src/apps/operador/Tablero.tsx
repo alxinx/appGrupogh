@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { MarcoApp, type SeccionMarco } from '../../compartido/MarcoApp';
-import { ErrorApi } from '../../compartido/api';
+import { ErrorApi, mensajeDeError } from '../../compartido/api';
 import { useEnVivo, type EstadoEnVivo } from '../../compartido/enVivo';
 import { Presencia } from '../../compartido/movimiento';
 import { Aviso } from '../../compartido/formulario';
@@ -89,7 +89,7 @@ export function Tablero({ operador, alSalir }: { operador: Operador; alSalir: ()
         } catch (e) {
             // Sesión vencida o rol cambiado: volver a preguntar la sesión lleva al ingreso.
             if (e instanceof ErrorApi && (e.status === 401 || e.status === 403)) return alSalir();
-            setError(e instanceof ErrorApi ? e.message : 'No se pudo cargar el panel.');
+            setError(mensajeDeError(e, 'No se pudo cargar el panel.'));
         }
     }, [alSalir]);
 

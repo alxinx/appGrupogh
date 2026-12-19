@@ -8,7 +8,7 @@ import { LOGO_ARCHIVO as LOGO_PATH } from '../config/marca.js';
 // fecha, tela, proveedor y número de trazo, y un recuadro por referencia con REFERENCIA,
 // TALLAS, VECES X TALLA, PIEZAS y SEPARAR PIEZAS, dos por fila. Suma lo que
 // esa hoja no tenía y el sistema ya sabe: rollos con sus capas, prendas por color y talla.
-// Los datos llegan ya presentados por `detalleCorte` (controller/ordenCorteController.js),
+// Los datos llegan ya presentados por `detalleCorte` (helpers/detalleCorte.js),
 // la misma copia que pinta la pantalla. Se escribe en streaming sobre `destino` (§11).
 
 // Paleta de marca (CLAUDE.md §4.1/§4.3), la misma de helpers/fichaConfeccionPdf.js.

@@ -6,20 +6,21 @@
 
 import path from 'path';
 import { existsSync } from 'fs';
-import { crearLogin } from './loginControllers.js';
+import { crearLogin } from '../helpers/crearLogin.js';
 import { usuarioDeSesion } from '../middlewares/authMiddleware.js';
 import { OPCIONES_COOKIE_SESION } from '../helpers/genToken.js';
 import { PORTAL_URL } from '../config/marca.js';
 import { tableroCorte, avisarPanelCorte, CANAL_PANEL_CORTE } from '../helpers/tableroCorte.js';
 import { validarMedirYTender, medirYTenderLote, validarFinalizarExtendido, finalizarExtendidoLote, validarRollosConMotivo, leerCodigosRollos, LOTE_RE } from '../helpers/rollosTela.js';
-import { separarRollosParaCorte, soltarRollosDeCorte, mensajeSeparados, leerLargosRollos, pasarACortarSeparados, mensajePasarACortar, leerAsignacionRollo, asignarRolloListo, mensajeAsignado, leerPiezasRollo, registrarPiezasRollo, mensajePiezasRollo, leerCorreccionAncho, corregirAnchoRollo, mensajeAnchoCorregido, leerCorreccionLargo, corregirLargoRollo, mensajeLargoCorregido, quitarRolloDeCorte, moverRolloDeCorte, leerMoverRollo, mensajeQuitado, mensajeMovido } from '../helpers/ordenesCorte.js';
+import { separarRollosParaCorte, soltarRollosDeCorte } from '../helpers/ordenesCorte.js';
+import { mensajeSeparados, leerLargosRollos, pasarACortarSeparados, mensajePasarACortar, leerAsignacionRollo, asignarRolloListo, mensajeAsignado, leerPiezasRollo, registrarPiezasRollo, mensajePiezasRollo, leerCorreccionAncho, corregirAnchoRollo, mensajeAnchoCorregido, leerCorreccionLargo, corregirLargoRollo, mensajeLargoCorregido, quitarRolloDeCorte, moverRolloDeCorte, leerMoverRollo, mensajeQuitado, mensajeMovido } from '../helpers/rollosCorte.js';
 import { devolverRollosDeBodega } from '../helpers/despachosProveedor.js';
 import { avisarPortal } from '../helpers/portalProveedor.js';
 import { enviarDevolucionRollos } from '../helpers/mailPedidoProveedor.js';
 import { abrirCanalSse } from '../helpers/sseManager.js';
 import db from '../config/bd.js';
 import { OrdenCorte } from '../models/index.js';
-import { enviarPdfCorte } from './ordenCorteController.js';
+import { enviarPdfCorte } from '../helpers/detalleCorte.js';
 
 export const ROL_OPERADOR = 'OPERADOR';
 

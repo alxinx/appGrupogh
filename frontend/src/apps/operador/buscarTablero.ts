@@ -40,13 +40,13 @@ export const claveMesa = (l: LoteExtendido) => `${l.lote}|${l.mesa ?? ''}`;
 export const enReposo = (l: LoteExtendido, reloj: number) => l.rollos.some(x => !reposo(x.tendidoEn, x.listoDesde, reloj).listo);
 const listosDe = (l: LoteExtendido, reloj: number) => l.rollos.filter(x => reposo(x.tendidoEn, x.listoDesde, reloj).listo).length;
 
-export const normalizarConsulta = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ');
+const normalizarConsulta = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ');
 
 /**
  * El código de rollo que parece haber escrito (o escaneado): "R-16", "r16", "16" o la etiqueta
  * completa "T-12R-16" dan "r-16". null si no se parece a un código.
  */
-export const codigoRolloEscrito = (q: string): string | null => {
+const codigoRolloEscrito = (q: string): string | null => {
     const m = /^r?-?(\d+)$/.exec(q.replace(/^t-\d+(?=r-?\d+$)/, ''));
     return m ? `r-${m[1]}` : null;
 };

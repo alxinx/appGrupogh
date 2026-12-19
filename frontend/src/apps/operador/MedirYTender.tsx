@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Ventana } from '../../compartido/Ventana';
 import { Aviso, Boton, Interruptor } from '../../compartido/formulario';
-import { ErrorApi } from '../../compartido/api';
+import { mensajeDeError } from '../../compartido/api';
 import { decimales, formatearAncho, leerDecimal, mostrar } from '../../compartido/numeros';
 import { BotonDevolver } from './AccionRollos';
 import { tenderLote, type LotePendiente } from './api';
@@ -120,7 +120,7 @@ export function MedirYTender({ lote, inicial, onCerrar, onListo, onDevolver }: {
             const r = await tenderLote(lote.lote, { reposoHoras: Number(reposo), rollos: activos.map(x => ({ codigo: x.codigo, anchoM: leerDecimal(anchos[x.codigo] || '')! })) });
             onListo(r.mensaje);
         } catch (e) {
-            setError(e instanceof ErrorApi ? e.message : 'No se pudo poner el lote a reposar. Intenta de nuevo.');
+            setError(mensajeDeError(e, 'No se pudo poner el lote a reposar. Intenta de nuevo.'));
             setGuardando(false);
         }
     };
@@ -219,7 +219,7 @@ export function MedirYTender({ lote, inicial, onCerrar, onListo, onDevolver }: {
  */
 const idAncho = (codigo: string) => `ancho-${codigo}`;
 
-export function CampoNumero({ id, etiqueta, valor, unidad, onCambio, prefijo, dentro, placeholder = '0', modo = 'decimal', ancho, error = false, deshabilitado = false, ayuda }: {
+function CampoNumero({ id, etiqueta, valor, unidad, onCambio, prefijo, dentro, placeholder = '0', modo = 'decimal', ancho, error = false, deshabilitado = false, ayuda }: {
     id?: string;
     etiqueta: string; valor: string; unidad: string; onCambio: (v: string) => void; prefijo?: string; placeholder?: string;
     /** Un control dentro del campo, a la izquierda (el interruptor "Todos" del ancho de referencia). */

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Ventana } from '../../compartido/Ventana';
 import { Aviso, Boton, CampoCodigoEmpleado, LARGO_CODIGO_EMPLEADO } from '../../compartido/formulario';
-import { ErrorApi } from '../../compartido/api';
+import { sesionVencida, mensajeDeError } from '../../compartido/api';
 import { separarRollos, soltarRollos } from './api';
 import { useCodigoVerificado } from './codigoEmpleado';
 import { ancho, BarraAvance, cuentaRegresiva, dia, kilos, Muestra, plural, porcentaje, reposo } from './formato';
@@ -62,9 +62,9 @@ export function SepararRollos({ modo, cortes, corteInicial, rollos, preseleccion
             const r = await (separar ? separarRollos : soltarRollos)(corte.numero, { rollos: marcados.map(x => x.codigo), codigoEmpleado: codigo });
             onListo(r.mensaje);
         } catch (e) {
-            if (e instanceof ErrorApi && e.status === 401) return onSesionCerrada();
+            if (sesionVencida(e)) return onSesionCerrada();
             setCodigo('');
-            setError(e instanceof ErrorApi ? e.message : separar ? 'No se pudo separar el rollo. Intenta de nuevo.' : 'No se pudo soltar el rollo. Intenta de nuevo.');
+            setError(mensajeDeError(e, separar ? 'No se pudo separar el rollo. Intenta de nuevo.' : 'No se pudo soltar el rollo. Intenta de nuevo.'));
             setGuardando(false);
         }
     };

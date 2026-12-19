@@ -17,7 +17,7 @@ export const salir = () => pedir<{ ok: true }>(`${BASE}/salir`, { metodo: 'POST'
 // Panel de corte y tendido (helpers/tableroCorte.js): solo lo que la pantalla pinta y lo que
 // sus acciones necesitan (códigos de lote y rollo, número de mesa). Sin ids internos.
 type BaseLote = { lote: string; tela: string; color: string | null; colorHex: string | null; orden: string | null; proveedor: string | null };
-export type RolloPendiente = { codigo: string; kg: number | null; metros: number | null };
+type RolloPendiente = { codigo: string; kg: number | null; metros: number | null };
 export type LotePendiente = BaseLote & { confirmado: string; kg: number; reposoHoras: number; sinMedir: number; rollos: RolloPendiente[] };
 /** Un rollo tendido: su ancho, kilos, metros (null sin medir) y cuándo queda listo. */
 export type RolloExtendido = {
@@ -69,7 +69,7 @@ export const consultarTablero = () => pedir<Tablero>(`${BASE}/tablero`);
 export const URL_EVENTOS = `${BASE}/eventos`;
 
 // Solo el ancho de cada rollo (2026-12-02); el servidor también acepta mesa y metros, opcionales.
-export type DatosTender = { reposoHoras: number; rollos: { codigo: string; anchoM: string }[] };
+type DatosTender = { reposoHoras: number; rollos: { codigo: string; anchoM: string }[] };
 export const tenderLote = (lote: string, datos: DatosTender) =>
     pedir<{ ok: true; mensaje: string }>(`${BASE}/lotes/${encodeURIComponent(lote)}/tender`, { metodo: 'POST', cuerpo: datos });
 

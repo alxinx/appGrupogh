@@ -2,7 +2,8 @@ import { QueryTypes } from 'sequelize';
 import db from '../config/bd.js';
 import { broadcast } from './sseManager.js';
 import { adelantoMarcado, estadoVisible, ETIQUETA_ESTADO_ROLLO } from './rollosTela.js';
-import { sumaPrendas, motivoNoSeparable, clavePieza } from './ordenesCorte.js';
+import { sumaPrendas, motivoNoSeparable } from './ordenesCorte.js';
+import { clavePieza } from './rollosCorte.js';
 import { etiquetaTalla } from './ordenesProduccion.js';
 
 // Panel de corte y tendido (operador.grupogh.co, app de React frontend/src/apps/operador;

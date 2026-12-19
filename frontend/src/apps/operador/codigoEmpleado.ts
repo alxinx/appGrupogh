@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ErrorApi } from '../../compartido/api';
+import { sesionVencida, mensajeDeError } from '../../compartido/api';
 import { LARGO_CODIGO_EMPLEADO } from '../../compartido/formulario';
 import { verificarCodigo } from './api';
 
@@ -18,8 +18,8 @@ export function useCodigoVerificado(codigo: string, onSesionCerrada: () => void)
             .then(r => { if (vigente) setVerificado({ estado: 'ok', mensaje: `Código verificado · ${r.nombre}` }); })
             .catch(e => {
                 if (!vigente) return;
-                if (e instanceof ErrorApi && e.status === 401) return onSesionCerrada();
-                setVerificado({ estado: 'error', mensaje: e instanceof ErrorApi ? e.message : 'No se pudo verificar el código.' });
+                if (sesionVencida(e)) return onSesionCerrada();
+                setVerificado({ estado: 'error', mensaje: mensajeDeError(e, 'No se pudo verificar el código.') });
             });
         return () => { vigente = false; };
     }, [codigo]);   // eslint-disable-line react-hooks/exhaustive-deps

@@ -14,6 +14,12 @@ export class ErrorApi extends Error {
     }
 }
 
+/** ¿La sesión venció o se cerró? (401). La pantalla vuelve al ingreso en vez de mostrar el error. */
+export const sesionVencida = (e: unknown): boolean => e instanceof ErrorApi && e.status === 401;
+
+/** El mensaje del backend, o `respaldo` si el fallo no vino de la API (sin red, por ejemplo). */
+export const mensajeDeError = (e: unknown, respaldo: string): string => (e instanceof ErrorApi ? e.message : respaldo);
+
 type Metodo = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /** Pide `url` y devuelve el JSON. Un estado de error lanza `ErrorApi` con el mensaje del backend. */

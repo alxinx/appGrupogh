@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Ventana } from '../../compartido/Ventana';
 import { Aviso, Boton } from '../../compartido/formulario';
-import { ErrorApi } from '../../compartido/api';
+import { sesionVencida, mensajeDeError } from '../../compartido/api';
 import { leerDecimal } from '../../compartido/numeros';
 import { asignarRollo, moverRollo } from './api';
 import { ancho, dia, Estado, kilos } from './formato';
@@ -61,8 +61,8 @@ export function AsignarRollo({ rollo: r, tela, cortes, angostos = [], reloj, onC
                 });
             onListo(res.mensaje);
         } catch (e) {
-            if (e instanceof ErrorApi && e.status === 401) return onSesionCerrada();
-            setError(e instanceof ErrorApi ? e.message : 'No se pudo guardar. Intenta de nuevo.');
+            if (sesionVencida(e)) return onSesionCerrada();
+            setError(mensajeDeError(e, 'No se pudo guardar. Intenta de nuevo.'));
             setGuardando(false);
         }
     };

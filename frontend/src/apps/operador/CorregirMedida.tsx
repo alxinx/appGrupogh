@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Ventana } from '../../compartido/Ventana';
 import { Aviso, Boton } from '../../compartido/formulario';
-import { ErrorApi } from '../../compartido/api';
+import { sesionVencida, mensajeDeError } from '../../compartido/api';
 import { formatearAncho, leerDecimal } from '../../compartido/numeros';
 import { corregirAncho, corregirLargo, MOTIVO_MAX, MOTIVO_MIN } from './api';
 import { ancho, Estado, kilos } from './formato';
@@ -24,7 +24,7 @@ const MOTIVOS = {
     largo: ['Se midió mal', 'Error al escribir', 'Se midió otra vez']
 } as const;
 
-export type Medida = 'ancho' | 'largo';
+type Medida = 'ancho' | 'largo';
 export type RolloMedida = {
     medida: Medida; codigo: string; color: string | null; colorHex: string | null;
     /** El valor que tiene hoy (m); null si no se midió. */
@@ -65,8 +65,8 @@ export function CorregirMedida({ rollo: r, onCerrar, onListo, onSesionCerrada }:
                 : await corregirLargo(r.codigo, { metros: texto!, motivo: motivo.trim() });
             onListo(res.mensaje);
         } catch (e) {
-            if (e instanceof ErrorApi && e.status === 401) return onSesionCerrada();
-            setError(e instanceof ErrorApi ? e.message : 'No se pudo guardar. Intenta de nuevo.');
+            if (sesionVencida(e)) return onSesionCerrada();
+            setError(mensajeDeError(e, 'No se pudo guardar. Intenta de nuevo.'));
             setGuardando(false);
         }
     };

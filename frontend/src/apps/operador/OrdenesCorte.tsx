@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { nombrePdfCorte, pasarACortar, pdfCorte, type OrdenCorte, type RolloCorte } from './api';
 import { PiezasRollo } from './PiezasRollo';
 import { ancho, cuando, dia, Estado, Muestra, plural, reposo, tonoColor, type Tono } from './formato';
-import { ErrorApi, guardarArchivo } from '../../compartido/api';
+import { guardarArchivo, sesionVencida, mensajeDeError } from '../../compartido/api';
 import { Bloque, CabeceraDetalle, Datos, Detalle, FilaLista } from '../../compartido/ListaDetalle';
 import { Aviso, Boton } from '../../compartido/formulario';
 import { Ventana } from '../../compartido/Ventana';
@@ -439,8 +439,8 @@ function ConfirmarPasarACortar({ numero, largoTrazoM, capas, rollos, enReposo, o
             const r = await pasarACortar(numero, rollos.map(x => ({ codigo: x.codigo, ...(x.escrito !== null ? { metros: String(x.escrito) } : {}) })));
             onListo(r.mensaje);
         } catch (e) {
-            if (e instanceof ErrorApi && e.status === 401) return onSesionCerrada();
-            setError(e instanceof ErrorApi ? e.message : 'No se pudo pasar a cortar. Intenta de nuevo.');
+            if (sesionVencida(e)) return onSesionCerrada();
+            setError(mensajeDeError(e, 'No se pudo pasar a cortar. Intenta de nuevo.'));
             setGuardando(false);
         }
     };
@@ -508,8 +508,8 @@ function VistaPdfCorte({ numero, onCerrar, onSesionCerrada }: { numero: string; 
             })
             .catch(e => {
                 if (!vigente) return;
-                if (e instanceof ErrorApi && e.status === 401) return sesionCerrada.current();
-                setError(e instanceof ErrorApi ? e.message : 'No se pudo abrir la orden. Intenta de nuevo.');
+                if (sesionVencida(e)) return sesionCerrada.current();
+                setError(mensajeDeError(e, 'No se pudo abrir la orden. Intenta de nuevo.'));
             });
         // Al cerrar (o reintentar) se libera el archivo de la memoria.
         return () => { vigente = false; if (objeto) URL.revokeObjectURL(objeto); };

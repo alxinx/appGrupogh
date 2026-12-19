@@ -10,7 +10,7 @@ import { Boton } from '../../compartido/formulario';
 // ("Falta 2 h 10 min 05 s"). Mientras un rollo reposa se puede finalizar a mano (2026-12-02) y,
 // listo o no, devolver si tiene un defecto.
 
-export type ModoMesa = 'listo' | 'reposo';
+type ModoMesa = 'listo' | 'reposo';
 
 /** Cuántos rollos del lote ya terminaron el reposo. */
 export const listosDe = (l: LoteExtendido, reloj: number) => l.rollos.filter(x => reposo(x.tendidoEn, x.listoDesde, reloj).listo).length;

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Ventana } from '../../compartido/Ventana';
 import { Aviso, Boton } from '../../compartido/formulario';
-import { ErrorApi } from '../../compartido/api';
+import { sesionVencida, mensajeDeError } from '../../compartido/api';
 import { MOTIVO_MAX, MOTIVO_MIN, quitarRollo, registrarPiezas, type PiezaCorte, type RolloCorte } from './api';
 import { CampoMotivo } from './CampoMotivo';
 import { Muestra, plural } from './formato';
@@ -65,8 +65,8 @@ export function PiezasRollo({ numero, rollo: r, piezas, onCerrar, onListo, onSes
             const res = await quitarRollo(numero, r.codigo);
             onListo(res.mensaje);
         } catch (e) {
-            if (e instanceof ErrorApi && e.status === 401) return onSesionCerrada();
-            setError(e instanceof ErrorApi ? e.message : 'No se pudo guardar. Intenta de nuevo.');
+            if (sesionVencida(e)) return onSesionCerrada();
+            setError(mensajeDeError(e, 'No se pudo guardar. Intenta de nuevo.'));
             setGuardando(false);
             setConfirmandoQuitar(false);
         }
@@ -85,8 +85,8 @@ export function PiezasRollo({ numero, rollo: r, piezas, onCerrar, onListo, onSes
             });
             onListo(res.mensaje);
         } catch (e) {
-            if (e instanceof ErrorApi && e.status === 401) return onSesionCerrada();
-            setError(e instanceof ErrorApi ? e.message : 'No se pudieron guardar las piezas. Intenta de nuevo.');
+            if (sesionVencida(e)) return onSesionCerrada();
+            setError(mensajeDeError(e, 'No se pudieron guardar las piezas. Intenta de nuevo.'));
             setGuardando(false);
         }
     };

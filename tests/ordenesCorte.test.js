@@ -17,11 +17,8 @@ import { fechaHoyBogota } from '../helpers/fechas.js';
 import {
     leerTrazo, referenciasDeTrazo, preguntasEspejo, aplicarEspejos, resultadoReferencia, recetaDeDxf, dxfDeReferencia, prendasPorCapa, recetaDeTela
 } from '../helpers/trazo.js';
-import {
-    analizarTrazo, validarCorte, crearOrdenCorte, registrarCorte, cantidadesDeCorte, repartirPorPeso, promoverFichaSiCompleta, asignarRollosCorte,
-    separarRollosParaCorte, soltarRollosDeCorte, cancelarCorte, rollosParaCorte, leerCorreccionAncho, corregirAnchoRollo,
-    leerLargosRollos, pasarACortarSeparados, capasQueCaben, leerAsignacionRollo, asignarRolloListo, mensajeAsignado, leerPiezasRollo, registrarPiezasRollo, clavePieza, leerCorreccionLargo, corregirLargoRollo, mensajeLargoCorregido, quitarRolloDeCorte, moverRolloDeCorte, leerMoverRollo, mensajeQuitado, mensajeMovido
-} from '../helpers/ordenesCorte.js';
+import { analizarTrazo, validarCorte, crearOrdenCorte, registrarCorte, cantidadesDeCorte, repartirPorPeso, promoverFichaSiCompleta, asignarRollosCorte, separarRollosParaCorte, soltarRollosDeCorte, cancelarCorte, rollosParaCorte } from '../helpers/ordenesCorte.js';
+import { leerCorreccionAncho, corregirAnchoRollo, leerLargosRollos, pasarACortarSeparados, capasQueCaben, leerAsignacionRollo, asignarRolloListo, mensajeAsignado, leerPiezasRollo, registrarPiezasRollo, clavePieza, leerCorreccionLargo, corregirLargoRollo, mensajeLargoCorregido, quitarRolloDeCorte, moverRolloDeCorte, leerMoverRollo, mensajeQuitado, mensajeMovido } from '../helpers/rollosCorte.js';
 import { pdfOrdenCorte } from '../helpers/ordenCortePdf.js';
 import { tableroCorte } from '../helpers/tableroCorte.js';
 import { PassThrough } from 'stream';
