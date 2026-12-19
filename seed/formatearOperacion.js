@@ -20,7 +20,7 @@
  * Tres registros NO se pueden borrar aunque no se los nombre, y el script los protege:
  *   · CLIENTES '0'          — el POS factura con ese id cuando no hay cliente elegido
  *   · empleado '00000'      — "Sistema Web", con el que se facturan los pedidos web
- *   · bodega "Pedidos Web"  — webApiController la busca por nombre exacto
+ *   · bodega "Pedidos Web"  — helpers/pagoPedidoWeb.js la busca por nombre exacto
  *
  * Uso:
  *   node ./seed/formatearOperacion.js                        → ensayo (no borra nada)

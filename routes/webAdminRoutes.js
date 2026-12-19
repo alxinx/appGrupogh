@@ -7,18 +7,9 @@ const routes = express.Router();
 // mirar el catálogo no es lo mismo que publicar un banner en el sitio público.
 const pWeb = (accion) => verificarPermisoSesion('Tienda Web', 'administrativo', accion);
 
-import {
-    dashboardWeb,
-    categoriasWeb, toggleCategoriaWeb, subirImagenCategoria, quitarImagenCategoria,
-    listaBanners, crearBanner, actualizarBanner, eliminarBanner,
-    listaCenefas, crearCenefa, actualizarCenefa, eliminarCenefa,
-    listaSecciones, crearSeccion, actualizarSeccion, eliminarSeccion,
-    gestionPopup, actualizarPopup,
-    listaEtiquetas, crearEtiqueta, actualizarEtiqueta, eliminarEtiqueta,
-    listaPaginas, nuevaPaginaForm, editarPaginaForm, crearPagina, actualizarPagina, eliminarPagina,
-    paginaPedidosWeb, jsonPedidosWeb, jsonDetallePedidoWeb, exportarPedidosWeb,
-    paginaDetallePedidoWeb, asignarTiendaPedidoWeb, cancelarPedidoWeb, confirmarPagoPedidoWeb
-} from '../controller/webAdminController.js';
+import { dashboardWeb } from '../controller/admin/tableroWebController.js';
+import { categoriasWeb, toggleCategoriaWeb, subirImagenCategoria, quitarImagenCategoria, listaBanners, crearBanner, actualizarBanner, eliminarBanner, listaCenefas, crearCenefa, actualizarCenefa, eliminarCenefa, listaSecciones, crearSeccion, actualizarSeccion, eliminarSeccion, gestionPopup, actualizarPopup, listaEtiquetas, crearEtiqueta, actualizarEtiqueta, eliminarEtiqueta, listaPaginas, nuevaPaginaForm, editarPaginaForm, crearPagina, actualizarPagina, eliminarPagina } from '../controller/admin/contenidoWebController.js';
+import { paginaPedidosWeb, jsonPedidosWeb, jsonDetallePedidoWeb, exportarPedidosWeb, paginaDetallePedidoWeb, asignarTiendaPedidoWeb, cancelarPedidoWeb, confirmarPagoPedidoWeb } from '../controller/admin/pedidosWebAdminController.js';
 
 import verificarCodigoEmpleadoAdmin from '../middlewares/verificarCodigoEmpleadoAdmin.js';
 

@@ -5,7 +5,12 @@ import { recibirRutRegistroWeb, recibirArchivosRegistroProveedor, recibirExcelDe
 import { consultarDocumentoRegistro, registrarClienteWeb } from '../controller/registroClienteWebController.js';
 import { catalogosRegistroProveedor, consultarDocumentoProveedorWeb, registrarProveedorWeb } from '../controller/registroProveedorWebController.js';
 import { recibirComprobante } from '../middlewares/uploadComprobante.js';
-import { getConfig, getCategorias, getCatalogo, getProducto, getFiltros, postInteresado, darDeBajaInteresado, getPaginaBySlug, getPuntosVenta, getDepartamentosPublico, getMunicipiosPublico, getCiiuPublico, trackVisita, identificarVisitante, crearPedidoWeb, iniciarPagoWompi, consultarEstadoPedido, webhookWompi, subirComprobantePagoWeb, sincronizarReservasWeb, demandaCarritoWeb } from '../controller/webApiController.js';
+import { getConfig, getCategorias, getCatalogo, getProducto, getFiltros, getPaginaBySlug, getPuntosVenta } from '../controller/web/catalogoWebController.js';
+import { postInteresado, darDeBajaInteresado, trackVisita, identificarVisitante } from '../controller/web/visitantesWebController.js';
+import { getDepartamentosPublico, getMunicipiosPublico, getCiiuPublico } from '../controller/web/ubicacionWebController.js';
+import { crearPedidoWeb, consultarEstadoPedido, subirComprobantePagoWeb } from '../controller/web/pedidosWebController.js';
+import { iniciarPagoWompi, webhookWompi } from '../controller/web/pagosWompiController.js';
+import { sincronizarReservasWeb, demandaCarritoWeb } from '../controller/web/reservasCarritoWebController.js';
 
 import { exigirPedidoPortal, verPedidoPortal, guardarBorradorPortal, plantillaPortal, leerExcelPortal, enviarDespachoPortal, eventosPedidoPortal, decidirDevolucionPortal } from '../controller/portalProveedorController.js';
 import { listarEntidadesQrPublico, getQrPagoPublico } from '../controller/qrPagoControllers.js';

@@ -8,7 +8,6 @@ import loginRoutes from "./routes/loginRoutes.js";
 import adminRoutes from "./routes/adminRoutes.js"
 import { MAX_IMAGENES, MAX_BYTES_IMAGEN } from "./middlewares/uploadImages.js"
 import storeRoutes from "./routes/storeRoutes.js"
-import webRouters from "./routes/webRoutes.js"
 import webAdminRoutes from "./routes/webAdminRoutes.js"
 import webApiRoutes from "./routes/webApiRoutes.js"
 import operadorRoutes from "./routes/operadorRoutes.js"
@@ -123,7 +122,6 @@ app.use(limpiarCookieCsrfVieja);
 app.use((req, res, next) => req.path.startsWith('/api/web') ? next() : verificarOrigen(req, res, next));
 
 // 4. Rutas
-app.use("/pagina", webRouters)
 app.use("/operador", operadorRoutes); // PORTAL DEL OPERADOR (corte)
 app.use("/", loginRoutes); // LOGIN
 // `permisosAdmin` va DESPUÉS de verificarRol y ANTES de las rutas: primero se confirma

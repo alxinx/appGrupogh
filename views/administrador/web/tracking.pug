@@ -103,7 +103,7 @@ block contenedor
                                     h2#form-titulo(class="h2 text-gh-primaryHover")
                                         i#form-icono.fi-rr-add-document
                                         |  Nueva etiqueta
-                                    p(class="text-sm text-slate-400 mb-4") Pega el código de tu script de seguimiento
+                                    p(class="text-sm text-slate-400 mb-4") Pega el código tal como te lo entrega Google o Meta
 
                                     form#form-etiqueta(class="flex flex-col gap-4 px-4 pb-4")
                                         input#campo-id(type="hidden" name="idEtiqueta" value="")
@@ -136,17 +136,17 @@ block contenedor
                                                 name="posicion"
                                                 class="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-300/40 transition-colors"
                                             )
-                                                option(value="header") Header — carga antes de la página
-                                                option(value="body" selected) Body — al volverse interactiva
-                                                option(value="footer") Footer — carga diferida al final
+                                                option(value="header") Header — apenas la página responde
+                                                option(value="body" selected) Body — apenas la página responde
+                                                option(value="footer") Footer — cuando la página termina de cargar
 
                                         div
-                                            label(class="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-1") Código del script
-                                            p(class="text-[10px] text-slate-400 mb-1.5") Sin las etiquetas &lt;script&gt;&lt;/script&gt;
+                                            label(class="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-1") Código de seguimiento
+                                            p(class="text-[10px] text-slate-400 mb-1.5") Completo, con sus &lt;script&gt; y &lt;noscript&gt;, o solo el JavaScript.
                                             textarea#campo-script(
                                                 name="script"
                                                 rows="8"
-                                                placeholder="window.dataLayer = window.dataLayer || [];\nfunction gtag(){dataLayer.push(arguments);}"
+                                                placeholder="<!-- Google tag (gtag.js) -->\n<script async src=\"https://www.googletagmanager.com/gtag/js?id=G-…\"></script>\n<script>\n  …\n</script>"
                                                 style="font-family: monospace; resize: vertical;"
                                                 class="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-300/40 transition-colors"
                                             )

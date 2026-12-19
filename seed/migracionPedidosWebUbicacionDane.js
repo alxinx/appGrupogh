@@ -5,7 +5,7 @@ dotenv.config();
 
 // Agrega idDepartamento/idMunicipio a PEDIDOS_WEB. Hasta ahora ciudad/departamento del
 // checkout eran texto libre que tipeaba el comprador (ver el comentario que tenía
-// resolverClienteDePedido en webApiController.js) — esto prepara el backend para que el
+// resolverClienteDePedido en helpers/pagoPedidoWeb.js) — esto prepara el backend para que el
 // checkout mande los ids reales del DANE en vez de texto sin validar. Las columnas de
 // texto (ciudad, departamento) se quedan: siguen siendo el nombre a mostrar sin necesidad
 // de join, y los pedidos históricos sin id los conservan igual.

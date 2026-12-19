@@ -75,7 +75,7 @@ async function resolver() {
 
     const sistemaWeb = empleados.find(e => e.codigoEmpleado === EMPLEADO_SISTEMA_WEB);
     if (sistemaWeb) throw new Error(`El empleado "${EMPLEADO_SISTEMA_WEB}" (Sistema Web) no se puede borrar: ` +
-        'con él se facturan los pedidos web (webApiController).');
+        'con él se facturan los pedidos web (helpers/pagoPedidoWeb.js).');
 
     const detalle = [];
     for (const e of empleados) {
