@@ -5,6 +5,7 @@ import { Op, fn, col, literal } from 'sequelize';
 import db from '../../config/bd.js';
 import { bloquearPacksDeTienda, vaciarStockDePacks, TrasladoRechazadoError } from '../../helpers/traslados.js';
 import { offsetDePagina, paginaPedida } from '../../helpers/helpers.js';
+import { conReintentoPorBloqueo } from '../../helpers/reintentoBloqueo.js';
 
 const getInventarioLista = async (req, res) => {
     return res.render('./tienda/inventario/lista', {
@@ -130,51 +131,14 @@ const desempacarPackAPI = async (req, res) => {
         return res.status(400).json({ success: false, mensaje: 'idPack requerido.' });
     }
 
-    const t = await db.transaction();
     try {
-        // El mismo bloqueo que el traslado desde tienda: sin él un pack ya DESEMPACADO se podía
-        // volver a desempacar y sus prendas entraban al inventario una segunda vez, de la nada.
-        const { packs, filasStock } = await bloquearPacksDeTienda(idsPack, idPdv, t, { accion: 'desempacar' });
-
-        // Una sola consulta para todos los packs, no una por pack (§7).
-        const detalles = await DetallesPack.findAll({ where: { idPack: idsPack }, transaction: t });
-        const conDetalle = new Set(detalles.map(d => d.idPack));
-        const vacios = packs.filter(p => !conDetalle.has(p.idPack));
-        if (vacios.length) {
-            throw new TrasladoRechazadoError(
-                `Sin productos registrados: ${vacios.map(p => p.codigoEtiqueta).join(', ')}.`
-            );
-        }
-
-        // 1. Marcar los packs como DESEMPACADO
-        await Pack.update({ estado: 'DESEMPACADO' }, { where: { idPack: idsPack }, transaction: t });
-
-        // 2. Vaciar el registro de stock de cada pack (queda como historial). Son las mismas
-        //    filas que se bloquearon arriba, así que si el número no coincide algo cambió por
-        //    debajo y la tanda entera se revierte (§9).
-        const vaciadas = await vaciarStockDePacks(idsPack, idPdv, t);
-        if (vaciadas !== filasStock.length) {
-            throw new TrasladoRechazadoError('Alguno de los paquetes dejó de estar disponible en esta tienda.', { status: 409 });
-        }
-
-        // 3. Crear un registro de stock por cada línea de producto de cada pack
-        await Stock.bulkCreate(
-            detalles.map(dp => ({
-                idPuntoVenta:      idPdv,
-                idProducto:        dp.idProducto,
-                idPack:            null,
-                cantidadExistente: dp.cantidad,
-                cantidadOriginal:  dp.cantidad,
-                valorUnidad:       dp.valorUnidad || 0,
-                estadoInterno:     'SUELTO'
-            })),
-            { transaction: t }
+        // Si MySQL elige esta transacción como víctima de un bloqueo mutuo (dos cajas abriendo
+        // el mismo bulto), se reintenta: la segunda vuelta ve el pack ya abierto y responde 409.
+        const desempacados = await conReintentoPorBloqueo(() =>
+            db.transaction(t => desempacarEnTransaccion(idsPack, idPdv, t))
         );
-
-        await t.commit();
-        return res.json({ success: true, desempacados: packs.length });
+        return res.json({ success: true, desempacados });
     } catch (e) {
-        if (!t.finished) await t.rollback().catch(() => {});
         // Un desempaque rechazado no se audita en INSIDENCIAS_TRASLADOS: esa tabla es de
         // traslados y este pack puede no tener ninguno.
         if (e instanceof TrasladoRechazadoError) {
@@ -185,6 +149,51 @@ const desempacarPackAPI = async (req, res) => {
         return res.status(500).json({ success: false, mensaje: 'Error interno.' });
     }
 };
+
+// Abre los packs dentro de la transacción del llamador y devuelve cuántos abrió. Un rechazo
+// sale como TrasladoRechazadoError y la transacción se deshace entera.
+async function desempacarEnTransaccion(idsPack, idPdv, t) {
+    // El mismo bloqueo que el traslado desde tienda: sin él un pack ya DESEMPACADO se podía
+    // volver a desempacar y sus prendas entraban al inventario una segunda vez, de la nada.
+    const { packs, filasStock } = await bloquearPacksDeTienda(idsPack, idPdv, t, { accion: 'desempacar' });
+
+    // Una sola consulta para todos los packs, no una por pack (§7).
+    const detalles = await DetallesPack.findAll({ where: { idPack: idsPack }, transaction: t });
+    const conDetalle = new Set(detalles.map(d => d.idPack));
+    const vacios = packs.filter(p => !conDetalle.has(p.idPack));
+    if (vacios.length) {
+        throw new TrasladoRechazadoError(
+            `Sin productos registrados: ${vacios.map(p => p.codigoEtiqueta).join(', ')}.`
+        );
+    }
+
+    // 1. Marcar los packs como DESEMPACADO
+    await Pack.update({ estado: 'DESEMPACADO' }, { where: { idPack: idsPack }, transaction: t });
+
+    // 2. Vaciar el registro de stock de cada pack (queda como historial). Son las mismas
+    //    filas que se bloquearon arriba, así que si el número no coincide algo cambió por
+    //    debajo y la tanda entera se revierte (§9).
+    const vaciadas = await vaciarStockDePacks(idsPack, idPdv, t);
+    if (vaciadas !== filasStock.length) {
+        throw new TrasladoRechazadoError('Alguno de los paquetes dejó de estar disponible en esta tienda.', { status: 409 });
+    }
+
+    // 3. Crear un registro de stock por cada línea de producto de cada pack
+    await Stock.bulkCreate(
+        detalles.map(dp => ({
+            idPuntoVenta:      idPdv,
+            idProducto:        dp.idProducto,
+            idPack:            null,
+            cantidadExistente: dp.cantidad,
+            cantidadOriginal:  dp.cantidad,
+            valorUnidad:       dp.valorUnidad || 0,
+            estadoInterno:     'SUELTO'
+        })),
+        { transaction: t }
+    );
+
+    return packs.length;
+}
 
 const getPerfilProducto = async (req, res) => {
     const idPdv   = req.idPuntoDeVenta;

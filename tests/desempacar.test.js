@@ -7,6 +7,7 @@ import {
 } from './bdPrueba.js';
 import { DetallesPack, Pack, Stock } from '../models/index.js';
 import { desempacarPackAPI } from '../controller/tienda/inventarioTiendaController.js';
+import { trasladarDesdeStoreAPI } from '../controller/tienda/trasladosTiendaController.js';
 
 // Desempacar saca un bulto del inventario y mete sus prendas sueltas. Lo que se fija acá es
 // que esa mercancía ni se duplique ni se pierda: el pack se abre una sola vez, pase lo que
@@ -134,3 +135,32 @@ test('sin packs en el body no se toca nada', async () => {
     assert.equal((await desempacar({ packs: [] })).statusCode, 400);
     assert.equal((await desempacar({})).statusCode, 400);
 });
+
+test('desempacar y trasladar el mismo pack a la vez: uno gana y el bulto no sale dos veces', async () => {
+    for (let ronda = 0; ronda < 5; ronda++) {
+        const l = linea(6);
+        const pack = await packEnTienda([l], { estado: 'TRASLADADO' });
+
+        const [rDesempacar, rTrasladar] = await Promise.all([
+            desempacar({ idPack: pack.idPack }),
+            llamar(trasladarDesdeStoreAPI, {
+                idPuntoDeVenta: TIENDA_A,
+                empleadoVerificado: EMP,
+                body: { packs: [pack.idPack], idDestino: TIENDA_B, codigoEmpleado: EMP.codigoEmpleado, notas: '' }
+            })
+        ]);
+
+        assert.deepEqual([rDesempacar.statusCode, rTrasladar.statusCode].sort(), [200, 409]);
+        const sueltas = await stockTotal({ idProducto: l.idProducto, idPuntoVenta: TIENDA_A });
+        const estado = (await Pack.findByPk(pack.idPack)).estado;
+        if (rDesempacar.statusCode === 200) {
+            assert.equal(sueltas, 6);
+            assert.equal(estado, 'DESEMPACADO');
+        } else {
+            assert.equal(sueltas, 0, 'trasladado: sus prendas no entran sueltas');
+            assert.notEqual(estado, 'DESEMPACADO');
+        }
+        assert.equal(await stockTotal({ idPack: pack.idPack, idPuntoVenta: TIENDA_A }), 0);
+    }
+});
+
