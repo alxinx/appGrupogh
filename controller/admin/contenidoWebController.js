@@ -4,6 +4,7 @@ import { Op } from 'sequelize';
 import { Categorias, BannersWeb, CenefasWeb, SeccionesWeb, PopupWeb, EtiquetasWeb, PaginasWeb } from '../../models/index.js';
 import { leerEtiquetaWeb } from '../../helpers/etiquetasWeb.js';
 import { sanitizarContenidoPagina } from '../../helpers/helpers.js';
+import { revalidarTienda } from '../../helpers/revalidarTienda.js';
 import { eliminarImagenR2, imagenWeb, subirImagenR2 } from '../../helpers/imagenesWeb.js';
 
 // ─── CATEGORÍAS WEB ──────────────────────────────────────────────────────────
@@ -388,7 +389,9 @@ export const crearPagina = async (req, res) => {
             tags: tags?.trim() || null,
             activa: activa === 'true' || activa === true
         });
-        return res.json({ success: true, mensaje: 'Página creada correctamente.' });
+        res.json({ success: true, mensaje: 'Página creada correctamente.' });
+        revalidarTienda('pagina', slugClean);
+        return;
     } catch (e) {
         console.error('crearPagina:', e);
         return res.status(500).json({ success: false, mensaje: 'Error al crear la página.' });
@@ -404,6 +407,7 @@ export const actualizarPagina = async (req, res) => {
         const slugClean = slug.trim().toLowerCase();
         const existente = await PaginasWeb.findOne({ where: { slug: slugClean, idPagina: { [Op.ne]: idPagina } } });
         if (existente) return res.status(400).json({ success: false, mensaje: 'Ya existe una página con ese slug.' });
+        const slugAnterior = pagina.slug;
         await pagina.update({
             nombrePagina: nombrePagina.trim(),
             slug: slugClean,
@@ -411,7 +415,9 @@ export const actualizarPagina = async (req, res) => {
             tags: tags?.trim() || null,
             activa: activa === 'true' || activa === true
         });
-        return res.json({ success: true, mensaje: 'Página actualizada correctamente.' });
+        res.json({ success: true, mensaje: 'Página actualizada correctamente.' });
+        revalidarTienda('pagina', slugAnterior, slugClean);
+        return;
     } catch (e) {
         console.error('actualizarPagina:', e);
         return res.status(500).json({ success: false, mensaje: 'Error al actualizar la página.' });
@@ -423,7 +429,9 @@ export const eliminarPagina = async (req, res) => {
         const pagina = await PaginasWeb.findByPk(req.params.idPagina);
         if (!pagina) return res.status(404).json({ success: false, mensaje: 'Página no encontrada.' });
         await pagina.destroy();
-        return res.json({ success: true, mensaje: 'Página eliminada.' });
+        res.json({ success: true, mensaje: 'Página eliminada.' });
+        revalidarTienda('pagina', pagina.slug);
+        return;
     } catch (e) {
         console.error('eliminarPagina:', e);
         return res.status(500).json({ success: false, mensaje: 'Error al eliminar la página.' });

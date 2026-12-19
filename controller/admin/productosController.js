@@ -8,6 +8,7 @@ import db from '../../config/bd.js';
 import { Atributos, Categorias, Productos, VariacionesProducto, Imagenes, Stock, Traslados, DetalleTraslados, Familia } from '../../models/index.js';
 import { broadcast } from '../../helpers/sseManager.js';
 import { montoNoNegativo, sanitizarHTML, normalizarFamilia, familiaDesdeNombre, prefijoFamilia, paginaPedida } from '../../helpers/helpers.js';
+import { revalidarTienda } from '../../helpers/revalidarTienda.js';
 import { generarSlugDe, slugUnico, resolverIdFamilia, obtenerAtributosOrdenadosPorUso, siguienteSkuInterno } from '../../helpers/productos.js';
 import { Op, fn, col } from 'sequelize';
 import { crearConCodigo } from '../../helpers/secuencias.js';
@@ -454,6 +455,7 @@ const saveProduct = async (req, res, next) => {
         }
 
         let producto;
+        let slugAnterior = null; // para revalidar también la ficha vieja si el slug cambia
         // También acá: el slug viene del formulario y puede repetir el de otro producto.
         // Al editar se excluye el propio, para que conservar su slug no cuente como choque.
         const slugLibre = await slugUnico(slug, { idProductoActual: idProducto || null });
@@ -484,6 +486,7 @@ const saveProduct = async (req, res, next) => {
             if (!producto) {
                 return res.status(404).json({ mensaje: 'Producto no encontrado' });
             }
+            slugAnterior = producto.slug;
 
             // Actualizamos usando el objeto limpio
             await producto.update(datosParaDB);
@@ -572,6 +575,10 @@ const saveProduct = async (req, res, next) => {
 
         // 6. Respuesta final (Fuera de los bloques condicionales)
         res.json({ success: true, mensaje: 'Producto procesado con éxito', idProducto: idReal });
+
+        // La tienda regenera esta ficha ya (y la del slug anterior si cambió). Después de
+        // responder y sin await: un fallo de la revalidación no afecta lo que ya se guardó.
+        revalidarTienda('producto', slugAnterior, producto.slug);
 
     } catch (error) {
         // Sin esto el 500 de abajo no dejaba rastro: el operador veía "Error interno del
