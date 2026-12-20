@@ -272,12 +272,15 @@ const pintarFilas = (cont, lineas) => {
         const unidad = UNIDAD_ETIQUETA[l.unidadCompra] || '';
         const recibido = l.cantidadRecibida || 0;
         const pendiente = Math.max(l.cantidad - recibido, 0);
-        // El color va grande y con su muestra: el operador busca el rollo por color y por peso.
-        const color = l.colorNombre ? `
-                    <span class="inline-flex items-center gap-2">
-                        ${muestraColor(l.colorHex)}
-                        <span class="text-base font-bold text-slate-900">${esc(l.colorNombre)}</span>
-                    </span>` : '';
+        // Tela y color juntos, grandes y con la muestra: si un despacho trae varias telas del
+        // mismo color, el operador confirma el rollo de la tela correcta y no solo el color.
+        const titulo = `
+                    <p class="flex items-center gap-2.5 min-w-0">
+                        ${l.colorNombre ? muestraColor(l.colorHex) : ''}
+                        <span class="text-lg font-bold leading-tight text-slate-900 min-w-0">
+                            ${esc(l.nombreMaterial)}${l.colorNombre ? `<span class="text-slate-400 font-semibold"> · </span>${esc(l.colorNombre)}` : ''}
+                        </span>
+                    </p>`;
         const fila = document.createElement('div');
         fila.className = 'flex flex-col gap-2 p-3 rounded-xl bg-slate-50';
         fila.dataset.filaRecibir = i;
@@ -285,9 +288,8 @@ const pintarFilas = (cont, lineas) => {
         fila.innerHTML = `
             <div class="flex items-center gap-3">
                 <div class="flex-1 min-w-0">
-                    <p class="text-sm font-semibold text-slate-800 truncate">${esc(l.nombreMaterial)}</p>
-                    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1">
-                        ${color}
+                    ${titulo}
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5">
                         <span class="text-sm font-semibold text-slate-600 tabular-nums">Pedido: ${window.mostrarDecimal(l.cantidad)} ${esc(unidad)}${recibido ? ` · Ya recibido: ${window.mostrarDecimal(recibido)} ${esc(unidad)}` : ''}</span>
                         ${[...new Set((l.rollosDeclarados || []).map(r => r.lote).filter(Boolean))].map(lote =>
                             `<span class="font-mono text-xs font-bold text-gh-primaryHover bg-gh-primarySoft border border-pink-200 rounded-md px-2 py-0.5">${esc(lote)}</span>`).join('')}
@@ -413,13 +415,22 @@ const leerFilas = (cont, lineas) => {
     return huboError ? null : datos;
 };
 
-export function pedirRecepcion(lineasRecibidas) {
-    const lineas = lineasRecibidas.map(l => ({ ...l, rollosDeclarados: l.rollosDeclarados || [] }));
+// Lo último que se pintó, para volver a abrir la ventana tal como quedó (botón "Revisar").
+let pintadas = null;
+
+/**
+ * Abre la ventana de recepción. Con `conservar` (el operador tocó "Revisar" en la
+ * confirmación) no se vuelve a pintar: reaparece con lo que ya había marcado, para corregir
+ * sin volver a revisar todos los rollos.
+ */
+export function pedirRecepcion(lineasRecibidas, { conservar = false } = {}) {
     const modal = document.getElementById('modal-recibir-orden');
     const cont = document.getElementById('filas-recibir-orden');
     if (!modal || !cont) return Promise.resolve(null);
 
-    pintarFilas(cont, lineas);
+    const lineas = conservar && pintadas ? pintadas
+        : lineasRecibidas.map(l => ({ ...l, rollosDeclarados: l.rollosDeclarados || [] }));
+    if (lineas !== pintadas) { pintarFilas(cont, lineas); pintadas = lineas; }
     modal.classList.remove('hidden');
     modal.classList.add('flex');
 
@@ -463,7 +474,12 @@ export function mercanciaPendiente(lineas, recepcion) {
 export function avisoMercanciaPendiente(pendiente, { sinMargen = false } = {}) {
     if (!pendiente.length) return '';
     const MAX = 6;
-    const filas = pendiente.slice(0, MAX).map(p => `<li><strong>${esc(p.nombre)}${p.color ? ` · ${esc(p.color)}` : ''}</strong>: faltan ${esc(window.mostrarDecimal(p.falta))} ${esc(p.unidad)}</li>`).join('');
+    // "falta 1 rollo", no "faltan 1 rollos": las unidades contables van en singular con 1.
+    const SINGULAR = { rollos: 'rollo', uds: 'ud', bolsas: 'bolsa', cajas: 'caja' };
+    const faltaTexto = (p) => p.falta === 1
+        ? `falta 1 ${SINGULAR[p.unidad] || p.unidad}`
+        : `faltan ${window.mostrarDecimal(p.falta)} ${p.unidad}`;
+    const filas = pendiente.slice(0, MAX).map(p => `<li><strong>${esc(p.nombre)}${p.color ? ` · ${esc(p.color)}` : ''}</strong>: ${esc(faltaTexto(p))}</li>`).join('');
     const mas = pendiente.length > MAX ? `<li>y ${pendiente.length - MAX} línea${pendiente.length - MAX === 1 ? '' : 's'} más</li>` : '';
     return `<div class="gh-conf-aviso gh-conf-aviso--alerta text-left ${sinMargen ? '" style="margin:0' : 'mb-2'}"><i class="fi fi-rr-triangle-warning"></i>
         <span><strong>Todavía falta mercancía.</strong>

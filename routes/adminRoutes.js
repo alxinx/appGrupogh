@@ -34,6 +34,8 @@ import { paginaTraslados, listarControversiasJSON, listarHistorialJSON, detalleT
 //CONTROLADOR PRODUCCIÓN (Confeccionistas, Procesos, Insumos):
 import { homeConfeccionistas, fotoConfeccionista, imagenFichaConfeccion, homeProcesosNuevo, homeFichasConfeccion, homeFichaConfeccionNueva, homeFichaConfeccionBiblioteca, filterFichaConfeccionListJson, homeInsumos, crearInsumo, verInsumo, editarInsumo, ajustarExistenciaInsumo, cambiarEstadoInsumo, codigoInsumoOcupado, nombreInsumoOcupado, gruposInsumo } from '../controller/produccionController.js'
 import { homeProcesosListado, verProceso, avanzarProceso, agregarBitacora } from '../controller/fichaConfeccionProcesoController.js'
+import { tableroCortadasJson } from '../controller/prendasCortadasController.js';
+import { soloDesdeLaApp } from '../middlewares/soloDesdeLaApp.js';
 import { homeCortes, homeCorteNuevo, verCorte, verTrazoCorte, pdfCorte, analizarTrazoCorte, rollosCorteJson, crearCorte, asignarRollosHandler, separarRollosHandler, soltarRollosHandler, registrarCorteHandler, cancelarCorteHandler } from '../controller/ordenCorteController.js'
 import { tenderRollosMaterial, adelantarReposoRollo, deshacerTendidoRollo, etiquetasRollos } from '../controller/rollosTelaController.js'
 import { homeOrdenesProduccion, homeOrdenProduccionNueva, homeOrdenProduccionEditar, verOrdenProduccion, crearOrdenProduccion, actualizarOrdenProduccion, confirmarOrdenProduccion, cancelarOrdenProduccion, revisarMaterialOrden } from '../controller/ordenProduccionController.js'
@@ -384,6 +386,8 @@ routes.post('/procesos/fichas-confeccion/:idFicha/reactivar', pPrc('DELETE'), re
 routes.post('/procesos/fichas-confeccion/:idFicha/borrar',    pPrc('DELETE'), borrarFicha);
 routes.get('/procesos/fichas-confeccion',                 pPrc('READ'),   homeFichasConfeccion);
 routes.get('/procesos',                                   pPrc('READ'),   homeProcesosListado);
+// Tablero de lo cortado (app de React dentro de la pantalla): antes del catch-all :idProceso.
+routes.get('/procesos/api/cortadas',                      pPrc('READ'),   soloDesdeLaApp, tableroCortadasJson);
 // Seguimiento de producción por taller (controller/fichaConfeccionProcesoController.js) —
 // nace solo cuando se asigna un confeccionista a una ficha. Va DESPUÉS de las rutas
 // literales de /procesos/* de arriba (nuevo, fichas-confeccion/...) para que :idProceso no

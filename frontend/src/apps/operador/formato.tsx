@@ -1,10 +1,14 @@
 import type { ReactNode } from 'react';
 import { mostrar } from '../../compartido/numeros';
 
+// La muestra de color, la píldora de estado y el plural son de todas las apps (compartido/formato.tsx).
+import { cuando } from '../../compartido/formato';
+export { cuando };
+export { Muestra, Estado, plural, type TonoEstado } from '../../compartido/formato';
+
 // Formatos del panel de corte, una sola copia para el tablero y la lista de lotes extendidos.
 
 const MINUTO = 60_000;
-const DIA = 86_400_000;
 
 /** "23 h 28 min", "45 min". Para lo que falta o lo que lleva. */
 export const duracion = (ms: number) => {
@@ -32,16 +36,6 @@ export const haceCorto = (ms: number) => {
     if (min < 60) return `${min} min`;
     const h = Math.floor(min / 60);
     return h < 48 ? `${h} h` : `${Math.floor(h / 24)} días`;
-};
-
-const hora = (d: Date) => d.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
-
-/** "Hoy, 9:02 a. m.", "Mañana, 9:02 a. m.", "Ayer, …" o la fecha corta: nunca una hora sin su día. */
-export const cuando = (iso: string, ahora: number) => {
-    const d = new Date(iso);
-    const dias = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(ahora).setHours(0, 0, 0, 0)) / DIA);
-    const dia = dias === 0 ? 'Hoy' : dias === 1 ? 'Mañana' : dias === -1 ? 'Ayer' : d.toLocaleDateString('es-CO', { weekday: 'short', day: 'numeric', month: 'short' });
-    return `${dia}, ${hora(d)}`;
 };
 
 /** Avance del reposo (0–100), cuánto falta y si ya terminó, de un rollo o de un lote. */
@@ -114,26 +108,6 @@ export const tonoColor = (hex: string | null): Tono | null => {
     return l >= LUMINOSIDAD_CLARO ? 'claro' : 'oscuro';
 };
 
-/** La muestra del color, en círculo. `tam` en clases de Tailwind (w-… h-…). */
-export const Muestra = ({ hex, tam = 'w-5 h-5' }: { hex: string | null; tam?: string }) => (
-    <span className={`${tam} rounded-full border-2 border-white ring-1 ring-slate-300 shadow-sm flex-shrink-0 inline-block`} style={{ background: hex || '#e2e8f0' }} aria-hidden="true" />
-);
-
-/** Estado de algo en una píldora: verde listo, ámbar reposa o falta, azul en camino, rosa atrasado. */
-const TONOS_ESTADO = {
-    listo: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-    reposo: 'bg-amber-50 text-amber-800 border-amber-200',
-    camino: 'bg-sky-50 text-sky-800 border-sky-200',
-    alerta: 'bg-rose-50 text-rose-700 border-rose-200',
-    neutro: 'bg-slate-100 text-slate-700 border-slate-200'
-};
-export type TonoEstado = keyof typeof TONOS_ESTADO;
-export const Estado = ({ tono, icono, children }: { tono: TonoEstado; icono?: string; children: ReactNode }) => (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[13px] font-semibold whitespace-nowrap ${TONOS_ESTADO[tono]}`}>
-        {icono && <i className={`fi ${icono} leading-none`} aria-hidden="true" />}{children}
-    </span>
-);
-
 const FONDOS_ROLLO = {
     listo: 'border-emerald-200 bg-emerald-50/70',
     reposo: 'border-amber-200 bg-amber-50/70',
@@ -196,4 +170,3 @@ export const Rollos = ({ children }: { children: ReactNode }) => (
     <ul className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-2.5">{children}</ul>
 );
 
-export const plural = (n: number, uno: string, varios: string) => `${n.toLocaleString('es-CO')} ${n === 1 ? uno : varios}`;

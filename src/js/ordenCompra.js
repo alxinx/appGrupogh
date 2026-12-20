@@ -579,97 +579,107 @@ if (form) {
         if (!cab) return;
 
         const recibirAhora = Boolean(chkRecibirAhora?.checked) && campoTipoOrden()?.value === 'orden_compra';
-        let recepcion = null;
-        // Lo que todavía falta tras recibir (2026-12-12): se advierte y se pregunta si se recibe así.
-        let pendiente = [];
-        if (recibirAhora) {
-            const paraRecibir = lineasParaRecibir();
-            const datos = await pedirRecepcion(paraRecibir);
-            if (!datos) return;
-            pendiente = mercanciaPendiente(paraRecibir, datos);
-            recepcion = datos.map(d => ({ cantidadLlega: d.cantidadLlega, contenido: d.contenido, rollos: d.rollos, valorUnitario: d.valorUnitario }));
-        }
-
-        const CODIGO_ID = 'oc-codigo-empleado';
-        const ESTADO_ID = 'oc-codigo-estado';
-        const ENVIAR_ID = 'oc-enviar-proveedor';
-        // Enviarle la orden al proveedor: solo una orden de compra que no se recibe en el acto.
-        // Arranca prendido; si el proveedor no puede recibirla, apagado y con el motivo. El
-        // servidor lo revisa igual (crearOrdenCompra → crearEnlacePedido).
-        const proveedor = proveedoresElegidos[0];
-        const ofreceEnvio = cab.tipo === 'orden_compra' && !recibirAhora && Boolean(proveedor);
-        const motivoSinEnvio = !ofreceEnvio ? null
-            : !proveedor.activo ? 'El proveedor está suspendido.'
-            : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(proveedor.correo || '') ? 'El proveedor no tiene un correo válido. Corrígelo en su ficha para enviarle la orden.'
-            : null;
-
-        const textoBoton = !recibirAhora ? 'Crear orden de compra' : pendiente.length ? 'Crear y recibir así' : 'Crear y recibir';
-        const { isConfirmed, value } = await Swal.fire(opcionesConfirmacion({
-            variante: 'neutro',
-            width: '38rem',
-            html: `
-                <div class="gh-conf-html">
-                    ${cabeceraConfirmacion({
-                        icono: recibirAhora ? 'fi-rr-box-check' : 'fi-rr-file-signature',
-                        badge: recibirAhora ? 'Crear y recibir orden de compra' : cab.tipo === 'cotizacion' ? 'Confirmar cotización' : 'Confirmar orden de compra',
-                        monto: document.getElementById('resumen-total').textContent,
-                        contexto: `${esc(proveedoresElegidos.map(p => p.razonSocial).join(', '))} · ${lineas.length} ítem${lineas.length === 1 ? '' : 's'}`
-                    })}
-                    <div class="px-7 pt-4 pb-5 flex flex-col gap-4 text-left">
-                        ${resumenOrdenHtml(cab)}
-                        ${ofreceEnvio ? interruptorEnvioHtml(ENVIAR_ID, proveedor, motivoSinEnvio) : ''}
-                        ${avisoMercanciaPendiente(pendiente, { sinMargen: true })}
-                        <div class="gh-conf-aviso" style="margin:0"><i class="fi fi-rr-info"></i>
-                            <span>${recibirAhora
-                                ? 'Se crea la orden y lo que llegó entra al inventario de una vez. Queda a nombre del empleado que lo autoriza, que también necesita permiso para recibir.'
-                                : 'Queda registrada a nombre del empleado que la autoriza. No se puede deshacer, solo cancelar después.'}</span></div>
-                    </div>
-                    <p class="gh-conf-campo-label">Código de empleado que autoriza</p>
-                    ${campoCodigoEmpleado(CODIGO_ID, '1.75rem')}
-                    <p class="gh-conf-estado" id="${ESTADO_ID}"></p>
-                </div>`,
-            showCancelButton: true,
-            confirmButtonText: textoBoton,
-            cancelButtonText: 'Cancelar',
-            focusCancel: false,
-            reverseButtons: true,
-            didOpen: () => {
-                const boton = Swal.getConfirmButton();
-                boton.disabled = true;
-                activarVerificacionCodigo(CODIGO_ID, ESTADO_ID, (emp) => { boton.disabled = !emp; }, {
-                    urlValidar: (codigo) => `/admin/insumos/compra/empleado/validar/${encodeURIComponent(codigo)}`
-                });
-                document.getElementById(CODIGO_ID)?.focus();
-            },
-            preConfirm: async () => {
-                const codigoEmpleado = codigoRequerido(CODIGO_ID, ESTADO_ID);
-                if (!codigoEmpleado) return false;
-                const enviarAlProveedor = ofreceEnvio && !motivoSinEnvio && Boolean(document.getElementById(ENVIAR_ID)?.checked);
-                const boton = Swal.getConfirmButton();
-                boton.disabled = true;
-                boton.textContent = 'Creando…';
-                try {
-                    const r = await fetch('/admin/insumos/compra', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json'},
-                        body: JSON.stringify({
-                            ...cab, codigoEmpleado, lineas: payloadLineas(),
-                            ...(recibirAhora ? { recibirAhora: true, recepcion } : {}),
-                            ...(ofreceEnvio ? { enviarAlProveedor } : {})
-                        })
-                    });
-                    const d = await r.json().catch(() => ({}));
-                    if (d.logout) { window.location.href = '/'; return false; }
-                    if (!r.ok || !d.success) throw new Error(d.mensaje || 'No se pudo crear la orden.');
-                    return d;
-                } catch (e) {
-                    boton.disabled = false;
-                    boton.textContent = textoBoton;
-                    Swal.showValidationMessage(e.message);
-                    return false;
-                }
+        // "Revisar" (si falta mercancía) vuelve a la ventana de recepción tal como quedó.
+        let isConfirmed = false;
+        let value = null;
+        const paraRecibir = recibirAhora ? lineasParaRecibir() : [];
+        for (let revisando = false; ; revisando = true) {
+            let recepcion = null;
+            // Lo que todavía falta tras recibir (2026-12-12): se advierte y se pregunta si se recibe así.
+            let pendiente = [];
+            if (recibirAhora) {
+                const datos = await pedirRecepcion(paraRecibir, { conservar: revisando });
+                if (!datos) return;
+                pendiente = mercanciaPendiente(paraRecibir, datos);
+                recepcion = datos.map(d => ({ cantidadLlega: d.cantidadLlega, contenido: d.contenido, rollos: d.rollos, valorUnitario: d.valorUnitario }));
             }
-        }));
+
+            const CODIGO_ID = 'oc-codigo-empleado';
+            const ESTADO_ID = 'oc-codigo-estado';
+            const ENVIAR_ID = 'oc-enviar-proveedor';
+            // Enviarle la orden al proveedor: solo una orden de compra que no se recibe en el acto.
+            // Arranca prendido; si el proveedor no puede recibirla, apagado y con el motivo. El
+            // servidor lo revisa igual (crearOrdenCompra → crearEnlacePedido).
+            const proveedor = proveedoresElegidos[0];
+            const ofreceEnvio = cab.tipo === 'orden_compra' && !recibirAhora && Boolean(proveedor);
+            const motivoSinEnvio = !ofreceEnvio ? null
+                : !proveedor.activo ? 'El proveedor está suspendido.'
+                : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(proveedor.correo || '') ? 'El proveedor no tiene un correo válido. Corrígelo en su ficha para enviarle la orden.'
+                : null;
+
+            const textoBoton = !recibirAhora ? 'Crear orden de compra' : pendiente.length ? 'Crear y recibir así' : 'Crear y recibir';
+            const resultado = await Swal.fire(opcionesConfirmacion({
+                variante: 'neutro',
+                width: '38rem',
+                html: `
+                    <div class="gh-conf-html">
+                        ${cabeceraConfirmacion({
+                            icono: recibirAhora ? 'fi-rr-box-check' : 'fi-rr-file-signature',
+                            badge: recibirAhora ? 'Crear y recibir orden de compra' : cab.tipo === 'cotizacion' ? 'Confirmar cotización' : 'Confirmar orden de compra',
+                            monto: document.getElementById('resumen-total').textContent,
+                            contexto: `${esc(proveedoresElegidos.map(p => p.razonSocial).join(', '))} · ${lineas.length} ítem${lineas.length === 1 ? '' : 's'}`
+                        })}
+                        <div class="px-7 pt-4 pb-5 flex flex-col gap-4 text-left">
+                            ${resumenOrdenHtml(cab)}
+                            ${ofreceEnvio ? interruptorEnvioHtml(ENVIAR_ID, proveedor, motivoSinEnvio) : ''}
+                            ${avisoMercanciaPendiente(pendiente, { sinMargen: true })}
+                            <div class="gh-conf-aviso" style="margin:0"><i class="fi fi-rr-info"></i>
+                                <span>${recibirAhora
+                                    ? 'Se crea la orden y lo que llegó entra al inventario de una vez. Queda a nombre del empleado que lo autoriza, que también necesita permiso para recibir.'
+                                    : 'Queda registrada a nombre del empleado que la autoriza. No se puede deshacer, solo cancelar después.'}</span></div>
+                        </div>
+                        <p class="gh-conf-campo-label">Código de empleado que autoriza</p>
+                        ${campoCodigoEmpleado(CODIGO_ID, '1.75rem')}
+                        <p class="gh-conf-estado" id="${ESTADO_ID}"></p>
+                    </div>`,
+                showCancelButton: true,
+                confirmButtonText: textoBoton,
+                cancelButtonText: 'Cancelar',
+                showDenyButton: pendiente.length > 0,
+                denyButtonText: 'Revisar',
+                focusCancel: false,
+                reverseButtons: true,
+                didOpen: () => {
+                    const boton = Swal.getConfirmButton();
+                    boton.disabled = true;
+                    activarVerificacionCodigo(CODIGO_ID, ESTADO_ID, (emp) => { boton.disabled = !emp; }, {
+                        urlValidar: (codigo) => `/admin/insumos/compra/empleado/validar/${encodeURIComponent(codigo)}`
+                    });
+                    document.getElementById(CODIGO_ID)?.focus();
+                },
+                preConfirm: async () => {
+                    const codigoEmpleado = codigoRequerido(CODIGO_ID, ESTADO_ID);
+                    if (!codigoEmpleado) return false;
+                    const enviarAlProveedor = ofreceEnvio && !motivoSinEnvio && Boolean(document.getElementById(ENVIAR_ID)?.checked);
+                    const boton = Swal.getConfirmButton();
+                    boton.disabled = true;
+                    boton.textContent = 'Creando…';
+                    try {
+                        const r = await fetch('/admin/insumos/compra', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json'},
+                            body: JSON.stringify({
+                                ...cab, codigoEmpleado, lineas: payloadLineas(),
+                                ...(recibirAhora ? { recibirAhora: true, recepcion } : {}),
+                                ...(ofreceEnvio ? { enviarAlProveedor } : {})
+                            })
+                        });
+                        const d = await r.json().catch(() => ({}));
+                        if (d.logout) { window.location.href = '/'; return false; }
+                        if (!r.ok || !d.success) throw new Error(d.mensaje || 'No se pudo crear la orden.');
+                        return d;
+                    } catch (e) {
+                        boton.disabled = false;
+                        boton.textContent = textoBoton;
+                        Swal.showValidationMessage(e.message);
+                        return false;
+                    }
+                }
+            }));
+            if (resultado.isDenied) continue;
+            ({ isConfirmed, value } = resultado);
+            break;
+        }
         if (!isConfirmed) return;
         const numerosOrden = value.ordenes.map(o => o.numeroOrden).join(', ');
         if (value.recibida) await avisoRecepcion({ badge: 'Orden creada y recibida', contexto: `${numerosOrden} · ya está en el inventario`, rollos: value.rollos || [] });

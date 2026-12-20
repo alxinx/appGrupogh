@@ -358,63 +358,73 @@ if (form) {
         const lineasRecibir = JSON.parse(elDatos.textContent).map(l => ({ ...l, clave: l.idDetalleOrdenCompra }));
 
         document.getElementById('btn-recibir-orden')?.addEventListener('click', async () => {
-            const recepcion = await pedirRecepcion(lineasRecibir);
-            if (!recepcion) return;
-            const payloadLineas = recepcion.map(r => ({ idDetalleOrdenCompra: r.clave, cantidadLlega: r.cantidadLlega, contenido: r.contenido, rollos: r.rollos, devueltos: r.devueltos, valorUnitario: r.valorUnitario }));
-            // Rollos que se devuelven al proveedor (le llega un correo con el porqué).
-            const nDevueltos = recepcion.reduce((t, r) => t + (r.devueltos?.length || 0), 0);
-            // Si todavía falta mercancía, se advierte y se pregunta si se recibe así (2026-12-12).
-            const pendiente = mercanciaPendiente(lineasRecibir, recepcion);
-            const textoBoton = pendiente.length ? 'Recibir así' : 'Confirmar recepción';
+            // "Revisar" (si falta mercancía) vuelve a la ventana de recepción tal como quedó.
+            let isConfirmed = false;
+            let value = null;
+            for (let revisando = false; ; revisando = true) {
+                const recepcion = await pedirRecepcion(lineasRecibir, { conservar: revisando });
+                if (!recepcion) return;
+                const payloadLineas = recepcion.map(r => ({ idDetalleOrdenCompra: r.clave, cantidadLlega: r.cantidadLlega, contenido: r.contenido, rollos: r.rollos, devueltos: r.devueltos, valorUnitario: r.valorUnitario }));
+                // Rollos que se devuelven al proveedor (le llega un correo con el porqué).
+                const nDevueltos = recepcion.reduce((t, r) => t + (r.devueltos?.length || 0), 0);
+                // Si todavía falta mercancía, se advierte y se pregunta si se recibe así (2026-12-12).
+                const pendiente = mercanciaPendiente(lineasRecibir, recepcion);
+                const textoBoton = pendiente.length ? 'Recibir así' : 'Confirmar recepción';
 
-            const CODIGO_ID = 'oc-recibir-codigo';
-            const ESTADO_ID = 'oc-recibir-estado';
-            const { isConfirmed, value } = await Swal.fire(opcionesConfirmacion({
-                variante: 'neutro',
-                html: `
-                    <div class="gh-conf-html">
-                        ${cabeceraConfirmacion({ icono: 'fi-rr-box-check', badge: 'Confirmar recepción', contexto: '' })}
-                        <div class="px-7 pt-1 pb-5">
-                            ${avisoMercanciaPendiente(pendiente)}
-                            ${nDevueltos ? `<div class="gh-conf-aviso gh-conf-aviso--alerta mb-2"><i class="fi fi-rr-undo"></i>
-                                <span>Se ${nDevueltos === 1 ? 'devuelve 1 rollo' : `devuelven ${nDevueltos} rollos`} al proveedor: le llega un correo con el motivo y puede reemplazarlo${nDevueltos === 1 ? '' : 's'} por otro${nDevueltos === 1 ? '' : 's'} del mismo color.</span></div>` : ''}
-                            <div class="gh-conf-aviso"><i class="fi fi-rr-info"></i>
-                                <span>Queda registrado a nombre del empleado que lo autoriza.</span></div>
-                        </div>
-                        <p class="gh-conf-campo-label">Código de empleado que autoriza</p>
-                        ${campoCodigoEmpleado(CODIGO_ID, '1.75rem')}
-                        <p class="gh-conf-estado" id="${ESTADO_ID}"></p>
-                    </div>`,
-                showCancelButton: true,
-                confirmButtonText: textoBoton,
-                cancelButtonText: 'Cancelar',
-                focusCancel: false,
-                reverseButtons: true,
-                didOpen: () => abrirConCodigoEmpleado(CODIGO_ID, ESTADO_ID),
-                preConfirm: async () => {
-                    const codigoEmpleado = codigoRequerido(CODIGO_ID, ESTADO_ID);
-                    if (!codigoEmpleado) return false;
-                    const boton = Swal.getConfirmButton();
-                    boton.disabled = true;
-                    boton.textContent = 'Registrando…';
-                    try {
-                        const r = await fetch(`/admin/insumos/compra/${ID_ORDEN}/recibir`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json'},
-                            body: JSON.stringify({ lineas: payloadLineas, codigoEmpleado })
-                        });
-                        const d = await r.json().catch(() => ({}));
-                        if (d.logout) { window.location.href = '/'; return false; }
-                        if (!r.ok || !d.success) throw new Error(d.mensaje || 'No se pudo registrar la recepción.');
-                        return d;
-                    } catch (e) {
-                        boton.disabled = false;
-                        boton.textContent = textoBoton;
-                        Swal.showValidationMessage(e.message);
-                        return false;
+                const CODIGO_ID = 'oc-recibir-codigo';
+                const ESTADO_ID = 'oc-recibir-estado';
+                const resultado = await Swal.fire(opcionesConfirmacion({
+                    variante: 'neutro',
+                    html: `
+                        <div class="gh-conf-html">
+                            ${cabeceraConfirmacion({ icono: 'fi-rr-box-check', badge: 'Confirmar recepción', contexto: '' })}
+                            <div class="px-7 pt-1 pb-5">
+                                ${avisoMercanciaPendiente(pendiente)}
+                                ${nDevueltos ? `<div class="gh-conf-aviso gh-conf-aviso--alerta mb-2"><i class="fi fi-rr-undo"></i>
+                                    <span>Se ${nDevueltos === 1 ? 'devuelve 1 rollo' : `devuelven ${nDevueltos} rollos`} al proveedor: le llega un correo con el motivo y puede reemplazarlo${nDevueltos === 1 ? '' : 's'} por otro${nDevueltos === 1 ? '' : 's'} del mismo color.</span></div>` : ''}
+                                <div class="gh-conf-aviso"><i class="fi fi-rr-info"></i>
+                                    <span>Queda registrado a nombre del empleado que lo autoriza.</span></div>
+                            </div>
+                            <p class="gh-conf-campo-label">Código de empleado que autoriza</p>
+                            ${campoCodigoEmpleado(CODIGO_ID, '1.75rem')}
+                            <p class="gh-conf-estado" id="${ESTADO_ID}"></p>
+                        </div>`,
+                    showCancelButton: true,
+                    confirmButtonText: textoBoton,
+                    cancelButtonText: 'Cancelar',
+                    showDenyButton: pendiente.length > 0,
+                    denyButtonText: 'Revisar',
+                    focusCancel: false,
+                    reverseButtons: true,
+                    didOpen: () => abrirConCodigoEmpleado(CODIGO_ID, ESTADO_ID),
+                    preConfirm: async () => {
+                        const codigoEmpleado = codigoRequerido(CODIGO_ID, ESTADO_ID);
+                        if (!codigoEmpleado) return false;
+                        const boton = Swal.getConfirmButton();
+                        boton.disabled = true;
+                        boton.textContent = 'Registrando…';
+                        try {
+                            const r = await fetch(`/admin/insumos/compra/${ID_ORDEN}/recibir`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json'},
+                                body: JSON.stringify({ lineas: payloadLineas, codigoEmpleado })
+                            });
+                            const d = await r.json().catch(() => ({}));
+                            if (d.logout) { window.location.href = '/'; return false; }
+                            if (!r.ok || !d.success) throw new Error(d.mensaje || 'No se pudo registrar la recepción.');
+                            return d;
+                        } catch (e) {
+                            boton.disabled = false;
+                            boton.textContent = textoBoton;
+                            Swal.showValidationMessage(e.message);
+                            return false;
+                        }
                     }
-                }
-            }));
+                }));
+                if (resultado.isDenied) continue;
+                ({ isConfirmed, value } = resultado);
+                break;
+            }
             if (!isConfirmed) return;
 
             await avisoRecepcion({ badge: value?.rollos?.length || !value?.devueltos ? 'Recepción registrada' : 'Devolución registrada', contexto: value?.devueltos ? value.mensaje : '', rollos: value?.rollos || [] });

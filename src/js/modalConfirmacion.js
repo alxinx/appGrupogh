@@ -21,7 +21,8 @@ const CONFIRMACION_BASE = {
         htmlContainer: 'gh-conf-html-container',
         actions:       'gh-conf-acciones',
         confirmButton: 'gh-conf-btn gh-conf-confirmar',
-        cancelButton:  'gh-conf-btn gh-conf-cancelar'
+        cancelButton:  'gh-conf-btn gh-conf-cancelar',
+        denyButton:    'gh-conf-btn gh-conf-cancelar'
     },
     showClass: { popup: 'gh-conf-entra', backdrop: 'swal2-backdrop-show' }
 };

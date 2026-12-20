@@ -947,3 +947,15 @@ test('el cortador anota las piezas que salieron de un rollo y por qué faltaron 
     await db.transaction(t => cancelarCorte({ idOrdenCorte: orden.idOrdenCorte, motivo: 'prueba', actor: ACTOR, transaction: t }));
     await assert.rejects(() => registrar(todas()), /se canceló/);
 });
+
+// Optitex escribe la POLYLINE sin punto en su cabecera: el primer VERTEX es un vértice real y
+// no se descarta (antes se perdía el primer vértice de cada pieza, 2026-12-19).
+test('el primer vértice de una POLYLINE de Optitex cuenta', async () => {
+    const { leerTrazo } = await import('../helpers/trazo.js');
+    const pieza = (cabecera) => ['0', 'SECTION', '2', 'ENTITIES', '0', 'POLYLINE', '8', '1', ...cabecera, '66', '1', '70', '1',
+        ...[[0, 0], [10, 0], [10, 10], [0, 10]].flatMap(([x, y]) => ['0', 'VERTEX', '8', '1', '10', String(x), '20', String(y)]),
+        '0', 'SEQEND', '0', 'TEXT', '8', '1', '10', '5', '20', '5', '40', '1', '1', 'Style Name: REF X', '0', 'TEXT', '8', '1', '10', '5', '20', '4', '40', '1', '1', 'Piece Name: FRENTE', '0', 'ENDSEC', '0', 'EOF'].join('\n');
+    assert.equal(leerTrazo(pieza([])).areaPiezasCm2, 100);
+    // Con el 0,0 de la cabecera, ese sí se descarta.
+    assert.equal(leerTrazo(pieza(['10', '0', '20', '0', '30', '0'])).areaPiezasCm2, 100);
+});
