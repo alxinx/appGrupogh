@@ -30,7 +30,7 @@ const BASE = '/admin/procesos/ordenes';
 
 const INCLUDE_FICHA = {
     model: FichaConfeccion, as: 'ficha',
-    attributes: ['idFicha', 'referencia', 'materialNombre', 'estado', 'idMolde'],
+    attributes: ['idFicha', 'referencia', 'materialNombre', 'estado', 'idMolde', 'telasConfirmadas'],
     include: [{ model: FichaConfeccionDxf, as: 'dxf', attributes: ['idArchivoDxf', 'talla', 'idFamiliaAsociada'] }]
 };
 

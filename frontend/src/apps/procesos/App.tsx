@@ -5,7 +5,8 @@ import { Boton } from '../../compartido/formulario';
 import { Presencia } from '../../compartido/movimiento';
 import { Muestra, haceDias, plural } from '../../compartido/formato';
 import { Miniatura } from './Miniatura';
-import { pedirTablero, type Referencia, type Tablero } from './api';
+import { pedirTablero, unidadDe, type Referencia, type Tablero } from './api';
+import { AvanceTelas } from './AvanceTelas';
 import { VentanaReferencia } from './VentanaReferencia';
 
 // Tablero de lo cortado (admin/procesos): dos bandejas, "En corte" y "Cortadas", con una
@@ -89,7 +90,7 @@ export function App() {
                     )} />
             </div>}
             <Presencia valor={actual}>
-                {(a) => <VentanaReferencia referencia={a.ref} cortada={a.columna === 'cortadas'} ahora={ahora} onCerrar={() => setAbierta(null)} />}
+                {(a) => <VentanaReferencia referencia={a.ref} cortada={a.columna === 'cortadas'} ahora={ahora} onCerrar={() => setAbierta(null)} onCambio={cargar} />}
             </Presencia>
         </div>
     );
@@ -156,12 +157,13 @@ function TarjetaReferencia({ referencia: r, nota, onAbrir }: { referencia: Refer
                         <p className="text-[15px] font-semibold leading-snug text-slate-900 line-clamp-2 text-pretty">{r.nombre}</p>
                         {/* En una bandeja angosta la cifra va bajo el nombre y le deja el ancho. */}
                         <p className="@md:hidden mt-1 text-[17px] font-extrabold leading-none text-slate-900 tabular-nums tracking-[-0.02em]">
-                            {r.prendas.toLocaleString('es-CO')}<span className="ml-1.5 text-xs font-semibold tracking-normal text-slate-500">{r.prendas === 1 ? 'prenda' : 'prendas'}</span>
+                            {r.prendas.toLocaleString('es-CO')}<span className="ml-1.5 text-xs font-semibold tracking-normal text-slate-500">{unidadDe(r, r.prendas)}</span>
                         </p>
                         <p className="mt-0.5 text-[13px] text-slate-500 tabular-nums">
                             {[r.telas.join(', '), r.cortes.map(c => c.numero).join(', '), nota].filter(Boolean).join(' · ')}
                         </p>
                     </div>
+                    {(r.variasTelas || r.telasSinConfirmar) && <AvanceTelas referencia={r} />}
                     <ul className="flex flex-wrap items-center gap-x-3 gap-y-1.5" aria-label="Prendas por color">
                         {r.colores.slice(0, MAX_COLORES).map(c => (
                             <li key={`${c.color}|${c.hex}`} className="inline-flex items-center gap-1.5 text-[13px] font-medium text-slate-700 tabular-nums" title={c.color}>
@@ -174,7 +176,7 @@ function TarjetaReferencia({ referencia: r, nota, onAbrir }: { referencia: Refer
                 </div>
                 <p className="hidden @md:flex flex-col items-end flex-shrink-0 self-start pt-0.5 leading-none">
                     <span className="text-[26px] font-extrabold text-slate-900 tabular-nums tracking-[-0.02em]">{r.prendas.toLocaleString('es-CO')}</span>
-                    <span className="mt-1 text-xs font-semibold text-slate-500">{r.prendas === 1 ? 'prenda' : 'prendas'}</span>
+                    <span className="mt-1 text-xs font-semibold text-slate-500">{unidadDe(r, r.prendas)}</span>
                 </p>
                 <i className="fi fi-rr-angle-small-right self-center text-xl leading-none text-slate-300 group-hover:text-gh-primaryHover transition-colors" aria-hidden="true" />
             </button>

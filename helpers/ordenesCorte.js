@@ -2,14 +2,14 @@ import crypto from 'crypto';
 import Decimal from 'decimal.js';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import db from '../config/bd.js';
-import { OrdenCorte, OrdenCorteReferencia, OrdenCortePieza, OrdenCorteRollo, OrdenCorteEstado, FichaConfeccion, FichaConfeccionDxf, FichaConfeccionDxfMaterial, FichaConfeccionDxfPieza, FichaConfeccionEstado, FichaConfeccionInsumo, Familia, Material, InsumoRollo, InsumoRolloEstado, OrdenProduccion, OrdenProduccionEstado } from '../models/index.js';
+import { OrdenCorte, OrdenCorteReferencia, OrdenCortePieza, OrdenCorteRollo, OrdenCorteEstado, FichaConfeccion, FichaConfeccionDxf, FichaConfeccionDxfMaterial, FichaConfeccionDxfPieza, FichaConfeccionEstado, Familia, Material, InsumoRollo, InsumoRolloEstado } from '../models/index.js';
 import r2PrivateClient, { R2_PRIVATE_BUCKET } from '../config/r2Private.js';
 import { keyDocumento, bajarObjetoPrivado } from './almacenamientoDocumentos.js';
 import { esDxfValido, asociarCamposDxf } from './dxf.js';
 import { leerTrazo, referenciasDeTrazo, preguntasEspejo, aplicarEspejos, recetaConEspejos, resultadoReferencia, recetaDeDxf, recetaDeTela, dxfDeReferencia } from './trazo.js';
 import { esTelaPorRollo, rollosEnBodega, estadoVisible, medirRollo, metrajesDesdeMetros, METRAJE_ROLLO_MAX_M } from './rollosTela.js';
 import { moverFIFO, columnasActor } from './inventarioInsumos.js';
-import { tallasDeFicha, escribirDetalleOrden } from './ordenesProduccion.js';
+import { tallasDeFicha } from './ordenesProduccion.js';
 import { crearConCodigo } from './secuencias.js';
 import { errorPublico, montoNoNegativo } from './helpers.js';
 import { resolverIdFamilia } from './productos.js';
@@ -17,6 +17,7 @@ import { dec, a4 } from './unidadesInsumo.js';
 import { fechaHoyBogota } from './fechas.js';
 import { TAMANO_MAXIMO_BYTES } from '../middlewares/uploadDxf.js';
 import { validarDatosFicha, columnasDatosFicha, guardarDatosFicha } from './fichaConfeccionDatos.js';
+import { faltantesFicha, sumarTelaAFicha } from './fichasDeCorte.js';
 
 // Orden de corte desde el trazo (decidido con el dueño el 2026-11-21; CLAUDE.md §6.2):
 //
@@ -30,8 +31,8 @@ import { validarDatosFicha, columnasDatosFicha, guardarDatosFicha } from './fich
 //   4. El operador elige los rollos listos y cuántas capas salen de cada uno; el color de la
 //      capa es el del rollo.
 //   5. Al registrar el corte la tela sale de esos rollos (de SU capa, no FIFO), el gasto se
-//      reparte entre las referencias por el área de sus piezas y nacen las órdenes de
-//      confección (ORDENES_PRODUCCION, en borrador) con lo que de verdad se cortó.
+//      reparte entre las referencias por el área de sus piezas. La orden de confección nace
+//      después, con "Pasar a proceso de confección" (helpers/bancoPiezas.js, 2026-12-20).
 //
 // Una ficha no pasa a confección sin molde y sin familia (faltantesFicha).
 
@@ -48,26 +49,9 @@ export const LIMITES_CORTE = {
 
 // ── Fichas ───────────────────────────────────────────────────────────────────────────────
 
-/** Lo que le falta a una ficha para pasar a confección: [] si nada. */
-export const faltantesFicha = (ficha) => {
-    const faltan = [];
-    if (!ficha?.idMolde) faltan.push('el molde');
-    if (!ficha?.dxf?.idFamiliaAsociada) faltan.push('la familia');
-    return faltan;
-};
-
-/** Una ficha pendiente que ya tiene molde y familia pasa a activa (con su constancia). */
-export async function promoverFichaSiCompleta(idFicha, idUsuario, transaction) {
-    const ficha = await FichaConfeccion.findByPk(idFicha, {
-        attributes: ['idFicha', 'estado', 'idMolde'],
-        include: [{ model: FichaConfeccionDxf, as: 'dxf', attributes: ['idFamiliaAsociada'] }],
-        transaction, lock: transaction ? transaction.LOCK.UPDATE : undefined
-    });
-    if (!ficha || ficha.estado !== 'pendiente' || faltantesFicha(ficha).length) return false;
-    const [filas] = await FichaConfeccion.update({ estado: 'activa' }, { where: { idFicha, estado: 'pendiente' }, transaction });
-    if (filas) await FichaConfeccionEstado.create({ idFicha, accion: 'completada', idUsuario }, { transaction });
-    return filas > 0;
-}
+// Si una ficha está terminada y sus telas viven en helpers/fichasDeCorte.js; se reexportan
+// porque el editor de fichas, la orden de producción y el detalle del corte las piden acá.
+export { faltantesFicha, promoverFichaSiCompleta } from './fichasDeCorte.js';
 
 /** Las piezas de un DXF de ficha listas para FICHAS_CONFECCION_DXF_PIEZAS; [] si no se pueden leer. */
 export function piezasParaGuardar(buffer) {
@@ -82,7 +66,7 @@ const tallaAFicha = (codigo) => (codigo === 'UNICA' ? 'Talla Única' : `Talla ${
 
 // ── Análisis del trazo ───────────────────────────────────────────────────────────────────
 
-const ATRIBUTOS_FICHA = ['idFicha', 'referencia', 'estado', 'idMolde', 'createdAt'];
+const ATRIBUTOS_FICHA = ['idFicha', 'referencia', 'estado', 'idMolde', 'telasConfirmadas', 'createdAt'];
 const INCLUDE_DXF_FICHA = {
     model: FichaConfeccionDxf, as: 'dxf', attributes: ['idArchivoDxf', 'estiloNombre', 'talla', 'idFamiliaAsociada'],
     include: [{ model: FichaConfeccionDxfPieza, as: 'piezas', attributes: ['nombrePieza', 'talla', 'porPrenda', 'codigoMaterial'] }]
@@ -102,6 +86,7 @@ const presentarFicha = (f, codigoTela) => {
         tallas: tallasDeFicha(f.dxf?.talla).map(t => t.codigo),
         receta: receta.map(({ nombre, talla, porPrenda }) => ({ nombre, talla, porPrenda })),
         otrosMateriales,
+        telasConfirmadas: f.telasConfirmadas !== false,
         faltan: faltantesFicha(f)
     };
 };
@@ -442,6 +427,16 @@ export async function validarCorte(body, analisis, idUsuario) {
                 return { error: `${ref.estilo} viene en talla ${[...new Set(ajenas)].join(', ')} pero su ficha "${ref.ficha.referencia}" es de ${ref.ficha.tallas.join(', ')}.` };
             }
         }
+        // Una ficha que no tiene piezas de la tela de este trazo: si sus telas ya se
+        // confirmaron, el trazo no le corresponde; si no, este corte le suma su tela (la
+        // receta de esa tela es la del trazo). Decidido con el dueño el 2026-12-19. Una
+        // referencia que el operador deja fuera del corte no se corta: no se revisa.
+        if (ref.ficha && !ref.ficha.receta.length && ref.piezasSueltas !== 'excluir') {
+            if (ref.ficha.telasConfirmadas) {
+                return { error: `La ficha "${ref.ficha.referencia}" no lleva ${analisis.tela.nombre} (código ${analisis.tela.codigo})${ref.ficha.otrosMateriales.length ? `: sus telas son ${ref.ficha.otrosMateriales.join(', ')}` : ''}. Revisa el código de tela del trazo.` };
+            }
+            ref.sumarTela = true;
+        }
         const receta = ref.ficha?.receta?.length ? recetaConEspejos(ref.ficha.receta, ref.estilo, espejos) : null;
         const resultado = resultadoReferencia({ colocadas: ref.trazo.piezas, receta, faltanPiezas: ref.faltanPiezas, piezasSueltas: ref.piezasSueltas });
         if (resultado.necesitaDecision && !ref.piezasSueltas) return { error: `${ref.estilo} tiene piezas que no forman prendas completas: elige qué hacer con ellas.` };
@@ -618,6 +613,10 @@ export async function crearOrdenCorte({ buffer, nombreArchivo, analisis, datos, 
             let idFicha = ref.ficha?.idFicha;
             if (ref.nueva) idFicha = await crearFichaBase({ ref, corte, analisis, espejos: datos.espejos, familiaExistente, idUsuario, transaction: t });
             if (ref.nueva) fichasNuevas.push(idFicha);
+            if (ref.sumarTela) {
+                const recetaTela = recetaConEspejos(recetaDeDxf(dxfDeReferencia(analisis.lectura, ref.estilo)), ref.estilo, datos.espejos);
+                await sumarTelaAFicha({ idFicha, receta: recetaTela, tela: analisis.tela, numeroCorte: corte.numeroCorte, idUsuario, transaction: t });
+            }
             const fila = await OrdenCorteReferencia.create({
                 idOrdenCorte, estilo: ref.estilo.slice(0, 150), idFicha, fichaCreadaEnCorte: Boolean(ref.nueva),
                 areaCm2: a4(ref.trazo.areaCm2), prendasPorCapa: ref.resultado.porTalla,
@@ -713,6 +712,9 @@ async function crearFichaBase({ ref, corte, analisis, espejos, familiaExistente,
     })), { transaction });
 
     const completa = nueva.modo === 'ahora';
+    // Solo conoce la tela de este trazo: queda "telas sin confirmar" y, por eso, pendiente
+    // aunque se haya llenado completa (2026-12-19).
+    const faltan = faltantesFicha({ idMolde: completa ? nueva.datosFicha.idMolde : null, dxf: { idFamiliaAsociada: idFamilia }, telasConfirmadas: false });
     const ficha = await FichaConfeccion.create({
         idUsuarioCreacion: idUsuario,
         idDxf: nueva.idArchivoDxf,
@@ -722,15 +724,14 @@ async function crearFichaBase({ ref, corte, analisis, espejos, familiaExistente,
         materialNombre: analisis.tela.nombre,
         precioConfeccion: completa ? nueva.precioConfeccion : 0,
         cantidadTotal: 0,
-        estado: completa ? 'activa' : 'pendiente'
+        estado: 'pendiente',
+        telasConfirmadas: false
     }, { transaction });
     if (completa) await guardarDatosFicha(ficha.idFicha, nueva.datosFicha, transaction);   // insumos y videos
-    else {
-        await FichaConfeccionEstado.create({
-            idFicha: ficha.idFicha, accion: 'creada_pendiente', idUsuario,
-            motivo: `Ficha base creada desde el corte ${corte.numeroCorte}: falta ${faltantesFicha({ idMolde: null, dxf: { idFamiliaAsociada: idFamilia } }).join(' y ')}.`
-        }, { transaction });
-    }
+    await FichaConfeccionEstado.create({
+        idFicha: ficha.idFicha, accion: 'creada_pendiente', idUsuario,
+        motivo: `Ficha base creada desde el corte ${corte.numeroCorte}: falta ${faltan.join(' y ')}.`
+    }, { transaction });
     return ficha.idFicha;
 }
 
@@ -772,10 +773,10 @@ export function repartirPorPeso(total, pesos, decimales) {
 
 /**
  * Registra el corte: la tela sale de cada rollo elegido (de su capa, a 'consumida'), el rollo
- * baja su metraje, el gasto se reparte entre las referencias por área y nace una orden de
- * confección en borrador por cada referencia que dio prendas. Todo en la transacción del
+ * baja su metraje y el gasto se reparte entre las referencias por área. Las piezas quedan
+ * listas para "Pasar a proceso de confección" (helpers/bancoPiezas.js). Todo en la transacción del
  * llamador; revisa estado y metraje con FOR UPDATE (§9).
- * @returns { corte, ordenes: [{ idOrdenProduccion, numeroProduccion, referencia }] }
+ * @returns { corte }
  */
 export async function registrarCorte({ idOrdenCorte, actor, idUsuario, transaction, ahora = new Date() }) {
     const corte = await OrdenCorte.findByPk(idOrdenCorte, { transaction, lock: transaction.LOCK.UPDATE });
@@ -784,13 +785,7 @@ export async function registrarCorte({ idOrdenCorte, actor, idUsuario, transacti
 
     const [filasRollo, referencias] = await Promise.all([
         OrdenCorteRollo.findAll({ where: { idOrdenCorte }, order: [['idDetalle', 'ASC']], transaction }),
-        OrdenCorteReferencia.findAll({
-            where: { idOrdenCorte }, order: [['orden', 'ASC']], transaction,
-            include: [{
-                model: FichaConfeccion, as: 'ficha', attributes: ['idFicha', 'referencia', 'estado'],
-                include: [{ model: FichaConfeccionInsumo, as: 'insumos', separate: true, order: [['orden', 'ASC'], ['idDetalle', 'ASC']] }]
-            }]
-        })
+        OrdenCorteReferencia.findAll({ where: { idOrdenCorte }, order: [['orden', 'ASC']], transaction })
     ]);
     if (!filasRollo.length) throw errorPublico('Este corte todavía no tiene tela: elige los rollos antes de registrarlo.', 409);
     const rollos = await InsumoRollo.findAll({ where: { idRollo: filasRollo.map(r => r.idRollo) }, transaction, lock: transaction.LOCK.UPDATE });
@@ -837,36 +832,13 @@ export async function registrarCorte({ idOrdenCorte, actor, idUsuario, transacti
         await r.update({ cmTela: a4(cms[i]), costoTela: costos[i].toFixed(2) }, { transaction });
     }
 
-    // Una orden de confección por referencia que dio prendas.
-    const ordenes = [];
-    for (const r of cortadas) {
-        const cantidades = cantidadesDeCorte(r.prendasPorCapa, filasRollo);
-        if (!cantidades.length) continue;
-        const nueva = await crearConCodigo(OrdenProduccion, 'numeroProduccion', 'OP-', 'orden_produccion', {
-            idFicha: r.idFicha,
-            referencia: r.ficha.referencia,
-            estado: 'borrador',
-            fechaRequerida: corte.fechaRequerida,
-            notas: `Nace del corte ${corte.numeroCorte} (${r.estilo}).`,
-            idOrdenCorte,
-            idUsuarioCreacion: idUsuario
-        }, transaction);
-        await escribirDetalleOrden(nueva.idOrdenProduccion, {
-            cantidades,
-            // La receta arranca como la de la ficha; los colores de los insumos que los
-            // manejan se eligen en la orden antes de confirmarla.
-            insumos: (r.ficha.insumos || []).map(i => ({ idMaterial: i.idMaterial, nombreMaterial: i.nombreMaterial, cantidadPorPrenda: a4(i.cantidad), colores: [] }))
-        }, transaction);
-        await OrdenProduccionEstado.create({
-            idOrdenProduccion: nueva.idOrdenProduccion, accion: 'creada', estadoNuevo: 'borrador',
-            motivo: `Desde el corte ${corte.numeroCorte}`, idUsuario, nombreUsuario: actor.nombreUsuario
-        }, { transaction });
-        ordenes.push({ idOrdenProduccion: nueva.idOrdenProduccion, numeroProduccion: nueva.numeroProduccion, referencia: r.ficha.referencia });
-    }
-
     await corte.update({ estado: 'cortada', cmTela: a4(cmTotal), costoTela: costoTotal.toDecimalPlaces(2).toFixed(2), cortadaEn: ahora }, { transaction });
     await OrdenCorteEstado.create({ idOrdenCorte, accion: 'cortada', estadoAnterior: 'borrador', estadoNuevo: 'cortada', ...columnasActor(actor) }, { transaction });
-    return { corte, ordenes };
+
+    // La orden de confección ya no nace aquí: nace con "Pasar a proceso de confección" en el
+    // tablero de admin/procesos, con las prendas completas de todas sus telas y el Banco de
+    // piezas (helpers/bancoPiezas.js, decidido con el dueño el 2026-12-20).
+    return { corte };
 }
 
 /** Cancela un corte en borrador (no movió nada). */

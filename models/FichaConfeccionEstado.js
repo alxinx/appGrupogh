@@ -18,7 +18,7 @@ const FichaConfeccionEstado = db.define('FICHAS_CONFECCION_ESTADOS', {
         onDelete: 'RESTRICT'
     },
     accion: {
-        type: DataTypes.ENUM('anulada', 'reactivada', 'borrada', 'creada_pendiente', 'completada'),
+        type: DataTypes.ENUM('anulada', 'reactivada', 'borrada', 'creada_pendiente', 'completada', 'tela_sumada', 'telas_confirmadas'),
         allowNull: false
     },
     motivo: {

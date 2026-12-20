@@ -1,0 +1,36 @@
+extends ../../layout/index
+block contenedor
+    //- Banco de piezas (admin/insumos/banco-piezas): las piezas cortadas que sobraron al pasar
+    //- una prenda a confección. Una app de React montada en #banco-piezas
+    //- (frontend/src/apps/bancoPiezas, helpers/appsReact.js, controller/bancoPiezasController.js).
+    include ../../components/headerAdmin
+
+    body(class="bg-gray-100 min-h-screen")
+        main(class="flex-1 overflow-y-auto")
+            div(class="flex min-h-screen")
+                include ../../partials/leftMenu
+
+                div(class="flex-1 flex flex-col")
+                    include ../../partials/header
+                    main(class="flex-1 overflow-y-auto md:p-4")
+                        div(class="mainDashboard")
+
+                            div(class="col-span-12 bg-white/70 backdrop-blur-md rounded-2xl p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4")
+                                +headerAdmin({
+                                    icono:     'fi-rr-layers',
+                                    titulo:    'Banco de piezas',
+                                    subtitulo: 'Piezas cortadas que esperan completar una prenda, por tela, prenda, color y rollo',
+                                    iconoSub:  'fi-rr-boxes'
+                                })
+
+                            div(class="col-span-12")
+                                if appBanco
+                                    div#banco-piezas
+                                    each precarga in appBanco.precargas
+                                        link(rel="modulepreload" href=precarga)
+                                    script(type="module" src=appBanco.entrada)
+                                else
+                                    div(class="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-800" role="alert")
+                                        | El Banco de piezas no está compilado. Corre
+                                        code(class="mx-1 font-mono") npm run front:build
+                                        | y recarga la página.

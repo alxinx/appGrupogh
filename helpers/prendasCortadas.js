@@ -2,6 +2,8 @@ import { QueryTypes } from 'sequelize';
 import db from '../config/bd.js';
 import { prendasPorCapa } from './trazo.js';
 import { etiquetaTalla, ordenTalla } from './ordenesProduccion.js';
+import { normalizarCodigoDxf } from './trazo.js';
+import { telasDeReceta, completasPorTelas } from './fichasDeCorte.js';
 
 // Tablero de lo cortado (admin/procesos, app de React frontend/src/apps/procesos; decidido con
 // el dueño el 2026-12-19, wiki "Proceso de confección", sección "Después del corte"):
@@ -80,7 +82,7 @@ const porPrendas = (a, b) => b.prendas - a.prendas || String(a.color).localeComp
 
 export async function tableroPrendasCortadas() {
     const cortes = await db.query(`
-        SELECT c.idOrdenCorte, c.numeroCorte, c.estado, c.fechaRequerida, c.cortadaEn, c.createdAt, m.nombre tela
+        SELECT c.idOrdenCorte, c.numeroCorte, c.estado, c.fechaRequerida, c.cortadaEn, c.createdAt, m.nombre tela, m.codigoMaterial telaCodigo
         FROM ORDENES_CORTE c JOIN MATERIAL m ON m.idMaterial = c.idMaterial
         WHERE c.deletedAt IS NULL AND c.estado IN ('borrador', 'cortada')
           AND EXISTS (SELECT 1 FROM ORDENES_CORTE_ROLLOS r WHERE r.idOrdenCorte = c.idOrdenCorte)`,
@@ -92,6 +94,7 @@ export async function tableroPrendasCortadas() {
         db.query(`SELECT r.idReferencia, r.idOrdenCorte, r.estilo, r.idFicha, r.prendasPorCapa, r.faltanPiezas, f.referencia nombreFicha
                   FROM ORDENES_CORTE_REFERENCIAS r LEFT JOIN FICHAS_CONFECCION f ON f.idFicha = r.idFicha
                   WHERE r.idOrdenCorte IN (:ids) AND (r.piezasSueltas IS NULL OR r.piezasSueltas <> 'excluir')
+                    AND r.idOrdenProduccionPase IS NULL   -- lo que ya pasó a confección sale del tablero
                   ORDER BY r.orden`, { replacements: { ids }, type: QueryTypes.SELECT }),
         db.query(`SELECT p.idDetalle idPieza, p.idReferencia, p.nombrePieza nombre, p.talla, p.colocadas, p.porPrenda
                   FROM ORDENES_CORTE_PIEZAS p JOIN ORDENES_CORTE_REFERENCIAS r ON r.idReferencia = p.idReferencia
@@ -106,6 +109,20 @@ export async function tableroPrendasCortadas() {
                   FROM ORDENES_CORTE_ROLLOS_PIEZAS x JOIN ORDENES_CORTE_ROLLOS oc ON oc.idDetalle = x.idOrdenCorteRollo
                   WHERE oc.idOrdenCorte IN (:ids)`, { replacements: { ids }, type: QueryTypes.SELECT })
     ]);
+
+    // Las telas de cada ficha (las de su receta) y si ya se confirmaron (helpers/fichasDeCorte.js).
+    const idsFicha = [...new Set(refs.map(r => r.idFicha).filter(Boolean))];
+    const telasFichas = idsFicha.length ? await db.query(`
+        SELECT f.idFicha, f.telasConfirmadas, p.codigoMaterial
+        FROM FICHAS_CONFECCION f LEFT JOIN FICHAS_CONFECCION_DXF_PIEZAS p ON p.idArchivoDxf = f.idDxf
+        WHERE f.idFicha IN (:idsFicha)`, { replacements: { idsFicha }, type: QueryTypes.SELECT }) : [];
+    const fichaInfo = new Map();
+    for (const [idFicha, filas] of agrupar(telasFichas, f => f.idFicha)) {
+        fichaInfo.set(idFicha, { telas: telasDeReceta(filas), confirmadas: Boolean(Number(filas[0].telasConfirmadas)) });
+    }
+    const codigos = [...new Set([...fichaInfo.values()].flatMap(f => f.telas))];
+    const nombreTela = new Map(codigos.length ? (await db.query('SELECT codigoMaterial, nombre FROM MATERIAL WHERE codigoMaterial IN (:codigos)',
+        { replacements: { codigos }, type: QueryTypes.SELECT })).map(m => [normalizarCodigoDxf(m.codigoMaterial) || m.codigoMaterial, m.nombre]) : []);
 
     const piezasDe = agrupar(piezas, p => p.idReferencia);
     const sacadasDe = sacadas.reduce((m, x) => m.set(x.idOrdenCorteRollo, (m.get(x.idOrdenCorteRollo) || new Map()).set(x.idPieza, n(x.sacadas))), new Map());
@@ -162,12 +179,13 @@ export async function tableroPrendasCortadas() {
             const clave = r.idFicha || `estilo:${r.estilo}`;
             const tarjetas = columnas[columna];
             const tarjeta = tarjetas.get(clave) || tarjetas.set(clave, {
-                clave, nombre: r.nombreFicha || r.estilo, estilo: r.estilo,
+                clave, idFicha: r.idFicha || null, nombre: r.nombreFicha || r.estilo, estilo: r.estilo,
                 imagen: r.idFicha ? `/admin/procesos/fichas-confeccion/${r.idFicha}/imagen` : null,
                 cortes: []
             }).get(clave);
             tarjeta.cortes.push({
                 idOrdenCorte: corte.idOrdenCorte, numero: corte.numeroCorte, tela: corte.tela,
+                telaCodigo: normalizarCodigoDxf(corte.telaCodigo) || corte.telaCodigo,
                 fechaRequerida: corte.fechaRequerida ? String(corte.fechaRequerida).slice(0, 10) : null,
                 cortadaEn, creadaEn: iso(corte.createdAt),
                 // Cortado en el portal pero la orden todavía sin registrar en el panel: la tela no
@@ -179,6 +197,20 @@ export async function tableroPrendasCortadas() {
         }
     }
 
+    // Juegos de una tarjeta por tela → "color|hex|talla" (lo que cada tela dio, por color y talla).
+    const juegosPorTela = (t) => {
+        const juegos = new Map();
+        for (const c of t?.cortes || []) {
+            const deTela = juegos.get(c.telaCodigo) || juegos.set(c.telaCodigo, new Map()).get(c.telaCodigo);
+            for (const co of c.colores) for (const l of co.lotes) for (const x of l.tallas) {
+                const k = `${co.color}|${co.hex}|${x.talla}`;
+                deTela.set(k, (deTela.get(k) || 0) + x.prendas);
+            }
+        }
+        return juegos;
+    };
+    const sumaJuegos = (juegos, tela) => [...(juegos.get(tela)?.values() || [])].reduce((s, n) => s + n, 0);
+
     const presentar = (tarjetas, estado) => [...tarjetas.values()].map(t => {
         // Colores de todos sus cortes, juntos por nombre, del que más prendas tiene al que menos.
         const colores = new Map();
@@ -186,10 +218,35 @@ export async function tableroPrendasCortadas() {
             const k = `${c.color}|${c.hex}`;
             colores.set(k, { color: c.color, hex: c.hex, prendas: (colores.get(k)?.prendas || 0) + c.prendas });
         }
+        // Una prenda de varias telas: cada corte da juegos de su tela. En "Cortadas" la cifra son
+        // las prendas completas (la menor cuenta entre las telas, por color y talla); en "En
+        // corte", los juegos que se están cortando. Con su avance por tela (2026-12-19).
+        const info = t.idFicha ? fichaInfo.get(t.idFicha) : null;
+        const variasTelas = (info?.telas.length || 0) > 1;
+        let prendasTarjeta = sumar(t.cortes);
+        if (variasTelas && estado === 'cortada') {
+            colores.clear();
+            prendasTarjeta = 0;
+            for (const [k, n] of completasPorTelas(juegosPorTela(t), info.telas)) {
+                const [color, hex] = k.split('|');
+                const kc = `${color}|${hex}`;
+                colores.set(kc, { color, hex: hex === 'null' ? null : hex, prendas: (colores.get(kc)?.prendas || 0) + n });
+                prendasTarjeta += n;
+            }
+        }
+        const cortadasDe = juegosPorTela(columnas.cortada.get(t.clave));
+        const enCorteDe = juegosPorTela(columnas.borrador.get(t.clave));
+        const porTela = info && (variasTelas || !info.confirmadas)
+            ? info.telas.map(codigo => ({ nombre: nombreTela.get(codigo) || codigo, cortadas: sumaJuegos(cortadasDe, codigo), enCorte: sumaJuegos(enCorteDe, codigo) }))
+            : [];
         const fechas = t.cortes.map(c => (estado === 'cortada' ? c.cortadaEn : c.creadaEn)).filter(Boolean).sort();
         return {
             ...t,
-            prendas: sumar(t.cortes),
+            prendas: prendasTarjeta,
+            unidad: variasTelas && estado !== 'cortada' ? 'juegos' : 'prendas',
+            variasTelas,
+            telasSinConfirmar: info ? !info.confirmadas : false,
+            porTela,
             telas: [...new Set(t.cortes.map(c => c.tela))],
             colores: [...colores.values()].sort(porPrendas),
             // Cortadas: la más vieja (lo que lleva más tiempo esperando); en corte: la más nueva.

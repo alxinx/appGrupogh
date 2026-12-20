@@ -37,10 +37,14 @@ export function crearSelectorRollos({ contenedor, titulo, capasMax = 500, alCamb
         metros: new Map(),    // idRollo → metros escritos de un rollo sin medir
         capasManual: new Set(), // idRollo cuyas capas escribió el operador: el largo ya no se las cambia (salvo que pasen del máximo)
         pestana: null,        // listos | reposo | bloqueados (null: la primera que tenga rollos)
+        colores: new Set(),   // filtro de colores (claves de colorClave); vacío = todos
         escaneo: null
     };
     const recienListos = new Set();
     const $ = (sufijo) => contenedor.querySelector(`[data-sel="${sufijo}"]`);
+    /** El color de un rollo para el filtro (el mismo id con que se agrupan las capas). */
+    const colorClave = (r) => String(r.idAtributoColor ?? 'sin');
+    const pasaFiltro = (r) => !sel.colores.size || sel.colores.has(colorClave(r));
 
     const metrosLeidos = (r) => {
         const m = Number(window.leerDecimal(sel.metros.get(r.idRollo) || ''));
@@ -90,7 +94,7 @@ export function crearSelectorRollos({ contenedor, titulo, capasMax = 500, alCamb
         // Elegido, el fondo es rosa: el texto secundario va en un rosa oscuro, no en gris.
         const suave = elegido ? 'text-pink-900' : 'text-slate-600';
         return `
-            <li class="rounded-xl border-2 px-3 py-2.5 flex flex-col gap-2 transition-colors ${clase}" data-rollo="${esc(r.idRollo)}" data-codigo="${esc(r.codigo)}">
+            <li class="rounded-xl border-2 px-3 py-2.5 flex flex-col gap-2 transition-colors ${clase}" data-rollo="${esc(r.idRollo)}" data-codigo="${esc(r.codigo)}" data-color="${esc(colorClave(r))}">
                 <label class="flex flex-col gap-1 ${motivo ? 'cursor-not-allowed' : 'cursor-pointer'}">
                     <span class="flex items-center gap-2 min-w-0">
                         <input type="checkbox" data-elegir ${elegido ? 'checked' : ''} ${motivo ? 'disabled' : ''} aria-label="Usar ${esc(r.codigo)}" class="accent-[#E24C95] w-4 h-4 flex-shrink-0">
@@ -160,7 +164,7 @@ export function crearSelectorRollos({ contenedor, titulo, capasMax = 500, alCamb
                 </div>
                 <ul class="${GRILLA}">
                     ${lista.map(r => `
-                        <li class="rounded-xl border ${claseReposo(r)} px-3 py-2">
+                        <li class="rounded-xl border ${claseReposo(r)} px-3 py-2" data-color="${esc(colorClave(r))}">
                             <div class="flex items-center justify-between gap-3">
                                 <span class="flex items-center gap-2 min-w-0">${prohibido(r)}<b class="font-mono text-slate-800 whitespace-nowrap">${esc(r.codigo)}</b> <span class="text-slate-600 truncate">${chipColor(r.colorHex, r.color)}</span>${r.separado ? '<span class="text-[10px] font-bold uppercase tracking-wide text-gh-primaryHover bg-gh-primarySoft rounded-full px-1.5 py-0.5">Separado</span>' : ''}</span>
                                 ${cuandoListo(r)}
@@ -195,7 +199,7 @@ export function crearSelectorRollos({ contenedor, titulo, capasMax = 500, alCamb
                     ${lista.map(r => {
                         const apartado = sel.apartados.has(r.codigo);
                         return `
-                        <li class="rounded-xl border ${claseReposo(r, apartado)} px-3 py-2">
+                        <li class="rounded-xl border ${claseReposo(r, apartado)} px-3 py-2" data-color="${esc(colorClave(r))}">
                             <div class="flex items-center justify-between gap-3">
                                 <span class="flex items-center gap-2 min-w-0">${prohibido(r)}<b class="font-mono text-slate-800 whitespace-nowrap">${esc(r.codigo)}</b> <span class="text-slate-600 truncate">${chipColor(r.colorHex, r.color)}</span>${apartado ? '<span class="text-[10px] font-bold uppercase tracking-wide text-gh-primaryHover bg-white rounded-full px-1.5 py-0.5">Separado</span>' : ''}</span>
                                 ${cuandoListo(r)}
@@ -240,6 +244,7 @@ export function crearSelectorRollos({ contenedor, titulo, capasMax = 500, alCamb
     const repintarReposo = () => {
         const c = $('reposo'); if (c) c.innerHTML = listaReposo();
         const s = $('separados'); if (s) s.innerHTML = listaSeparados();
+        pintarFiltroColores();
     };
 
     const elegidos = () => (sel.datos?.rollos || [])
@@ -273,8 +278,8 @@ export function crearSelectorRollos({ contenedor, titulo, capasMax = 500, alCamb
     // Las tres pestañas (2026-12-17): lo que se puede cortar ya, lo que reposa y lo que no sirve.
     // Un rollo vive en una sola; así nada se amontona y la pantalla no crece con cada rollo.
     const grupos = () => {
-        const rollos = sel.datos?.rollos || [];
-        const reposoN = (sel.datos?.enReposo || []).filter(r => !(separar && r.separado)).length;
+        const rollos = (sel.datos?.rollos || []).filter(pasaFiltro);
+        const reposoN = (sel.datos?.enReposo || []).filter(r => !(separar && r.separado) && pasaFiltro(r)).length;
         return [
             { id: 'listos', texto: 'Listos para cortar', n: rollos.filter(r => !motivoNoSirve(r)).length, punto: 'bg-emerald-500', cuenta: 'bg-emerald-100 text-emerald-900' },
             { id: 'reposo', texto: 'En reposo', n: reposoN, punto: 'bg-amber-400', cuenta: 'bg-amber-100 text-amber-900' },
@@ -299,6 +304,42 @@ export function crearSelectorRollos({ contenedor, titulo, capasMax = 500, alCamb
                 <span class="rounded-full px-1.5 min-w-5 text-center text-xs tabular-nums ${g.cuenta}">${g.n}</span>
             </button>`).join('');
         contenedor.querySelectorAll('[data-panel]').forEach(p => p.classList.toggle('hidden', p.dataset.panel !== activa));
+        pintarFiltroColores();
+    }
+
+    // ── Filtro de colores: oculta las tarjetas de los otros colores sin volver a pintarlas (no se
+    // pierde lo escrito ni lo elegido). Un rollo elegido sigue contando en el resumen aunque su
+    // color no esté a la vista. Se pueden prender varios colores; "Todos" los apaga.
+    function coloresDisponibles() {
+        const todos = [...(sel.datos?.rollos || []), ...(sel.datos?.enReposo || []).filter(r => !(separar && r.separado))];
+        const porClave = new Map();
+        for (const r of todos) {
+            const k = colorClave(r);
+            const c = porClave.get(k) || porClave.set(k, { clave: k, nombre: r.color || 'Sin color', hex: r.colorHex, n: 0 }).get(k);
+            c.n++;
+        }
+        return [...porClave.values()].sort((a, b) => b.n - a.n || a.nombre.localeCompare(b.nombre, 'es'));
+    }
+    function pintarFiltroColores() {
+        const barra = $('colores');
+        if (!barra) return;
+        const colores = coloresDisponibles();
+        // Un color que ya no tiene rollos sale del filtro.
+        for (const k of [...sel.colores]) if (!colores.some(c => c.clave === k)) sel.colores.delete(k);
+        contenedor.querySelectorAll('[data-color]').forEach(li => li.classList.toggle('hidden', sel.colores.size > 0 && !sel.colores.has(li.dataset.color)));
+        if (colores.length < 2) { barra.innerHTML = ''; return; }
+        const chip = (activo) => `inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-xs font-semibold cursor-pointer transition-[background-color,border-color,transform] duration-150 active:scale-[0.97]
+            ${activo ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'}`;
+        barra.innerHTML = `
+            <span class="text-xs font-semibold text-slate-500 mr-1">Color</span>
+            <button type="button" data-filtro-color="" aria-pressed="${!sel.colores.size}" class="${chip(!sel.colores.size)}">Todos</button>
+            ${colores.map(c => {
+                const activo = sel.colores.has(c.clave);
+                return `<button type="button" data-filtro-color="${esc(c.clave)}" aria-pressed="${activo}" class="${chip(activo)}">
+                    <span class="w-3 h-3 rounded-full border ${activo ? 'border-white/70' : 'border-slate-300'}" style="background:${esc(c.hex || '#e2e8f0')}" aria-hidden="true"></span>${esc(c.nombre)}
+                    <span class="tabular-nums ${activo ? 'text-white/80' : 'text-slate-400'}">${c.n}</span>
+                </button>`;
+            }).join('')}`;
     }
 
     function pintar() {
@@ -333,6 +374,7 @@ export function crearSelectorRollos({ contenedor, titulo, capasMax = 500, alCamb
                </div>`}
             ${hayAlgo ? `
             <div data-sel="pestanas" role="tablist" aria-label="Estado de los rollos" class="flex flex-wrap gap-2 mb-3"></div>
+            <div data-sel="colores" role="group" aria-label="Filtrar por color" class="flex flex-wrap items-center gap-1.5 mb-3"></div>
             <div data-panel="listos" role="tabpanel" class="${panel}"><ul class="${GRILLA}">${listos.map(tarjeta).join('')}</ul></div>
             <div data-panel="reposo" data-sel="reposo" role="tabpanel" class="${panel}">${listaReposo()}</div>
             <div data-panel="bloqueados" role="tabpanel" class="${panel}">
@@ -367,6 +409,7 @@ export function crearSelectorRollos({ contenedor, titulo, capasMax = 500, alCamb
             aviso(`${rollo.codigo} agregado con ${rollo.capasMax} capa(s).`, 'text-emerald-700');
         }
         if (rollo && sel.rollos.has(rollo.idRollo)) sel.pestana = 'listos';   // el escaneado se ve donde está
+        if (rollo && !pasaFiltro(rollo)) sel.colores.clear();                  // aunque el filtro lo ocultara
         pintar();
         alCambiar();
         const porMedir = rollo?.sinMedir && sel.rollos.has(rollo.idRollo)
@@ -379,6 +422,17 @@ export function crearSelectorRollos({ contenedor, titulo, capasMax = 500, alCamb
         const b = e.target.closest('[data-pestana]');
         if (!b) return;
         sel.pestana = b.dataset.pestana;
+        pintarPestanas();
+    });
+
+    // Filtrar por color, igual: solo oculta tarjetas.
+    contenedor.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-filtro-color]');
+        if (!b) return;
+        const k = b.dataset.filtroColor;
+        if (!k) sel.colores.clear();
+        else if (sel.colores.has(k)) sel.colores.delete(k);
+        else sel.colores.add(k);
         pintarPestanas();
     });
 
@@ -516,6 +570,7 @@ export function crearSelectorRollos({ contenedor, titulo, capasMax = 500, alCamb
             sel.metros = new Map();
             sel.escaneo = null;
             sel.pestana = null;
+            sel.colores.clear();
             sel.apartados.clear();
             recienListos.clear();
             // Los que el cortador separó para este corte (portal del operador) llegan elegidos.

@@ -107,6 +107,15 @@ const FichaConfeccion = db.define('FICHAS_CONFECCION', {
         type: DataTypes.ENUM('activa', 'pendiente', 'anulada'),
         allowNull: false,
         defaultValue: 'activa'
+    },
+    // Si ya se sabe qué telas lleva la prenda (decidido con el dueño el 2026-12-19). Una ficha
+    // que nace de un corte solo conoce la tela de ese trazo: queda en false, suma las telas de
+    // los cortes siguientes de su referencia y no entra a un proceso hasta que alguien la
+    // confirma (helpers/telasFicha.js). La que nace de un DXF completo de Optitex, en true.
+    telasConfirmadas: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: true
     }
 }, {
     tableName: 'FICHAS_CONFECCION',

@@ -34,7 +34,8 @@ import { paginaTraslados, listarControversiasJSON, listarHistorialJSON, detalleT
 //CONTROLADOR PRODUCCIÓN (Confeccionistas, Procesos, Insumos):
 import { homeConfeccionistas, fotoConfeccionista, imagenFichaConfeccion, homeProcesosNuevo, homeFichasConfeccion, homeFichaConfeccionNueva, homeFichaConfeccionBiblioteca, filterFichaConfeccionListJson, homeInsumos, crearInsumo, verInsumo, editarInsumo, ajustarExistenciaInsumo, cambiarEstadoInsumo, codigoInsumoOcupado, nombreInsumoOcupado, gruposInsumo } from '../controller/produccionController.js'
 import { homeProcesosListado, verProceso, avanzarProceso, agregarBitacora } from '../controller/fichaConfeccionProcesoController.js'
-import { tableroCortadasJson } from '../controller/prendasCortadasController.js';
+import { homeBancoPiezas, bancoPiezasJson } from '../controller/bancoPiezasController.js';
+import { tableroCortadasJson, confirmarTelasJson, vistaPreviaPaseJson, pasarAConfeccionJson } from '../controller/prendasCortadasController.js';
 import { soloDesdeLaApp } from '../middlewares/soloDesdeLaApp.js';
 import { homeCortes, homeCorteNuevo, verCorte, verTrazoCorte, pdfCorte, analizarTrazoCorte, rollosCorteJson, crearCorte, asignarRollosHandler, separarRollosHandler, soltarRollosHandler, registrarCorteHandler, cancelarCorteHandler } from '../controller/ordenCorteController.js'
 import { tenderRollosMaterial, adelantarReposoRollo, deshacerTendidoRollo, etiquetasRollos } from '../controller/rollosTelaController.js'
@@ -388,6 +389,9 @@ routes.get('/procesos/fichas-confeccion',                 pPrc('READ'),   homeFi
 routes.get('/procesos',                                   pPrc('READ'),   homeProcesosListado);
 // Tablero de lo cortado (app de React dentro de la pantalla): antes del catch-all :idProceso.
 routes.get('/procesos/api/cortadas',                      pPrc('READ'),   soloDesdeLaApp, tableroCortadasJson);
+routes.post('/procesos/api/fichas/:idFicha/confirmar-telas', pPrc('EDIT'), confirmarTelasJson);
+routes.get('/procesos/api/fichas/:idFicha/pase',  pPrc('READ'), soloDesdeLaApp, vistaPreviaPaseJson);
+routes.post('/procesos/api/fichas/:idFicha/pase', pPrc('EDIT'), pasarAConfeccionJson);
 // Seguimiento de producción por taller (controller/fichaConfeccionProcesoController.js) —
 // nace solo cuando se asigna un confeccionista a una ficha. Va DESPUÉS de las rutas
 // literales de /procesos/* de arriba (nuevo, fichas-confeccion/...) para que :idProceso no
@@ -422,6 +426,8 @@ routes.post('/insumos/compra', pIns('CREATE'), verificarCodigoEmpleadoAdmin, ver
 
 // Historial de compras: solo consulta, READ alcanza (ver una orden no es crearla).
 routes.get('/insumos/compra/historial', pIns('READ'), homeHistorialCompras);
+routes.get('/insumos/banco-piezas',      pIns('READ'), homeBancoPiezas);
+routes.get('/insumos/api/banco-piezas',  pIns('READ'), soloDesdeLaApp, bancoPiezasJson);
 routes.get('/insumos/compra/historial/json', pIns('READ'), apiRateLimit, historialComprasJson);
 
 // Detalle/edición de UNA orden ya creada — registradas al final del bloque de "compra"
