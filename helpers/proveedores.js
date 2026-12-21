@@ -178,10 +178,13 @@ export const resolverUbicacionesProveedores = async (proveedores) => {
     const idsCiudad = [...new Set(proveedores.map(p => p.ciudad).filter(Boolean))];
     const idsDepto   = [...new Set(proveedores.map(p => p.departamento).filter(Boolean))];
     const [municipios, departamentos] = await Promise.all([
-        idsCiudad.length ? Municipios.findAll({ where: { id: { [Op.in]: idsCiudad } }, attributes: ['id', 'nombre'], raw: true }) : [],
+        idsCiudad.length ? Municipios.findAll({ where: { id: { [Op.in]: idsCiudad } }, attributes: ['id', 'nombre', 'latitud', 'longitud'], raw: true }) : [],
         idsDepto.length  ? Departamentos.findAll({ where: { id: { [Op.in]: idsDepto } }, attributes: ['id', 'nombre'], raw: true }) : []
     ]);
     const mapaMunicipios   = new Map(municipios.map(m => [m.id, m.nombre]));
     const mapaDepartamentos = new Map(departamentos.map(d => [d.id, d.nombre]));
-    return { mapaMunicipios, mapaDepartamentos };
+    const mapaCentrosMunicipales = new Map(municipios
+        .filter(m => m.latitud != null && m.longitud != null)
+        .map(m => [m.id, { latitud: Number(m.latitud), longitud: Number(m.longitud) }]));
+    return { mapaMunicipios, mapaDepartamentos, mapaCentrosMunicipales };
 };

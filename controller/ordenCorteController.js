@@ -281,17 +281,12 @@ const soltarRollosHandler = accionSeparar(false);
 // POST /admin/procesos/cortes/:idOrdenCorte/registrar — { codigoEmpleado }.
 const registrarCorteHandler = async (req, res) => {
     try {
-        const { corte, ordenes } = await db.transaction((transaction) => registrarCorte({
+        const { corte } = await db.transaction((transaction) => registrarCorte({
             idOrdenCorte: req.params.idOrdenCorte, actor: actorDelPanel(req), idUsuario: req.usuario.idUsuario, transaction
         }));
         avisarPanelCorte();
-        return res.json({
-            success: true,
-            mensaje: ordenes.length
-                ? `Corte ${corte.numeroCorte} registrado. Nacieron ${ordenes.length} orden(es) de confección: ${ordenes.map(o => o.numeroProduccion).join(', ')}.`
-                : `Corte ${corte.numeroCorte} registrado.`,
-            ordenes
-        });
+        // La orden de confección nace después, con "Pasar a proceso de confección" (2026-12-20).
+        return res.json({ success: true, mensaje: `Corte ${corte.numeroCorte} registrado. Sus prendas se pasan a confección desde el tablero de Procesos.`, ordenes: [] });
     } catch (e) {
         return fallo(res, e, 'registrar', 'No se pudo registrar el corte.');
     }

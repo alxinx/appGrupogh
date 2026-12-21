@@ -1,9 +1,9 @@
 extends ../../layout/index
 block contenedor
-    //- Listado de procesos (admin/procesos) — seguimiento de producción por taller. Nace
-    //- solo cuando una ficha de confección tiene uno o más confeccionistas asignados
-    //- (controller/fichaConfeccionController.js actualizarFichaConfeccion); acá se ve el
-    //- estado de cada uno y se entra a avanzarlo (controller/fichaConfeccionProcesoController.js).
+    //- Procesos (admin/procesos). Arriba, el tablero de lo cortado: una app de React montada en
+    //- #tablero-procesos (frontend/src/apps/procesos, helpers/appsReact.js) con las referencias
+    //- en corte y cortadas. Abajo, solo si existe, el seguimiento por taller de las fichas con
+    //- confeccionistas asignados (controller/fichaConfeccionProcesoController.js).
     include ../../components/headerAdmin
 
     body(class="bg-gray-100 min-h-screen")
@@ -19,17 +19,25 @@ block contenedor
                             div(class="col-span-12 bg-white/70 backdrop-blur-md rounded-2xl p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4")
                                 +headerAdmin({
                                     icono:     'fi-rr-scissors',
-                                    titulo:    'Listado de procesos',
-                                    subtitulo: 'Seguimiento de producción por taller de confección',
+                                    titulo:    'Procesos',
+                                    subtitulo: 'Lo que está en corte y lo que ya se cortó, por referencia',
                                     iconoSub:  'fi-rr-document'
                                 })
 
-                            if !procesos.length
-                                div(class="col-span-12 bg-white rounded-2xl shadow-sm border border-slate-100 px-6 py-14 flex flex-col items-center text-center gap-2")
-                                    i(class="fi fi-rr-scissors text-2xl text-slate-300")
-                                    span(class="text-sm font-semibold text-slate-500") Todavía no hay procesos
-                                    span(class="text-xs text-slate-400") Aparecen solos apenas le asignás un taller de confección a una ficha.
-                            else
+                            div(class="col-span-12")
+                                if appProcesos
+                                    div#tablero-procesos
+                                    each precarga in appProcesos.precargas
+                                        link(rel="modulepreload" href=precarga)
+                                    script(type="module" src=appProcesos.entrada)
+                                else
+                                    div(class="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-800" role="alert")
+                                        | El tablero de lo cortado no está compilado. Corre
+                                        code(class="mx-1 font-mono") npm run front:build
+                                        | y recarga la página.
+
+                            if procesos.length
+                                h2(class="col-span-12 mt-2 text-[17px] font-bold text-slate-900") Seguimiento por taller
                                 div(class="col-span-12 bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden")
                                     div(class="overflow-x-auto")
                                         table(class="w-full text-sm")

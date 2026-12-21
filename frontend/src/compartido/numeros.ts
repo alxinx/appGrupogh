@@ -43,3 +43,15 @@ export function largoMientrasSeEscribe(texto: string): string {
     const digitos = t.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 4);
     return digitos.length <= 2 ? digitos : `${digitos.slice(0, 2)},${digitos.slice(2)}`;
 }
+
+// Pesos en las apps de React (regla del dueño: todo campo de dinero se ve en miles mientras se
+// escribe, como window.initMoneyInput del panel). Sin centavos: el peso colombiano no los usa.
+export const pesos = (n: number) => `$${Math.round(n).toLocaleString('es-CO')}`;
+export function pesosMientrasSeEscribe(texto: string): string {
+    const digitos = texto.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 12);
+    return digitos ? Number(digitos).toLocaleString('es-CO') : '';
+}
+export const leerPesos = (texto: string): number | null => {
+    const n = Number(texto.replace(/\D/g, ''));
+    return texto.trim() && Number.isFinite(n) && n > 0 ? n : null;
+};

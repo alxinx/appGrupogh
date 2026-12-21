@@ -8,6 +8,7 @@ import { estadoVisible, ETIQUETA_ESTADO_ROLLO } from './rollosTela.js';
 import { resultadoReferencia } from './trazo.js';
 import { etiquetaTalla } from './ordenesProduccion.js';
 import { cantidadesDeCorte, faltantesFicha } from './ordenesCorte.js';
+import { dec } from './unidadesInsumo.js';
 
 // Piezas que sobran por capa con lo que se guardó (prendasPorCapa ya tiene las respuestas).
 const sueltasCon = (ref, porPrenda) => ref.piezas
@@ -28,7 +29,7 @@ export async function detalleCorte(idOrdenCorte) {
                 include: [
                     { model: OrdenCortePieza, as: 'piezas' },
                     {
-                        model: FichaConfeccion, as: 'ficha', attributes: ['idFicha', 'referencia', 'estado', 'idMolde'],
+                        model: FichaConfeccion, as: 'ficha', attributes: ['idFicha', 'referencia', 'estado', 'idMolde', 'telasConfirmadas'],
                         include: [{
                             model: FichaConfeccionDxf, as: 'dxf', attributes: ['idFamiliaAsociada'],
                             include: [{ model: Familia, as: 'familiaAsociada', attributes: ['nombreFamilia'] }]
@@ -88,6 +89,13 @@ export async function detalleCorte(idOrdenCorte) {
         const cantidades = ref.piezasSueltas === 'excluir' ? [] : cantidadesDeCorte(ref.prendasPorCapa, corte.rollos);
         const celda = new Map(cantidades.map(c => [`${c.idAtributoColor}|${c.talla}`, c.cantidad]));
         const porPrenda = Object.fromEntries(colocadas.map(p => [`${p.nombre}|${p.talla}`, p.porPrenda]));
+        const areaReferenciaConCapas = dec(ref.areaCm2).times(capasTotal);
+        const costoTelaPorPieza = (p) => {
+            if (ref.costoTela === null || p.colocadas <= 0 || !areaReferenciaConCapas.gt(0)) return null;
+            return dec(ref.costoTela).times(dec(p.areaCm2))
+                .div(dec(p.colocadas).times(areaReferenciaConCapas))
+                .toDecimalPlaces(2).toFixed(2);
+        };
         return {
             estilo: ref.estilo,
             ficha: ref.ficha ? { idFicha: ref.ficha.idFicha, referencia: ref.ficha.referencia, estado: ref.ficha.estado, faltan: faltantesFicha(ref.ficha) } : null,
@@ -100,7 +108,8 @@ export async function detalleCorte(idOrdenCorte) {
             prendas: cantidades.reduce((s, c) => s + c.cantidad, 0),
             piezas: ref.piezas.map(p => ({
                 nombre: p.nombrePieza, talla: etiquetaTalla(p.talla), porCapa: p.colocadas, porPrenda: p.porPrenda,
-                total: ref.piezasSueltas === 'excluir' ? 0 : p.colocadas * capasTotal
+                total: ref.piezasSueltas === 'excluir' ? 0 : p.colocadas * capasTotal,
+                costoTelaPorPieza: costoTelaPorPieza(p)
             })),
             sueltas: ref.piezasSueltas === 'excluir' ? [] : (ref.faltanPiezas ? resultado.sueltas : sueltasCon(ref, porPrenda)).map(s => ({ ...s, talla: etiquetaTalla(s.talla), total: s.cantidad * capasTotal })),
             cmTela: ref.cmTela, costoTela: ref.costoTela,

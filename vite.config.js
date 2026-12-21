@@ -16,6 +16,9 @@ import { resolve } from 'path';
 //   npm run front:watch   recompila al guardar (Express las sirve en :9090)
 //   npm run front:dev     servidor de Vite con recarga en caliente en :5173 (API → :9090)
 const APPS = ['operador'];
+// Apps que se montan DENTRO de una pantalla Pug del panel (helpers/appsReact.js): no tienen
+// index.html propio; su entrada es el main.tsx y la vista la carga por el manifiesto.
+const APPS_EMBEBIDAS = ['procesos', 'bancoPiezas', 'ubicacionTalleres', 'ubicacionProveedor', 'asignacionConfeccionistas'];
 const BACKEND = 'http://localhost:9090';
 
 export default defineConfig({
@@ -25,8 +28,12 @@ export default defineConfig({
     build: {
         outDir: resolve('public/apps'),
         emptyOutDir: true,
+        manifest: true,
         rollupOptions: {
-            input: Object.fromEntries(APPS.map((app) => [app, resolve('frontend', app, 'index.html')]))
+            input: Object.fromEntries([
+                ...APPS.map((app) => [app, resolve('frontend', app, 'index.html')]),
+                ...APPS_EMBEBIDAS.map((app) => [app, resolve('frontend/src/apps', app, 'main.tsx')])
+            ])
         }
     },
     server: {

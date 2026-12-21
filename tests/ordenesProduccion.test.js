@@ -5,7 +5,8 @@ import { prepararBaseDePrueba, cerrarBase, crearEmpleadoConUsuario, llamar } fro
 import db from '../config/bd.js';
 import {
     Material, Atributos, FichaConfeccion, FichaConfeccionDxf, FichaConfeccionInsumo, FichaConfeccionMolde, Familia,
-    OrdenProduccion, OrdenProduccionEstado
+    OrdenProduccion, OrdenProduccionEstado, OrdenProduccionTaller, OrdenProduccionTallerCantidad,
+    Provedores, CategoriasDeProvedores
 } from '../models/index.js';
 import { registrarEntrada } from '../helpers/inventarioInsumos.js';
 import { dec } from '../helpers/unidadesInsumo.js';
@@ -14,8 +15,10 @@ import {
     necesidadesDeOrdenes, compararConDisponible, claveNecesidad, tallasDeFicha, validarOrdenBody, revisarMaterial
 } from '../helpers/ordenesProduccion.js';
 import { migrarOrdenesProduccion } from '../seed/migracionOrdenesProduccion.js';
+import { migrarAsignacionConfeccionistasOrdenes } from '../seed/migracionAsignacionConfeccionistasOrdenes.js';
 import {
-    crearOrdenProduccion, actualizarOrdenProduccion, confirmarOrdenProduccion, cancelarOrdenProduccion
+    crearOrdenProduccion, actualizarOrdenProduccion, confirmarOrdenProduccion, cancelarOrdenProduccion,
+    asignarConfeccionistasOrden, verOrdenProduccion
 } from '../controller/ordenProduccionController.js';
 
 // Orden de producción (CLAUDE.md §6.2). Lo que no puede fallar: la cuenta de lo que
@@ -36,6 +39,7 @@ const req = (body = {}, params = {}) => ({ usuario: { idUsuario: usuario.idUsuar
 before(async () => {
     await prepararBaseDePrueba();
     await migrarOrdenesProduccion();   // triggers + secuencia (el clon solo copia tablas)
+    await migrarAsignacionConfeccionistasOrdenes();
     usuario = await crearEmpleadoConUsuario({ conEmpleado: false });
     // Una ficha terminada (con molde y familia): sin eso la orden no se confirma.
     const familia = await Familia.create({ nombreFamilia: `BODY PRUEBA ${randomUUID().slice(0, 4)}` });
@@ -174,6 +178,70 @@ test('crear, revisar contra otra en curso, confirmar dos veces a la vez, y cance
     assert.equal((await OrdenProduccion.findByPk(idA)).estado, 'cancelada');
     const revB2 = await revisarMaterial({ idOrdenProduccion: b.body.idOrdenProduccion, cantidades: [{ idAtributoColor: negro.idAtributo, cantidad: 15 }], insumos: [{ idMaterial: hilo.idMaterial, cantidadPorPrenda: '3', colores: [] }] });
     assert.equal(revB2.lineas[0].estado, 'alcanza');
+});
+
+test('asigna confeccionistas por partes, con valor por prenda y sin pasar de lo disponible', async () => {
+    const categoria = await CategoriasDeProvedores.findOrCreate({ where: { nombre: 'Confeccionista' } }).then(([c]) => c);
+    const crearTaller = async () => {
+        const id = randomUUID();
+        const taller = await Provedores.create({
+            razonSocial: `Taller ${id.slice(0, 8)}`,
+            tipoDocumento: 'NIT',
+            taxIdSupplier: id.replaceAll('-', '').slice(0, 20),
+            nombreContacto: 'Contacto de prueba',
+            direccionProvedor: 'Calle de prueba',
+            emailProvedor: `${id}@prueba.test`,
+            ciudad: '11001',
+            departamento: '11',
+            estado: true
+        });
+        await taller.addCategorias(categoria);
+        return taller;
+    };
+    const [tallerA, tallerB] = await Promise.all([crearTaller(), crearTaller()]);
+    const nueva = await llamar(crearOrdenProduccion, req({
+        idFicha: ficha.idFicha,
+        fechaRequerida: manana(),
+        cantidades: [{ idAtributoColor: negro.idAtributo, talla: 'S', cantidad: 5 }],
+        insumos: []
+    }));
+    assert.equal(nueva.statusCode, 201, JSON.stringify(nueva.body));
+    const params = { idOrdenProduccion: nueva.body.idOrdenProduccion };
+    const uno = (taller, cantidad, valorPrenda = 3000) => ({ idProveedor: taller.idProveedor, valorPrenda, cantidades: [{ idAtributoColor: negro.idAtributo, talla: 'S', cantidad }] });
+
+    // Sin valor por prenda, o más de las 5 que hay: no se guarda nada.
+    assert.equal((await llamar(asignarConfeccionistasOrden, req({ talleres: [uno(tallerA, 2, '')] }, params))).statusCode, 422);
+    assert.equal((await llamar(asignarConfeccionistasOrden, req({ talleres: [uno(tallerA, 3), uno(tallerB, 3)] }, params))).statusCode, 422);
+    assert.equal(await OrdenProduccionTaller.count({ where: params }), 0);
+
+    // Por partes: 2 a A hoy…
+    const primera = await llamar(asignarConfeccionistasOrden, req({ talleres: [uno(tallerA, 2)] }, params));
+    assert.equal(primera.statusCode, 201, JSON.stringify(primera.body));
+    // …y después 3 a B; ya no queda nada para nadie.
+    assert.equal((await llamar(asignarConfeccionistasOrden, req({ talleres: [uno(tallerB, 3, 3500)] }, params))).statusCode, 201);
+    assert.equal((await llamar(asignarConfeccionistasOrden, req({ talleres: [uno(tallerA, 1)] }, params))).statusCode, 422);
+    const filas = await OrdenProduccionTaller.findAll({ where: params, order: [['orden', 'ASC']], raw: true });
+    assert.deepEqual(filas.map(f => Number(f.valorPrenda)), [3000, 3500]);
+    assert.equal(await OrdenProduccionTallerCantidad.count(), 2);
+
+    let datosVista;
+    const respuestaVista = {
+        statusCode: 200,
+        render(_vista, datos) { datosVista = datos; return this; },
+        status(codigo) { this.statusCode = codigo; return this; },
+        send(mensaje) { this.mensaje = mensaje; return this; }
+    };
+    await verOrdenProduccion({ params }, respuestaVista);
+    assert.equal(respuestaVista.statusCode, 200, respuestaVista.mensaje);
+    assert.equal(datosVista.orden.talleres.length, 2);
+    assert.equal(datosVista.orden.talleres[0].cantidades[0].cantidad, 2);
+
+    const edicion = await llamar(actualizarOrdenProduccion, req({
+        fechaRequerida: manana(),
+        cantidades: [{ idAtributoColor: negro.idAtributo, talla: 'S', cantidad: 5 }],
+        insumos: []
+    }, params));
+    assert.equal(edicion.statusCode, 409);
 });
 
 test('la bitácora de la orden no se edita ni se borra', async () => {

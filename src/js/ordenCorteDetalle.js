@@ -76,7 +76,7 @@ import { crearSelectorRollos } from './selectorRollosCorte.js';
             variante: 'egreso',
             icono: 'fi-rr-scissors',
             badge: `Registrar el corte ${esc(numero)}`,
-            contexto: `Salen ${esc(mts)} m de ${esc(tela)} (${esc(capas)} capas) de los rollos del tendido y nace una orden de confección por referencia. No se puede deshacer.`,
+            contexto: `Salen ${esc(mts)} m de ${esc(tela)} (${esc(capas)} capas) de los rollos del tendido y sus piezas quedan listas para pasar a confección desde el tablero de Procesos. No se puede deshacer.`,
             boton: 'Registrar corte',
             validar: '/admin/insumos/empleado/validar',
             accion: 'registrar'

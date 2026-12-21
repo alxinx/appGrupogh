@@ -34,7 +34,7 @@ aside(
   //- 403. Sin permisos de un bloque, directamente no hay pestañas —se ven las opciones del
   //- otro bloque sueltas, sin el selector— igual que si el menú nunca hubiera tenido tabs.
   - const _folderAdmin = ['/tiendas', '/inventario', '/dosificaciones', '/bankentities', '/provedores', '/clientes', '/personal', '/traslados', '/web', '/configuracion']
-  - const _folderProduccion = ['/confeccionistas', '/procesos', '/insumos']
+  - const _folderProduccion = ['/confeccionistas', '/procesos', '/insumos', '/insumos/banco-piezas']
   - const tieneAdmin = !_cAdmin.length || _folderAdmin.some(f => _cAdmin.includes(f))
   - const tieneProduccion = !_cAdmin.length || _folderProduccion.some(f => _cAdmin.includes(f))
   - const mostrarPestanas = tieneAdmin && tieneProduccion
@@ -252,7 +252,8 @@ aside(
                 if puede('Procesos', 'READ')
                   a(href="/admin/procesos/cortes" class="submenu-item") Lista de cortes
 
-    if ver('/insumos')
+    //- El Banco de piezas tiene su propio permiso: quien solo tiene ése también ve la sección.
+    if ver('/insumos') || ver('/insumos/banco-piezas')
       // Insumos y materias primas (submenu)
       details(class="group")
         summary(class=`menu-item cursor-pointer flex justify-between items-center menu-item ${currentPath === '/insumos' ? 'active' : ''}`)
@@ -275,6 +276,9 @@ aside(
           //- Ver el historial es solo consulta: READ alcanza, no hace falta CREATE.
           if puede('Insumos', 'READ')
             a(href="/admin/insumos/compra/historial" class="submenu-item") Historial de compras
+          //- Piezas cortadas que sobraron al pasar una prenda a confección (helpers/bancoPiezas.js).
+          if puede('Banco de piezas', 'READ')
+            a(href="/admin/insumos/banco-piezas" class="submenu-item") Banco de piezas
 
    //- Mantiene los dos avisos del menú al día por SSE, sin recargar la página. Va en el
    //- menú y no en el layout porque el layout lo comparten el panel de tienda y el sitio

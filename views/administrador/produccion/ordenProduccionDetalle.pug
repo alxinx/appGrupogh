@@ -53,9 +53,10 @@ block contenedor
                                             i(class="fi fi-rr-ban text-xs")
                                             | Cancelar orden
                                     if orden.estado === 'borrador' && puedeAdmin('Procesos', 'EDIT')
-                                        a(href=`/admin/procesos/ordenes/${orden.idOrdenProduccion}/editar` class="btn btn-secondary btn-sm text-xs whitespace-nowrap")
-                                            i(class="fi fi-rr-pencil text-xs")
-                                            | Editar
+                                        if !orden.talleres.length
+                                            a(href=`/admin/procesos/ordenes/${orden.idOrdenProduccion}/editar` class="btn btn-secondary btn-sm text-xs whitespace-nowrap")
+                                                i(class="fi fi-rr-pencil text-xs")
+                                                | Editar
                                         button#btn-confirmar-orden(type="button" class="btn btn-danger btn-sm text-xs whitespace-nowrap" disabled=impedimentos.length > 0 title=impedimentos[0] || false)
                                             i(class="fi fi-rr-check text-xs")
                                             | Confirmar orden
@@ -156,6 +157,16 @@ block contenedor
 
                                 //- ── Columna derecha ───────────────────────────────────────
                                 div(class="flex flex-col gap-4")
+                                    //- Confeccionistas: quién tiene qué parte de la orden y a cuánto la prenda.
+                                    //- App de React frontend/src/apps/asignacionConfeccionistas (asignar por
+                                    //- partes, por color y talla; helpers/asignacionConfeccionistas.js).
+                                    if appAsignacion
+                                        div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col gap-3")
+                                            p(class="text-[11px] font-bold uppercase tracking-wide text-slate-400") Confeccionistas
+                                            div#asignacion-confeccionistas(data-orden=orden.idOrdenProduccion data-puede-editar=String(puedeAdmin('Procesos', 'EDIT')))
+                                            each precarga in appAsignacion.precargas
+                                                link(rel="modulepreload" href=precarga)
+                                            script(type="module" src=appAsignacion.entrada)
                                     if revision
                                         div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 flex flex-col gap-3")
                                             div(class="flex items-center justify-between gap-2")

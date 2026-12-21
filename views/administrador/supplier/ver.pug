@@ -124,6 +124,10 @@ block contenedor
                                             label.label Dirección
                                                 input.field-text(type="text" name="direccionProvedor" value=proveedor.direccionProvedor placeholder="Calle 10 # 20 - 30")
 
+                                        //- Las coordenadas de un taller se ven y se corrigen en la tarjeta "Ubicación del
+                                        //- taller" (columna derecha): si vivieran también acá, guardar el formulario
+                                        //- pisaría lo que se acaba de corregir en el mapa.
+
                                         //- ── Categorías ──────────────────────────────────────────────
                                         div(class="col-span-12 -mx-6 pb-3 border-b border-gray-100 mt-2")
                                             div(class="flex items-center gap-2 px-6")
@@ -156,8 +160,21 @@ block contenedor
                                 //- ── COLUMNA DERECHA: Historial de compras ───────────────────────────
                                 div(class="col-span-12 md:col-span-4 cards cardsWhite p-6 flex flex-col gap-5")
 
+                                    //- ── Ubicación del taller (solo confeccionistas) ─────────────────────
+                                    //- App de React frontend/src/apps/ubicacionProveedor: mapa, confirmar o
+                                    //- corregir. Ordena a los talleres por cercanía al asignar una orden.
+                                    if ubicacionTaller && appUbicacion
+                                        div(class="flex items-center gap-2 -mx-6 px-6 pb-4 border-b border-gray-100")
+                                            i(class="fi fi-rr-marker text-purple-400")
+                                            h2(class="font-bold text-slate-700 text-sm") Ubicación del taller
+                                        div#ubicacion-taller(data-taller=JSON.stringify(ubicacionTaller) data-clave-mapa=claveMapa
+                                            data-geocodificacion=String(geocodificacion) data-puede-editar=String(puedeAdmin('Provedores', 'EDIT')))
+                                        each precarga in appUbicacion.precargas
+                                            link(rel="modulepreload" href=precarga)
+                                        script(type="module" src=appUbicacion.entrada)
+
                                     //- Cabecera del panel
-                                    div(class="flex items-center gap-2 -mx-6 px-6 pb-4 border-b border-gray-100")
+                                    div(class=`flex items-center gap-2 -mx-6 px-6 pb-4 border-b border-gray-100 ${ubicacionTaller && appUbicacion ? 'pt-4 border-t' : ''}`)
                                         i(class="fi fi-rr-file-invoice-dollar text-purple-400")
                                         h2(class="font-bold text-slate-700 text-sm") Historial de compras
 
@@ -316,6 +333,8 @@ block contenedor
                             });
                             const data = await resp.json();
                             if (data.success) {
+                                // Cambió la dirección de un taller: la tarjeta "Ubicación del taller" se pone al día.
+                                if (data.ubicacionTaller) document.dispatchEvent(new CustomEvent('ubicacion-taller', { detail: data.ubicacionTaller }));
                                 // Lo guardado pasa a ser el punto de comparación de la próxima confirmación.
                                 const cuentas = this.querySelector('[data-cuentas-json]');
                                 if (cuentas) cuentas.defaultValue = cuentas.value;

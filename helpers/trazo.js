@@ -77,6 +77,12 @@ const puntos = (e) => {
     return xs.map((x, i) => ({ x, y: ys[i] }));
 };
 
+// La cabecera de una POLYLINE (los pares antes de su primer VERTEX) trae su propio 10/20.
+const cabeceraConPunto = (e) => {
+    const primerVertice = e.pares.findIndex(([c, v], i) => i > 0 && c === '0' && v.trim() === 'VERTEX');
+    return e.pares.slice(1, primerVertice < 0 ? undefined : primerVertice).some(([c]) => c === '10');
+};
+
 // Punto dentro del contorno real, no del rectángulo que lo encierra.
 const dentro = (pt, vs) => {
     let adentro = false;
@@ -108,9 +114,11 @@ const tallaDeTrazo = (texto) => {
 export function leerTrazo(texto) {
     const { cabecera, entidades } = entidadesDe(paresDe(texto));
     const polis = entidades.filter(e => CONTORNOS.has(e.tipo)).map(e => {
-        // El primer 10/20 de una POLYLINE es 0,0 (sus vértices vienen después); una
-        // LWPOLYLINE trae los vértices directo.
-        const vertices = e.tipo === 'POLYLINE' ? puntos(e).slice(1) : puntos(e);
+        // Una POLYLINE puede traer en su cabecera un 10/20 (el 0,0 de su elevación) antes de
+        // sus VERTEX: ese no es un vértice. Optitex no lo escribe (su cabecera es capa + 66 +
+        // 70), así que solo se descarta si de verdad está: descartar siempre el primero perdía
+        // el primer vértice de cada pieza (2026-12-19). Una LWPOLYLINE trae los vértices directo.
+        const vertices = e.tipo === 'POLYLINE' && cabeceraConPunto(e) ? puntos(e).slice(1) : puntos(e);
         const xs = vertices.map(q => q.x), ys = vertices.map(q => q.y);
         const area = Math.abs(vertices.reduce((acc, a, i) => { const b = vertices[(i + 1) % vertices.length]; return acc + a.x * b.y - b.x * a.y; }, 0)) / 2;
         return {

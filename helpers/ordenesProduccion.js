@@ -43,12 +43,14 @@ const codigoTalla = (texto) => {
 };
 
 export const etiquetaTalla = (codigo) => ETIQUETA_TALLA.get(codigo) ?? codigo;
+/** Posición de una talla en el catálogo, para ordenar; una desconocida va al final. */
+export const ordenTalla = (codigo) => ORDEN_TALLA.get(codigo) ?? 999;
 
 /** Tallas de una ficha a partir de FICHAS_CONFECCION_DXF.talla: [{ codigo, etiqueta }]. */
 export const tallasDeFicha = (tallasDxf) => {
     const lista = Array.isArray(tallasDxf) && tallasDxf.length ? tallasDxf : ['Talla Única'];
     const codigos = [...new Set(lista.map(codigoTalla))];
-    codigos.sort((a, b) => (ORDEN_TALLA.get(a) ?? 999) - (ORDEN_TALLA.get(b) ?? 999));
+    codigos.sort((a, b) => ordenTalla(a) - ordenTalla(b));
     return codigos.map(codigo => ({ codigo, etiqueta: etiquetaTalla(codigo) }));
 };
 

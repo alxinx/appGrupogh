@@ -6,6 +6,7 @@ import {
 } from './proveedores.js';
 import { money } from './formatMoney.js';
 import { fmtFechaCorta } from './plantillaCorreo.js';
+import { coordenadasParaProveedor } from './geolocalizacion.js';
 
 // Lista de talleres de confección (admin/confeccionistas). Un confeccionista NO es una tabla
 // propia: es un PROVEDORES con la categoría 'Confeccionista'. Acá se junta lo que dice de él
@@ -108,7 +109,8 @@ export async function listarConfeccionistas() {
             where: { nombre: CATEGORIA_CONFECCIONISTA }, through: { attributes: [] }
         }],
         attributes: ['idProveedor', 'razonSocial', 'tipoDocumento', 'taxIdSupplier', 'nombreContacto',
-            'telefonoContacto', 'telefonoProvedor', 'emailProvedor', 'direccionProvedor', 'ciudad', 'departamento', 'estado', 'createdAt'],
+            'telefonoContacto', 'telefonoProvedor', 'emailProvedor', 'direccionProvedor', 'ciudad', 'departamento',
+            'latitud', 'longitud', 'estado', 'createdAt'],
         order: [['razonSocial', 'ASC']]
     });
     if (!talleres.length) return [];
@@ -153,7 +155,7 @@ export async function listarConfeccionistas() {
     const etapasPor = agrupar(etapas);
     const tarifaPor = new Map(tarifas.map(t => [t.idProveedor, t]));
     const unidadesPor = new Map(unidades.map(u => [u.idProveedor, Number(u.unidades) || 0]));
-    const { mapaMunicipios, mapaDepartamentos } = ubicaciones;
+    const { mapaMunicipios, mapaDepartamentos, mapaCentrosMunicipales } = ubicaciones;
 
     return talleres.map(t => {
         const filasEtapa = etapasPor.get(t.idProveedor) || [];
@@ -165,7 +167,9 @@ export async function listarConfeccionistas() {
         const fotosTaller = fotosPor.get(t.idProveedor) || [];
         const pago = estadoPago(cuentasPor.get(t.idProveedor) || []);
         const telefono = t.telefonoContacto || t.telefonoProvedor;
-        const ciudad = mapaMunicipios.get(t.ciudad) || null;
+        const idCiudad = String(t.ciudad ?? '').trim();
+        const ciudad = mapaMunicipios.get(idCiudad) || null;
+        const coordenadas = coordenadasParaProveedor(t, mapaCentrosMunicipales.get(idCiudad));
 
         return {
             idProveedor: t.idProveedor,
@@ -181,6 +185,9 @@ export async function listarConfeccionistas() {
             idCiudad: t.ciudad || '',
             departamento: mapaDepartamentos.get(t.departamento) || null,
             direccion: t.direccionProvedor,
+            latitud: coordenadas.latitud,
+            longitud: coordenadas.longitud,
+            coordenadasAproximadas: coordenadas.aproximada,
             activo: !!t.estado,
             // Las fotos se piden por idDocumento a una ruta que firma en el momento
             // (GET /admin/confeccionistas/fotos/:id): un enlace firmado acá vencería a los

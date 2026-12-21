@@ -8,7 +8,7 @@ block contenedor
     - var claseEstado = { borrador: 'table-badge-pending', cortada: 'table-badge-active', cancelada: 'table-badge-low' }
     - var claseOrden = { borrador: 'table-badge-pending', en_curso: 'table-badge-active', cerrada: 'table-badge-active', cancelada: 'table-badge-low' }
     - var num = function (v, d) { return Number(v).toLocaleString('es-CO', { maximumFractionDigits: d === undefined ? 2 : d }); }
-    - var pesos = function (v) { return v === null || v === undefined ? '—' : `$${Number(v).toLocaleString('es-CO', { maximumFractionDigits: 0 })}`; }
+    - var pesos = function (v, d) { return v === null || v === undefined ? '—' : `$${Number(v).toLocaleString('es-CO', { maximumFractionDigits: d === undefined ? 0 : d })}`; }
     - var fechaLarga = function (f) { return new Date(`${f}T12:00:00-05:00`).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'America/Bogota' }); }
     - var fechaHora = function (f) { return new Date(f).toLocaleString('es-CO', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'America/Bogota' }); }
     - var etiquetaAccion = { creada: 'Creada', cortada: 'Corte registrado', cancelada: 'Cancelada', rollos_asignados: 'Rollos asignados', piezas_registradas: 'Piezas del rollo' }
@@ -206,22 +206,27 @@ block contenedor
                                                     p(class="text-sm font-semibold text-rose-600") No da prendas completas: sus piezas quedan pendientes.
                                                 details(class="group border-t border-slate-100 pt-2")
                                                     summary(class="cursor-pointer select-none text-xs font-bold text-slate-600") Piezas
-                                                    table(class="mt-2 w-full text-xs")
-                                                        thead
-                                                            tr(class="border-b border-slate-200 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-600")
-                                                                th(class="py-1.5 pr-3") Pieza
-                                                                th(class="py-1.5 pr-3") Talla
-                                                                th(class="py-1.5 pr-3 text-right") Por capa
-                                                                th(class="py-1.5 pr-3 text-right") Por prenda
-                                                                th(class="py-1.5 text-right") En el corte
-                                                        tbody
-                                                            each p in r.piezas
-                                                                tr(class="border-b border-slate-100 last:border-0")
-                                                                    td(class="py-1.5 pr-3 font-semibold text-slate-700")= p.nombre
-                                                                    td(class="py-1.5 pr-3")= p.talla
-                                                                    td(class="py-1.5 pr-3 text-right")= p.porCapa
-                                                                    td(class="py-1.5 pr-3 text-right")= p.porPrenda
-                                                                    td(class="py-1.5 text-right font-semibold")= p.total
+                                                    div(class="mt-2 overflow-x-auto")
+                                                        table(class="w-full min-w-[34rem] text-xs")
+                                                            thead
+                                                                tr(class="border-b border-slate-200 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-600")
+                                                                    th(class="py-1.5 pr-3") Pieza
+                                                                    th(class="py-1.5 pr-3") Talla
+                                                                    th(class="py-1.5 pr-3 text-right") Por capa
+                                                                    th(class="py-1.5 pr-3 text-right") Por prenda
+                                                                    th(class="py-1.5 text-right") En el corte
+                                                                    if r.costoTela !== null
+                                                                        th(class="py-1.5 pl-3 text-right whitespace-nowrap" title="Costo de la tela asignado proporcionalmente al área de cada pieza del patrón.") Costo tela/pieza
+                                                            tbody
+                                                                each p in r.piezas
+                                                                    tr(class="border-b border-slate-100 last:border-0")
+                                                                        td(class="py-1.5 pr-3 font-semibold text-slate-700")= p.nombre
+                                                                        td(class="py-1.5 pr-3")= p.talla
+                                                                        td(class="py-1.5 pr-3 text-right")= p.porCapa
+                                                                        td(class="py-1.5 pr-3 text-right")= p.porPrenda
+                                                                        td(class="py-1.5 text-right font-semibold")= p.total
+                                                                        if r.costoTela !== null
+                                                                            td(class="py-1.5 pl-3 text-right font-semibold text-slate-800 whitespace-nowrap")= p.costoTelaPorPieza !== null ? pesos(p.costoTelaPorPieza, 2) : '—'
                                                 if r.sueltas.length
                                                     p(class="text-xs text-amber-700")
                                                         i(class="fi fi-rr-puzzle-alt mr-1")
@@ -280,7 +285,7 @@ block contenedor
                                                             span(class="table-badge-dot")
                                                             = etiquetaEstadoOrden[o.estado]
                                         else
-                                            p(class="text-sm text-slate-400")= corte.estado === 'borrador' ? 'Nacen al registrar el corte, una por referencia, con lo que de verdad se cortó.' : 'Este corte no dio órdenes de confección.'
+                                            p(class="text-sm text-slate-400")= corte.estado === 'borrador' ? 'Registrado el corte, sus prendas pasan a confección desde el tablero de Procesos: ahí nace la orden con las prendas completas de todas sus telas.' : 'Todavía no pasa a confección: se hace desde el tablero de Procesos, con "Pasar a proceso de confección".'
 
                                     //- ── Bitácora ──────────────────────────────────────────
                                     div(class="bg-white rounded-2xl shadow-sm border border-slate-100 p-5")

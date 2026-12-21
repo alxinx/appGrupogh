@@ -1,3 +1,4 @@
+import { QueryTypes } from 'sequelize';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'fs';
@@ -8,7 +9,7 @@ import db from '../config/bd.js';
 import {
     Material, Atributos, Familia, FichaConfeccion, FichaConfeccionDxf, FichaConfeccionDxfPieza, FichaConfeccionMolde,
     FichaConfeccionInsumo, FichaConfeccionVideo, InsumoRollo, InsumoCapa, OrdenCorte, OrdenCorteRollo, OrdenCorteEstado, OrdenProduccion, OrdenProduccionCantidad,
-    InsumoRolloEstado, InsumoMovimiento
+    InsumoRolloEstado, InsumoMovimiento, FichaConfeccionEstado
 } from '../models/index.js';
 import { registrarEntrada } from '../helpers/inventarioInsumos.js';
 import { crearRollos, crearRollosSinMedir, tenderRollos, metrajesDesdeMetros, devolverRollosEnBodega } from '../helpers/rollosTela.js';
@@ -20,6 +21,11 @@ import {
 import { analizarTrazo, validarCorte, crearOrdenCorte, registrarCorte, cantidadesDeCorte, repartirPorPeso, promoverFichaSiCompleta, asignarRollosCorte, separarRollosParaCorte, soltarRollosDeCorte, cancelarCorte, rollosParaCorte } from '../helpers/ordenesCorte.js';
 import { leerCorreccionAncho, corregirAnchoRollo, leerLargosRollos, pasarACortarSeparados, capasQueCaben, leerAsignacionRollo, asignarRolloListo, mensajeAsignado, leerPiezasRollo, registrarPiezasRollo, clavePieza, leerCorreccionLargo, corregirLargoRollo, mensajeLargoCorregido, quitarRolloDeCorte, moverRolloDeCorte, leerMoverRollo, mensajeQuitado, mensajeMovido } from '../helpers/rollosCorte.js';
 import { pdfOrdenCorte } from '../helpers/ordenCortePdf.js';
+import { detalleCorte } from '../helpers/detalleCorte.js';
+import { confirmarTelasFicha, completasPorTelas, telasDeReceta } from '../helpers/fichasDeCorte.js';
+import { armarPase, recetaPorPieza, pasarAConfeccion, vistaPreviaPase } from '../helpers/bancoPiezas.js';
+import { migrarBancoPiezas } from '../seed/migracionBancoPiezas.js';
+import { migrarTelasFicha } from '../seed/migracionTelasFicha.js';
 import { tableroCorte } from '../helpers/tableroCorte.js';
 import { PassThrough } from 'stream';
 import { migrarRollosTela } from '../seed/migracionRollosTela.js';
@@ -169,6 +175,8 @@ before(async () => {
     await migrarCorteSinTela();
     await migrarRolloSeparado();
     await migrarPiezasRollo();
+    await migrarTelasFicha();
+    await migrarBancoPiezas();
     usuario = await crearEmpleadoConUsuario({ conEmpleado: false });
     tela = await Material.create({ codigoMaterial: '1', nombre: 'Mallatex', tipo: 'materia_prima', unidadCompra: 'rollo', unidadConsumo: 'cm' });
     [negro, blanco] = await Promise.all([
@@ -255,10 +263,13 @@ test('crear el corte: fichas base para lo que no tenía, nada movido todavía', 
 
     const nuevas = await FichaConfeccion.findAll({ where: { idFicha: fichasNuevas }, include: [{ model: FichaConfeccionDxf, as: 'dxf', include: [{ model: FichaConfeccionDxfPieza, as: 'piezas' }] }] });
     const porEstilo = Object.fromEntries(nuevas.map(f => [f.dxf.estiloNombre, f]));
-    // SEUL quedó pendiente; AGATA se creó completa, con su familia y la manga espejo unida.
+    // SEUL quedó pendiente; AGATA se creó completa, con su familia y la manga espejo unida,
+    // pero las dos solo conocen la tela de este trazo: quedan con sus telas sin confirmar y,
+    // por eso, pendientes (2026-12-19).
     assert.equal(porEstilo[SEUL].estado, 'pendiente');
     assert.equal(porEstilo[SEUL].dxf.objectKey, null);
-    assert.equal(porEstilo[AGATA].estado, 'activa');
+    assert.equal(porEstilo[AGATA].estado, 'pendiente');
+    assert.equal(porEstilo[AGATA].telasConfirmadas, false);
     assert.equal(porEstilo[AGATA].referencia, 'BODY AGATA');
     assert.equal(Number(porEstilo[AGATA].precioConfeccion), 3500);
     // Lo mismo que guarda el asistente: insumos por prenda, videos y textos.
@@ -280,22 +291,31 @@ test('el portal del operador ve el corte por cortar en "Órdenes de corte", sin 
     assert.ok(!JSON.stringify(corte).includes(idCorte));
 });
 
-test('registrar el corte: la tela sale de cada rollo y nacen las órdenes de confección', async () => {
+test('registrar el corte: la tela sale de cada rollo; la orden de confección nace al pasar a confección', async () => {
     const corteAntes = await OrdenCorte.findByPk(idCorte);
     const largo = dec(corteAntes.largoCm);
-    const { ordenes } = await db.transaction(t => registrarCorte({ idOrdenCorte: idCorte, actor: ACTOR, idUsuario: usuario.idUsuario, transaction: t }));
+    await db.transaction(t => registrarCorte({ idOrdenCorte: idCorte, actor: ACTOR, idUsuario: usuario.idUsuario, transaction: t }));
 
     const negroDespues = await InsumoRollo.findByPk(rolloNegro.idRollo);
     assert.equal(dec(negroDespues.metrajeActualCm).toString(), dec(2000).minus(largo.times(2)).toString());
     const capaNegro = await InsumoCapa.findByPk(rolloNegro.idCapa);
     assert.equal(dec(capaNegro.cantidadConsumida).toString(), largo.times(2).toString());
 
-    // ROMA: 3 por capa × (2 negras, 1 blanca). AGATA: 1 por capa. SEUL no da prendas.
-    assert.deepEqual(ordenes.map(o => o.referencia).sort(), ['BODY AGATA', 'BODY ROMA MALLATEX']);
-    const roma = await OrdenProduccion.findOne({ where: { idOrdenCorte: idCorte, idFicha: fichaRoma.idFicha } });
+    // Registrar ya no crea órdenes (2026-12-20): nacen con "Pasar a proceso de confección".
+    assert.equal(await OrdenProduccion.count({ where: { idOrdenCorte: idCorte } }), 0);
+    // ROMA: 3 por capa × (2 negras, 1 blanca). Sin sobrantes: el trazo trae prendas completas.
+    const vista = await vistaPreviaPase(fichaRoma.idFicha);
+    assert.equal(vista.motivo, null);
+    assert.equal(vista.prendas, 9);
+    const pase = await db.transaction(t => pasarAConfeccion({ idFicha: fichaRoma.idFicha, actor: ACTOR, idUsuario: usuario.idUsuario, transaction: t }));
+    assert.equal(pase.prendas, 9);
+    assert.equal(pase.alBanco, 0);
+    const roma = await OrdenProduccion.findByPk(pase.orden.idOrdenProduccion);
     const cant = await OrdenProduccionCantidad.findAll({ where: { idOrdenProduccion: roma.idOrdenProduccion }, raw: true });
     assert.deepEqual(Object.fromEntries(cant.map(c => [c.idAtributoColor, c.cantidad])), { [negro.idAtributo]: 6, [blanco.idAtributo]: 3 });
     assert.equal(roma.estado, 'borrador');
+    // Lo que ya pasó no pasa otra vez.
+    await assert.rejects(() => db.transaction(t => pasarAConfeccion({ idFicha: fichaRoma.idFicha, actor: ACTOR, idUsuario: usuario.idUsuario, transaction: t })), /No hay piezas/);
 
     // El costo del corte se reparte sin perder nada: 2 capas a $50 + 1 a $40 por cm.
     const corte = await OrdenCorte.findByPk(idCorte, { include: ['referencias'] });
@@ -303,6 +323,13 @@ test('registrar el corte: la tela sale de cada rollo y nacen las órdenes de con
     assert.equal(dec(corte.costoTela).toString(), largo.times(2).times(50).plus(largo.times(40)).toDecimalPlaces(2).toString());
     const suma = corte.referencias.reduce((s, r) => s.plus(dec(r.costoTela)), dec(0));
     assert.equal(suma.toString(), dec(corte.costoTela).toString());
+    const detalle = await detalleCorte(idCorte);
+    for (const referencia of detalle.referencias.filter(r => r.costoTela !== null)) {
+        const costoDistribuido = referencia.piezas.reduce(
+            (s, p) => s.plus(dec(p.costoTelaPorPieza).times(p.total)), dec(0)
+        );
+        assert.ok(costoDistribuido.minus(dec(referencia.costoTela)).abs().lte(1), `el costo de las piezas de ${referencia.estilo} debe cuadrar con su parte de la tela`);
+    }
     assert.equal(await OrdenCorteEstado.count({ where: { idOrdenCorte: idCorte, accion: 'cortada' } }), 1);
 });
 
@@ -310,14 +337,18 @@ test('un corte registrado no se registra otra vez', async () => {
     await assert.rejects(() => db.transaction(t => registrarCorte({ idOrdenCorte: idCorte, actor: ACTOR, idUsuario: usuario.idUsuario, transaction: t })), /ya se registró/);
 });
 
-test('la ficha base pendiente pasa a activa cuando tiene molde y familia', async () => {
-    const pendiente = await FichaConfeccion.findOne({ where: { estado: 'pendiente' }, include: ['dxf'] });
+test('la ficha base pendiente pasa a activa con molde, familia y sus telas confirmadas', async () => {
+    const pendiente = await FichaConfeccion.findOne({ where: { estado: 'pendiente' }, include: [{ model: FichaConfeccionDxf, as: 'dxf', where: { estiloNombre: SEUL } }] });
     assert.equal(await db.transaction(t => promoverFichaSiCompleta(pendiente.idFicha, usuario.idUsuario, t)), false);
     const familia = await Familia.create({ nombreFamilia: 'BODY SEUL' });
     await FichaConfeccionDxf.update({ idFamiliaAsociada: familia.idFamilia }, { where: { idArchivoDxf: pendiente.idDxf } });
     await FichaConfeccion.update({ idMolde: moldeAgata.idMolde }, { where: { idFicha: pendiente.idFicha } });
-    assert.equal(await db.transaction(t => promoverFichaSiCompleta(pendiente.idFicha, usuario.idUsuario, t)), true);
+    // Con molde y familia todavía le falta confirmar sus telas.
+    assert.equal(await db.transaction(t => promoverFichaSiCompleta(pendiente.idFicha, usuario.idUsuario, t)), false);
+    // Confirmarlas la deja activa.
+    assert.equal(await db.transaction(t => confirmarTelasFicha({ idFicha: pendiente.idFicha, actor: ACTOR, idUsuario: usuario.idUsuario, transaction: t })), true);
     assert.equal((await FichaConfeccion.findByPk(pendiente.idFicha)).estado, 'activa');
+    await assert.rejects(() => db.transaction(t => confirmarTelasFicha({ idFicha: pendiente.idFicha, actor: ACTOR, idUsuario: usuario.idUsuario, transaction: t })), /ya estaban confirmadas/);
 });
 
 test('dos registros del mismo corte a la vez: uno solo mueve la tela', async () => {
@@ -946,4 +977,108 @@ test('el cortador anota las piezas que salieron de un rollo y por qué faltaron 
 
     await db.transaction(t => cancelarCorte({ idOrdenCorte: orden.idOrdenCorte, motivo: 'prueba', actor: ACTOR, transaction: t }));
     await assert.rejects(() => registrar(todas()), /se canceló/);
+});
+
+// Optitex escribe la POLYLINE sin punto en su cabecera: el primer VERTEX es un vértice real y
+// no se descarta (antes se perdía el primer vértice de cada pieza, 2026-12-19).
+test('el primer vértice de una POLYLINE de Optitex cuenta', async () => {
+    const { leerTrazo } = await import('../helpers/trazo.js');
+    const pieza = (cabecera) => ['0', 'SECTION', '2', 'ENTITIES', '0', 'POLYLINE', '8', '1', ...cabecera, '66', '1', '70', '1',
+        ...[[0, 0], [10, 0], [10, 10], [0, 10]].flatMap(([x, y]) => ['0', 'VERTEX', '8', '1', '10', String(x), '20', String(y)]),
+        '0', 'SEQEND', '0', 'TEXT', '8', '1', '10', '5', '20', '5', '40', '1', '1', 'Style Name: REF X', '0', 'TEXT', '8', '1', '10', '5', '20', '4', '40', '1', '1', 'Piece Name: FRENTE', '0', 'ENDSEC', '0', 'EOF'].join('\n');
+    assert.equal(leerTrazo(pieza([])).areaPiezasCm2, 100);
+    // Con el 0,0 de la cabecera, ese sí se descarta.
+    assert.equal(leerTrazo(pieza(['10', '0', '20', '0', '30', '0'])).areaPiezasCm2, 100);
+});
+
+
+// ── Prendas de varias telas (decidido con el dueño el 2026-12-19) ────────────────────────
+
+test('prendas completas = la menor cuenta entre las telas; con una tela, todos los juegos', () => {
+    assert.deepEqual(telasDeReceta([{ codigoMaterial: '2' }, { codigoMaterial: '1-1' }, { codigoMaterial: null }, { codigoMaterial: '2' }]), ['1.1', '2']);
+    const juegos = new Map([
+        ['1.1', new Map([['7|M', 120], ['7|S', 40], ['8|M', 30]])],
+        ['2.1', new Map([['7|M', 290], ['7|S', 10]])]
+    ]);
+    // Color 8 solo se cortó en una tela: no da prendas todavía.
+    assert.deepEqual([...completasPorTelas(juegos, ['1.1', '2.1'])], [['7|M', 120], ['7|S', 10]]);
+    assert.deepEqual([...completasPorTelas(juegos, ['1.1'])], [['7|M', 410], ['7|S', 50], ['8|M', 30]]);
+});
+
+test('una prenda de dos telas: el segundo corte le suma su tela a la ficha; pasa lo completo y el resto queda en el banco', async () => {
+    const tela2 = await Material.create({ codigoMaterial: '2', nombre: 'Polilicra', tipo: 'materia_prima', unidadCompra: 'rollo', unidadConsumo: 'cm' });
+    const rolloTela2 = await db.transaction(async (transaction) => {
+        const capa = await registrarEntrada({ idMaterial: tela2.idMaterial, idAtributoColor: negro.idAtributo, cantidad: dec(2000), costoUnitario: 30, actor: ACTOR, transaction });
+        const [r] = await crearRollos({ capa, metrajesCm: metrajesDesdeMetros(['20']), actor: ACTOR, transaction });
+        await tenderRollos({ idMaterial: tela2.idMaterial, idsRollo: [r.idRollo], actor: ACTOR, transaction, ahora: new Date(Date.now() - 72 * HORA) });
+        return r;
+    });
+    const fichaAgata = await FichaConfeccion.findOne({ include: [{ model: FichaConfeccionDxf, as: 'dxf', where: { estiloNombre: AGATA } }] });
+
+    // El mismo trazo en la otra tela: AGATA no tiene piezas de Polilicra, se le suman.
+    const trazo2 = Buffer.from(TRAZO.toString('utf8').replace(/Material:\s*1\b/g, 'Material: 2'), 'utf8');
+    const a = await analizarTrazo(trazo2);
+    assert.equal(a.tela.idMaterial, tela2.idMaterial);
+    const { datos, error } = await validarCorte(respuestas({
+        referencias: { [SEUL]: { modo: 'despues', faltanPiezas: true, piezasSueltas: 'excluir' } },
+        rollos: [{ idRollo: rolloTela2.idRollo, capas: 1 }]
+    }), a, usuario.idUsuario);
+    assert.equal(error, undefined);
+    const { orden } = await crearOrdenCorte({ buffer: trazo2, nombreArchivo: 'tanda 2.dxf', analisis: a, datos, idUsuario: usuario.idUsuario, actor: ACTOR, subir: sinSubir });
+    const piezasAgata = await FichaConfeccionDxfPieza.findAll({ where: { idArchivoDxf: fichaAgata.idDxf }, raw: true });
+    assert.deepEqual([...new Set(piezasAgata.map(p => p.codigoMaterial))].sort(), ['1', '2']);
+
+    await db.transaction(t => registrarCorte({ idOrdenCorte: orden.idOrdenCorte, actor: ACTOR, idUsuario: usuario.idUsuario, transaction: t }));
+
+    // Sin confirmar sus telas no pasa a confección.
+    assert.match((await vistaPreviaPase(fichaAgata.idFicha)).motivo, /Confirma primero las telas/);
+    await db.transaction(t => confirmarTelasFicha({ idFicha: fichaAgata.idFicha, actor: ACTOR, idUsuario: usuario.idUsuario, transaction: t }));
+    assert.equal(await FichaConfeccionEstado.count({ where: { idFicha: fichaAgata.idFicha, accion: ['tela_sumada', 'telas_confirmadas'] } }), 2);
+
+    // 1 prenda por capa. Mallatex se cortó en 3 capas negras (dos cortes) y 1 blanca; Polilicra
+    // en 1 negra. Completas: 1 negra (la menor); el resto de Mallatex va al banco.
+    const pase = await db.transaction(t => pasarAConfeccion({ idFicha: fichaAgata.idFicha, actor: ACTOR, idUsuario: usuario.idUsuario, transaction: t }));
+    const cant = await OrdenProduccionCantidad.findAll({ where: { idOrdenProduccion: pase.orden.idOrdenProduccion }, raw: true });
+    assert.deepEqual(cant.map(c => [c.idAtributoColor, c.cantidad]), [[negro.idAtributo, 1]]);
+    assert.ok(pase.alBanco > 0);
+    const [banco] = await db.query('SELECT COUNT(DISTINCT idAtributoColor) colores, SUM(cantidad) piezas FROM BANCO_PIEZAS WHERE idFicha = :f', { replacements: { f: fichaAgata.idFicha }, type: QueryTypes.SELECT });
+    assert.equal(Number(banco.colores), 2);
+    assert.equal(Number(banco.piezas), pase.alBanco);
+    // Lo del banco se suma solo la próxima vez: hoy no alcanza para otra prenda (falta Polilicra).
+    const otra = await vistaPreviaPase(fichaAgata.idFicha);
+    assert.equal(otra.desdeBanco, true);
+    assert.equal(otra.prendas, 0);
+    // El libro del banco no se edita.
+    await assert.rejects(() => db.query('UPDATE BANCO_PIEZAS_MOVIMIENTOS SET cantidad = 1'), /append-only/);
+
+    // Con las telas confirmadas, un trazo de una tela que la ficha no lleva no le corresponde.
+    const tela3 = await Material.create({ codigoMaterial: '3', nombre: 'Seda', tipo: 'materia_prima', unidadCompra: 'rollo', unidadConsumo: 'cm' });
+    const trazo3 = Buffer.from(TRAZO.toString('utf8').replace(/Material:\s*1\b/g, 'Material: 3'), 'utf8');
+    const a3 = await analizarTrazo(trazo3);
+    assert.equal(a3.tela.idMaterial, tela3.idMaterial);
+    const r3 = await validarCorte(respuestas({ sinTela: true, rollos: [], referencias: { [SEUL]: { modo: 'despues', faltanPiezas: true, piezasSueltas: 'excluir' } } }), a3, usuario.idUsuario);
+    assert.match(r3.error, /no lleva Seda/);
+});
+
+
+test('armar el paso: la prenda se arma con la pieza que menos alcanza y lo del rollo más viejo va primero', () => {
+    // Una blusa lleva dos piezas de Polilicra (A y B) y una de Mayatex (C).
+    const receta = recetaPorPieza([
+        { nombrePieza: 'A', talla: 'U', porPrenda: 1, codigoMaterial: '2.1' },
+        { nombrePieza: 'B', talla: 'U', porPrenda: 1, codigoMaterial: '2.1' },
+        { nombrePieza: 'C', talla: 'U', porPrenda: 1, codigoMaterial: '1.1' }
+    ]);
+    const f = (nombre, tela, cantidad, edad, idRollo) => ({ origen: 'corte', idRollo, idOrdenCorte: 'x', idMaterial: tela, tela, idColor: 7, nombre, talla: 'U', cantidad, edad });
+    // 1.000 piezas de Polilicra (500 A en dos rollos + 500 B) y 250 de Mayatex → 250 blusas.
+    const r = armarPase(receta, [f('A', '2.1', 300, 2, 'nuevo'), f('A', '2.1', 200, 1, 'viejo'), f('B', '2.1', 500, 1, 'viejo'), f('C', '1.1', 250, 1, 'm')]);
+    assert.deepEqual(r.cantidades, [{ idColor: 7, talla: 'U', cantidad: 250 }]);
+    // Las A del rollo viejo se usan enteras; sobran 250 A del nuevo y 250 B.
+    assert.deepEqual(r.sobrantes.map(x => [x.nombre, x.idRollo, x.cantidad]), [['A', 'nuevo', 250], ['B', 'viejo', 250]]);
+    // El espejo (@A) cuenta como la misma pieza.
+    assert.deepEqual(recetaPorPieza([{ nombrePieza: 'MANGA', talla: 'U', porPrenda: 1 }, { nombrePieza: '@MANGA', talla: 'U', porPrenda: 1 }]),
+        [{ nombre: 'MANGA', talla: 'U', tela: null, porPrenda: 2 }]);
+    // Sin Mayatex no hay blusa: se dice qué falta.
+    const sin = armarPase(receta, [f('A', '2.1', 10, 1, 'v'), f('B', '2.1', 10, 1, 'v')]);
+    assert.deepEqual(sin.cantidades, []);
+    assert.deepEqual(sin.faltan.map(x => x.nombre), ['C']);
 });

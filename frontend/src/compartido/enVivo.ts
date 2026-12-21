@@ -39,3 +39,33 @@ export function useEnVivo(url: string, evento: string, alCambiar: () => void, al
 
     return estado;
 }
+
+// ── Una app montada dentro del panel (Pug) ──────────────────────────────────────────────
+// Usa la conexión en vivo que el panel ya abrió (`window.adminSSE`, src/js/sseCompartido.js:
+// una sola por navegador, compartida entre pestañas) en vez de abrir otra: cada EventSource
+// ocupa para siempre una de las 6 conexiones que Chrome permite por dominio en HTTP/1.1. El
+// menú del panel (adminAlertas.js, un script clásico) la instala antes de que corra la app.
+// Varios avisos seguidos (un despiece de 10 rollos) se juntan en una sola recarga.
+type CanalPanel = { on(evento: string, handler: () => void): void; connect(): void };
+
+const ESPERA_AVISOS_MS = 400;
+
+export function usePanelEnVivo(evento: string, alCambiar: () => void): void {
+    const llamada = useRef(alCambiar);
+    llamada.current = alCambiar;
+
+    useEffect(() => {
+        const canal = (window as unknown as { adminSSE?: CanalPanel }).adminSSE;
+        if (!canal) return;
+        // El canal compartido no tiene "off": al desmontar se apaga con esta bandera.
+        let vivo = true;
+        let espera: ReturnType<typeof setTimeout> | undefined;
+        canal.on(evento, () => {
+            if (!vivo) return;
+            clearTimeout(espera);
+            espera = setTimeout(() => llamada.current(), ESPERA_AVISOS_MS);
+        });
+        canal.connect();
+        return () => { vivo = false; clearTimeout(espera); };
+    }, [evento]);
+}

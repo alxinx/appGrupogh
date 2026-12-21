@@ -73,6 +73,8 @@ import OrdenProduccionCantidad from './OrdenProduccionCantidad.js'
 import OrdenProduccionInsumo from './OrdenProduccionInsumo.js'
 import OrdenProduccionInsumoColor from './OrdenProduccionInsumoColor.js'
 import OrdenProduccionEstado from './OrdenProduccionEstado.js'
+import OrdenProduccionTaller from './OrdenProduccionTaller.js'
+import OrdenProduccionTallerCantidad from './OrdenProduccionTallerCantidad.js'
 import InsumoRollo from './InsumoRollo.js'
 import MesaCorte from './MesaCorte.js'
 import InsumoRolloEstado from './InsumoRolloEstado.js'
@@ -505,6 +507,15 @@ OrdenProduccion.hasMany(OrdenProduccionEstado, { foreignKey: 'idOrdenProduccion'
 OrdenProduccionEstado.belongsTo(OrdenProduccion, { foreignKey: 'idOrdenProduccion', as: 'ordenProduccion' });
 OrdenProduccionEstado.belongsTo(Usuarios, { foreignKey: 'idUsuario', as: 'usuario' });
 
+// Confeccionistas asignados a una orden y reparto manual por color/talla.
+OrdenProduccion.hasMany(OrdenProduccionTaller, { foreignKey: 'idOrdenProduccion', as: 'talleres', onDelete: 'CASCADE' });
+OrdenProduccionTaller.belongsTo(OrdenProduccion, { foreignKey: 'idOrdenProduccion', as: 'ordenProduccion' });
+Provedores.hasMany(OrdenProduccionTaller, { foreignKey: 'idProveedor', as: 'ordenesProduccionAsignadas' });
+OrdenProduccionTaller.belongsTo(Provedores, { foreignKey: 'idProveedor', as: 'proveedor' });
+OrdenProduccionTaller.hasMany(OrdenProduccionTallerCantidad, { foreignKey: 'idTaller', as: 'cantidades', onDelete: 'CASCADE' });
+OrdenProduccionTallerCantidad.belongsTo(OrdenProduccionTaller, { foreignKey: 'idTaller', as: 'taller' });
+OrdenProduccionTallerCantidad.belongsTo(Atributos, { foreignKey: 'idAtributoColor', as: 'color' });
+
 // ─── Rollos de tela (models/InsumoRollo.js, helpers/rollosTela.js) ───────────
 InsumoCapa.hasMany(InsumoRollo, { foreignKey: 'idCapa', as: 'rollos' });
 InsumoRollo.belongsTo(InsumoCapa, { foreignKey: 'idCapa', as: 'capa' });
@@ -744,6 +755,8 @@ export {
   OrdenProduccionInsumo,
   OrdenProduccionInsumoColor,
   OrdenProduccionEstado,
+  OrdenProduccionTaller,
+  OrdenProduccionTallerCantidad,
   InsumoRollo,
   MesaCorte,
   InsumoRolloEstado,

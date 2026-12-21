@@ -35,6 +35,21 @@ const Provedores = db.define('PROVEDORES', {
         type : DataTypes.STRING,
         allowNull : false
     },
+    latitud: {
+        type: DataTypes.DECIMAL(10, 7),
+        allowNull: true
+    },
+    longitud: {
+        type: DataTypes.DECIMAL(10, 7),
+        allowNull: true
+    },
+    // De dónde salieron latitud y longitud (seed/migracionUbicacionProveedores.js): NULL = sin
+    // coordenadas propias (se usa el centro del municipio).
+    coordenadasOrigen: { type: DataTypes.ENUM('geocodificada', 'mapa', 'formulario'), allowNull: true },
+    coordenadasPrecision: { type: DataTypes.STRING(30), allowNull: true },
+    coordenadasRevisadas: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    coordenadasEn: { type: DataTypes.DATE, allowNull: true },
+    coordenadasDuda: { type: DataTypes.STRING(160), allowNull: true },
     telefonoContacto : {
         type : DataTypes.STRING(10),
         allowNull : true

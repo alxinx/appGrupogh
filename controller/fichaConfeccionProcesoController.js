@@ -1,5 +1,6 @@
 import { FichaConfeccionProceso, FichaConfeccionProcesoHistorial, FichaConfeccionProcesoBitacora, FichaConfeccionTaller, FichaConfeccionTallerColor, FichaConfeccion, Provedores, Atributos, Usuarios } from '../models/index.js';
 import { ETIQUETA_ESTADO_PROCESO } from '../helpers/bibliotecaFichas.js';
+import { archivosApp } from '../helpers/appsReact.js';
 
 // Seguimiento de producción por taller (admin/procesos) — nace solo cuando se asigna un
 // confeccionista a una ficha (controller/fichaConfeccionController.js
@@ -38,7 +39,9 @@ const homeProcesosListado = async (req, res) => {
             subPagina: 'Listado de procesos',
             currentPath: '/procesos',
             procesos,
-            etiquetaEstado: ETIQUETA_ESTADO
+            etiquetaEstado: ETIQUETA_ESTADO,
+            // El tablero de lo cortado (app de React dentro de esta pantalla).
+            appProcesos: archivosApp('procesos')
         });
     } catch (e) {
         console.error('fichaConfeccionProcesoController(listado):', e);
