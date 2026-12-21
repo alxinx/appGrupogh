@@ -102,6 +102,12 @@
     "db:migrar-piezas-rollo": "node ./seed/migracionPiezasRollo.js",
     "db:migrar-telas-ficha": "node ./seed/migracionTelasFicha.js",
     "db:migrar-banco-piezas": "node ./seed/migracionBancoPiezas.js",
+    "db:migrar-permiso-banco-piezas": "node ./seed/migracionPermisoBancoPiezas.js",
+    "db:migrar-ubicacion-proveedores": "node ./seed/migracionUbicacionProveedores.js",
+    "db:migrar-valor-prenda-taller": "node ./seed/migracionValorPrendaTaller.js",
+    "geo:confeccionistas": "node ./seed/geocodificarConfeccionistas.js",
+    "db:migrar-asignacion-confeccionistas": "node ./seed/migracionAsignacionConfeccionistasOrdenes.js",
+    "db:migrar-centros-municipales": "node ./seed/migracionCentrosMunicipalesDane.js",
     "test": "DB_NAME=grupogh_test DB_HOST=127.0.0.1 REDIS_HOST= node --test --test-concurrency=1 --test-force-exit \"tests/**/*.test.js\""
   },
   "keywords": [
@@ -130,6 +136,7 @@
     "express": "^4.21.2",
     "express-validator": "^7.3.1",
     "flatpickr": "^4.6.13",
+    "geolib": "^4.0.2",
     "ioredis": "^6.0.0",
     "jsonwebtoken": "^9.0.3",
     "jsqr": "^1.4.0",

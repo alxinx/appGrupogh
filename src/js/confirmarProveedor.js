@@ -106,6 +106,7 @@ export async function confirmarProveedor(form, { modo = 'alta' } = {}) {
             ${dato('Contacto', contacto)}
             ${dato('Correo', valor('[name="emailProvedor"]'))}
             ${dato('Dirección', valor('[name="direccionProvedor"]'))}
+            ${q('[name="latitud"]') ? dato('Coordenadas del taller', [valor('[name="latitud"]'), valor('[name="longitud"]')].filter(Boolean).join(', ')) : ''}
             ${dato('Categorías', categorias.join(', '))}
         </dl>
         ${cuentas}

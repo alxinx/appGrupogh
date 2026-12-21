@@ -6,7 +6,7 @@ import { archivosApp } from '../helpers/appsReact.js';
 // La pantalla es una app de React (frontend/src/apps/bancoPiezas) dentro del layout del panel;
 // las reglas viven en helpers/bancoPiezas.js.
 
-// GET /admin/insumos/banco-piezas
+// GET /admin/insumos/banco-piezas (permiso "Banco de piezas" READ, seed/migracionPermisoBancoPiezas.js)
 export function homeBancoPiezas(req, res) {
     return res.render('./administrador/produccion/bancoPiezas', {
         pagina: 'Insumos',
@@ -16,10 +16,10 @@ export function homeBancoPiezas(req, res) {
     });
 }
 
-// GET /admin/insumos/api/banco-piezas — [{ tela, piezas, prendas: [{ prenda, piezas, colores }] }]
+// GET /admin/insumos/banco-piezas/api — { prendas: [...] } (helpers/bancoPiezas.js)
 export async function bancoPiezasJson(req, res) {
     try {
-        return res.json({ ok: true, telas: await inventarioBancoPiezas() });
+        return res.json({ ok: true, prendas: await inventarioBancoPiezas() });
     } catch (e) {
         console.error('bancoPiezasController(inventario):', e);
         return res.status(500).json({ ok: false, mensaje: 'No se pudo cargar el Banco de piezas. Intenta de nuevo.' });

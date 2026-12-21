@@ -34,12 +34,13 @@ import { paginaTraslados, listarControversiasJSON, listarHistorialJSON, detalleT
 //CONTROLADOR PRODUCCIÓN (Confeccionistas, Procesos, Insumos):
 import { homeConfeccionistas, fotoConfeccionista, imagenFichaConfeccion, homeProcesosNuevo, homeFichasConfeccion, homeFichaConfeccionNueva, homeFichaConfeccionBiblioteca, filterFichaConfeccionListJson, homeInsumos, crearInsumo, verInsumo, editarInsumo, ajustarExistenciaInsumo, cambiarEstadoInsumo, codigoInsumoOcupado, nombreInsumoOcupado, gruposInsumo } from '../controller/produccionController.js'
 import { homeProcesosListado, verProceso, avanzarProceso, agregarBitacora } from '../controller/fichaConfeccionProcesoController.js'
+import { homeUbicacionTalleres, talleresUbicacionJson, guardarUbicacionJson, geocodificarJson } from '../controller/ubicacionTalleresController.js';
 import { homeBancoPiezas, bancoPiezasJson } from '../controller/bancoPiezasController.js';
 import { tableroCortadasJson, confirmarTelasJson, vistaPreviaPaseJson, pasarAConfeccionJson } from '../controller/prendasCortadasController.js';
 import { soloDesdeLaApp } from '../middlewares/soloDesdeLaApp.js';
 import { homeCortes, homeCorteNuevo, verCorte, verTrazoCorte, pdfCorte, analizarTrazoCorte, rollosCorteJson, crearCorte, asignarRollosHandler, separarRollosHandler, soltarRollosHandler, registrarCorteHandler, cancelarCorteHandler } from '../controller/ordenCorteController.js'
 import { tenderRollosMaterial, adelantarReposoRollo, deshacerTendidoRollo, etiquetasRollos } from '../controller/rollosTelaController.js'
-import { homeOrdenesProduccion, homeOrdenProduccionNueva, homeOrdenProduccionEditar, verOrdenProduccion, crearOrdenProduccion, actualizarOrdenProduccion, confirmarOrdenProduccion, cancelarOrdenProduccion, revisarMaterialOrden } from '../controller/ordenProduccionController.js'
+import { homeOrdenesProduccion, homeOrdenProduccionNueva, homeOrdenProduccionEditar, verOrdenProduccion, crearOrdenProduccion, actualizarOrdenProduccion, confirmarOrdenProduccion, cancelarOrdenProduccion, revisarMaterialOrden, asignarConfeccionistasOrden, asignacionConfeccionistasJson } from '../controller/ordenProduccionController.js'
 import { subirDxfFicha, estadoDxfFicha, crearFamiliaDxf } from '../controller/fichaConfeccionDxfController.js'
 import { recibirDxf } from '../middlewares/uploadDxf.js';
 import { subirMolde, iniciarGeneracionMolde, estadoIntentoMolde, aprobarMoldeIa } from '../controller/fichaConfeccionMoldeController.js'
@@ -87,6 +88,7 @@ const pDos = perm('Dosificación y Repartos');
 const pCon = perm('Confeccionistas');
 const pPrc = perm('Procesos');
 const pIns = perm('Insumos');
+const pBanco = perm('Banco de piezas');   // su propio permiso, sin todo Insumos (2026-12-20)
 const validarEmpleadoInventario = validarCodigoConPermiso('Inventario y Productos', 'administrativo', 'EDIT', 'Tu usuario no tiene permiso para editar productos.');
 const validarEmpleadoDosificacion = validarCodigoConPermiso('Dosificación y Repartos', 'administrativo', 'EDIT', 'No tienes permiso para despachar desde dosificación.');
 const validarEmpleadoInsumos = validarCodigoConPermiso('Insumos', 'administrativo', 'EDIT', 'Tu usuario no tiene permiso para editar insumos.');
@@ -219,6 +221,9 @@ routes.get('/provedores/new/', pPro('CREATE'), newSupplier);
 routes.get('/provedores/ver/:idProveedor', pPro('READ'), verProveedor);
 routes.post('/provedores/editar/:idProveedor', pPro('EDIT'), actualizarProveedor);
 routes.post('/provedores/:idProveedor/estado', pPro('EDIT'), cambiarEstadoProveedorHandler);
+// Ubicación del taller desde su ficha: las mismas acciones que Confeccionistas → Ubicación de talleres.
+routes.post('/provedores/:idProveedor/ubicacion', pPro('EDIT'), guardarUbicacionJson);
+routes.post('/provedores/:idProveedor/ubicacion/geocodificar', pPro('EDIT'), geocodificarJson);
 routes.post('/provedores/:idProveedor/cuentas/:idCuentaBancaria/verificar', pPro('EDIT'), verificarCuentaProveedor);
 routes.get('/provedores/documentos/:idDocumento', pPro('READ'), verDocumentoProveedor);
 routes.get('/api/provedores/facturas-pendientes', pPro('READ'), getFacturasPendientesProveedores);
@@ -302,6 +307,10 @@ routes.post('/traslados/:idTraslado/recibir-devolucion',
 // Pestaña "Producción": base de los tres módulos, sin recurso propio todavía más allá de
 // la carpeta (ver seed/migracionPermisosProduccion.js).
 routes.get('/confeccionistas', pCon('READ'), homeConfeccionistas);
+routes.get('/confeccionistas/ubicacion', pCon('READ'), homeUbicacionTalleres);
+routes.get('/confeccionistas/ubicacion/api', pCon('READ'), soloDesdeLaApp, talleresUbicacionJson);
+routes.post('/confeccionistas/ubicacion/api/:idProveedor', pCon('EDIT'), guardarUbicacionJson);
+routes.post('/confeccionistas/ubicacion/api/:idProveedor/geocodificar', pCon('EDIT'), geocodificarJson);
 routes.get('/confeccionistas/fotos/:idDocumento', pCon('READ'), fotoConfeccionista);
 // Procesos es un submenú (ver leftMenu.pug): nuevo antes de la carpeta genérica, igual que
 // /insumos/compra va antes del catch-all /insumos/:idMaterial.
@@ -334,6 +343,8 @@ routes.get('/procesos/ordenes/:idOrdenProduccion',         pPrc('READ'),   verOr
 routes.get('/procesos/ordenes/:idOrdenProduccion/editar',  pPrc('EDIT'),   homeOrdenProduccionEditar);
 routes.post('/procesos/ordenes/:idOrdenProduccion/actualizar', pPrc('EDIT'),   actualizarOrdenProduccion);
 routes.post('/procesos/ordenes/:idOrdenProduccion/confirmar',  pPrc('EDIT'),   confirmarOrdenProduccion);
+routes.get('/procesos/ordenes/:idOrdenProduccion/confeccionistas/api', pPrc('READ'), soloDesdeLaApp, asignacionConfeccionistasJson);
+routes.post('/procesos/ordenes/:idOrdenProduccion/confeccionistas', pPrc('EDIT'), asignarConfeccionistasOrden);
 routes.post('/procesos/ordenes/:idOrdenProduccion/cancelar',   pPrc('DELETE'), cancelarOrdenProduccion);
 routes.get('/procesos/fichas-confeccion/nueva',           pPrc('CREATE'), homeFichaConfeccionNueva);
 // Subida + análisis del DXF (controller/fichaConfeccionDxfController.js).
@@ -426,8 +437,9 @@ routes.post('/insumos/compra', pIns('CREATE'), verificarCodigoEmpleadoAdmin, ver
 
 // Historial de compras: solo consulta, READ alcanza (ver una orden no es crearla).
 routes.get('/insumos/compra/historial', pIns('READ'), homeHistorialCompras);
-routes.get('/insumos/banco-piezas',      pIns('READ'), homeBancoPiezas);
-routes.get('/insumos/api/banco-piezas',  pIns('READ'), soloDesdeLaApp, bancoPiezasJson);
+routes.get('/insumos/banco-piezas',      pBanco('READ'), homeBancoPiezas);
+// Dentro de la carpeta del permiso (permisosAdmin.js abre las páginas por carpeta).
+routes.get('/insumos/banco-piezas/api',  pBanco('READ'), soloDesdeLaApp, bancoPiezasJson);
 routes.get('/insumos/compra/historial/json', pIns('READ'), apiRateLimit, historialComprasJson);
 
 // Detalle/edición de UNA orden ya creada — registradas al final del bloque de "compra"

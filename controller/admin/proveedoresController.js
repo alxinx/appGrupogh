@@ -7,10 +7,14 @@ import { TIPOS_DOCUMENTO_PROVEEDOR, normalizarNumeroDocumento } from '../../help
 import { validarCuentasBancarias } from '../../helpers/cuentasBancariasProveedor.js';
 import { buscarProveedorPorDocumento, validarDocumentoProveedor, crearProveedorCompleto, cuentasDelPanel, conservarVerificacion, PROVEEDOR_ACTIVO, MOTIVO_ESTADO_MAX, cambiarEstadoProveedor } from '../../helpers/proveedores.js';
 import { actorDelPanel } from '../../helpers/inventarioInsumos.js';
+import { validarCoordenadas, columnasCoordenadasFormulario } from '../../helpers/geolocalizacion.js';
 import { Sequelize } from 'sequelize';
 import { subirComprobantes, borrarComprobantes } from '../../helpers/comprobantesMovimiento.js';
 import { urlDocumento, esKeyPrivada } from '../../helpers/almacenamientoDocumentos.js';
 import { obtenerDatosSelectores } from '../../helpers/selectoresUbicacion.js';
+import { ubicacionDeTaller, reubicarTallerPorDireccion } from '../../helpers/ubicacionTalleres.js';
+import { GEOCODIFICACION_DISPONIBLE } from '../../helpers/geocodificacion.js';
+import { archivosApp } from '../../helpers/appsReact.js';
 import { paginaPedida, offsetDePagina } from '../../helpers/helpers.js';
 
 
@@ -186,6 +190,11 @@ const verProveedor = async (req, res) => {
                 fecha: new Date(h.createdAt).toLocaleString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'America/Bogota' })
             })),
             motivoEstadoMax: MOTIVO_ESTADO_MAX,
+            // Tarjeta "Ubicación del taller" (solo confeccionistas): app de React ubicacionProveedor.
+            ubicacionTaller: await ubicacionDeTaller(idProveedor),
+            appUbicacion: archivosApp('ubicacionProveedor'),
+            claveMapa: process.env.GOOGLE_MAPS_BROWSER_KEY || '',
+            geocodificacion: GEOCODIFICACION_DISPONIBLE,
             currentPath: req.path
         });
     } catch (error) {
@@ -219,7 +228,7 @@ const actualizarProveedor = async (req, res) => {
     try {
         const {
             razonSocial, taxIdSupplier, emailProvedor, telefonoProvedor, telefonoContacto,
-            nombreContacto, direccionProvedor, ciudad, departamento, categorias
+            nombreContacto, direccionProvedor, ciudad, departamento, categorias, latitud, longitud
         } = req.body;
 
         const proveedor = await Provedores.findOne({ where: { idProveedor } });
@@ -232,11 +241,19 @@ const actualizarProveedor = async (req, res) => {
         // Departamento y ciudad del catálogo DANE: se guardan los códigos, como en el alta.
         const ubicacion = await resolverUbicacionDane(departamento, ciudad);
         if (!ubicacion.ok) return res.status(400).json({ success: false, mensaje: ubicacion.mensaje });
+        const coordenadas = latitud !== undefined || longitud !== undefined
+            ? validarCoordenadas(latitud, longitud)
+            : null;
+        if (coordenadas && !coordenadas.ok) return res.status(400).json({ success: false, mensaje: coordenadas.mensaje });
 
         // Cuentas bancarias: solo se tocan si el formulario las mandó.
         const reemplazarCuentas = req.body.cuentasBancarias !== undefined;
         const cuentasBancarias = reemplazarCuentas ? validarCuentasBancarias(req.body.cuentasBancarias) : { cuentas: [] };
         if (cuentasBancarias.error) return res.status(400).json({ success: false, mensaje: cuentasBancarias.error });
+
+        // ¿Cambió dónde queda? Se compara antes de escribir: un taller se vuelve a ubicar después.
+        const cambioDireccion = (direccionProvedor?.trim() || proveedor.direccionProvedor) !== proveedor.direccionProvedor
+            || String(ubicacion.idMunicipio ?? '') !== String(proveedor.ciudad ?? '');
 
         // Proveedor, categorías y cuentas se escriben juntos: si una parte falla, no queda
         // el proveedor actualizado con sus cuentas a medias.
@@ -251,6 +268,7 @@ const actualizarProveedor = async (req, res) => {
                 telefonoContacto:  telefonoContacto?.trim()  || proveedor.telefonoContacto,
                 nombreContacto:    nombreContacto?.trim()    || proveedor.nombreContacto,
                 direccionProvedor: direccionProvedor?.trim() || proveedor.direccionProvedor,
+                ...columnasCoordenadasFormulario(proveedor, coordenadas, direccionProvedor?.trim()),
                 ciudad:            ubicacion.idMunicipio,
                 departamento:      ubicacion.idDepartamento,
             }, { transaction: t });
@@ -279,7 +297,17 @@ const actualizarProveedor = async (req, res) => {
             }
         });
 
-        return res.json({ success: true, mensaje: 'Proveedor actualizado correctamente.' });
+        // Después del commit, en su propio try (CLAUDE.md §9): ubicar con Google nunca tumba la edición.
+        let ubicacionTaller = null;
+        if (cambioDireccion) {
+            try { ubicacionTaller = await reubicarTallerPorDireccion(idProveedor); }
+            catch (e) { console.error('actualizarProveedor(ubicación):', e); }
+        }
+        return res.json({
+            success: true,
+            mensaje: ubicacionTaller ? 'Proveedor actualizado. Cambió la dirección: revisa la ubicación del taller en el mapa.' : 'Proveedor actualizado correctamente.',
+            ubicacionTaller
+        });
     } catch (error) {
         console.error('actualizarProveedor:', error);
         return res.status(500).json({ success: false, mensaje: 'Error al actualizar el proveedor.' });
@@ -361,7 +389,8 @@ const CAMPOS_PROVEEDOR = {
 
 const saveSupplier = async (req, res) => {
     // 1. Validación básica de campos requeridos (backend backup)
-    const { razonSocial, nit, nombreContacto, telefonoContacto, emailProvedor, direccionProvedor, departamentoSelect, ciudadSelect, "categorias[]": categorias } = req.body;
+    const { razonSocial, nit, nombreContacto, telefonoContacto, emailProvedor, direccionProvedor,
+        departamentoSelect, ciudadSelect, latitud, longitud, "categorias[]": categorias } = req.body;
 
     // Categorias puede venir como string único o array de strings
     let categoriasArray = [];
@@ -398,6 +427,8 @@ const saveSupplier = async (req, res) => {
         return res.status(500).json({ success: false, mensaje: 'No se pudo validar la ubicación.' });
     }
     if (!ubicacion.ok) return res.status(400).json({ success: false, mensaje: ubicacion.mensaje });
+    const coordenadas = validarCoordenadas(latitud, longitud);
+    if (!coordenadas.ok) return res.status(400).json({ success: false, mensaje: coordenadas.mensaje });
 
     // Cuentas bancarias (opcionales): banco del catálogo, tipo y número válidos, una principal.
     const cuentasBancarias = validarCuentasBancarias(req.body.cuentasBancarias);
@@ -420,6 +451,7 @@ const saveSupplier = async (req, res) => {
                 direccionProvedor,
                 departamento: ubicacion.idDepartamento,
                 ciudad: ubicacion.idMunicipio,
+                ...columnasCoordenadasFormulario(null, coordenadas, direccionProvedor),
                 estado: true
             },
             categorias: categoriasArray,

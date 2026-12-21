@@ -86,6 +86,9 @@ block contenedor
                                                     = resumen.enRevision === 1 ? '1 en revisión' : `${resumen.enRevision} en revisión`
                                 //- Estándar de botones (views/components/accionesAdmin.pug): secundaria → principal.
                                 div(class="flex items-center gap-3 justify-center md:justify-end flex-wrap")
+                                    a(href="/admin/confeccionistas/ubicacion" class="btn btn-secondary flex items-center gap-2")
+                                        i(class="fi fi-rr-marker")
+                                        | Ubicación de talleres
                                     if puedeAdmin('Procesos')
                                         a(href="/admin/procesos" class="btn btn-secondary flex items-center gap-2")
                                             i(class="fi fi-rr-scissors")

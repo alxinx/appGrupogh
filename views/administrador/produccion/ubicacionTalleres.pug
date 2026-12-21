@@ -1,0 +1,36 @@
+extends ../../layout/index
+block contenedor
+    //- Ubicación de talleres (admin/confeccionistas/ubicacion): revisar y corregir en un mapa
+    //- la ubicación de cada taller. Una app de React montada en #ubicacion-talleres
+    //- (frontend/src/apps/ubicacionTalleres, controller/ubicacionTalleresController.js).
+    include ../../components/headerAdmin
+
+    body(class="bg-gray-100 min-h-screen")
+        main(class="flex-1 overflow-y-auto")
+            div(class="flex min-h-screen")
+                include ../../partials/leftMenu
+
+                div(class="flex-1 flex flex-col")
+                    include ../../partials/header
+                    main(class="flex-1 overflow-y-auto md:p-4")
+                        div(class="mainDashboard")
+
+                            div(class="col-span-12 bg-white/70 backdrop-blur-md rounded-2xl p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4")
+                                +headerAdmin({
+                                    icono:     'fi-rr-marker',
+                                    titulo:    'Ubicación de talleres',
+                                    subtitulo: 'Dónde queda cada taller: ordena a los confeccionistas por cercanía al asignar una orden',
+                                    iconoSub:  'fi-rr-map'
+                                })
+
+                            div(class="col-span-12")
+                                if appUbicacion
+                                    div#ubicacion-talleres(data-clave-mapa=claveMapa)
+                                    each precarga in appUbicacion.precargas
+                                        link(rel="modulepreload" href=precarga)
+                                    script(type="module" src=appUbicacion.entrada)
+                                else
+                                    div(class="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-800" role="alert")
+                                        | La pantalla de ubicación no está compilada. Corre
+                                        code(class="mx-1 font-mono") npm run front:build
+                                        | y recarga la página.

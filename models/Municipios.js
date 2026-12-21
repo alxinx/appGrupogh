@@ -16,6 +16,14 @@ const Municipios = db.define('MUNICIPIOS', {
     nombre: {
         type: DataTypes.STRING,
         allowNull: false
+    },
+    latitud: {
+        type: DataTypes.DECIMAL(10, 7),
+        allowNull: true
+    },
+    longitud: {
+        type: DataTypes.DECIMAL(10, 7),
+        allowNull: true
     }
 },
 {

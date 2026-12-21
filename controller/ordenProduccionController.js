@@ -1,7 +1,8 @@
 import db from '../config/bd.js';
 import {
     OrdenProduccion, OrdenProduccionCantidad, OrdenProduccionInsumo, OrdenProduccionInsumoColor, OrdenProduccionEstado,
-    FichaConfeccion, FichaConfeccionDxf, FichaConfeccionInsumo, Material, Atributos, Usuarios, OrdenCorte
+    OrdenProduccionTaller, OrdenProduccionTallerCantidad, FichaConfeccion, FichaConfeccionDxf,
+    FichaConfeccionInsumo, Material, Atributos, Usuarios, OrdenCorte, Provedores
 } from '../models/index.js';
 import { crearConCodigo } from '../helpers/secuencias.js';
 import { presentarMaterial } from '../helpers/insumos.js';
@@ -15,7 +16,9 @@ import {
     ETIQUETA_ESTADO_ORDEN, LIMITES_ORDEN, tallasDeFicha, etiquetaTalla, validarOrdenBody,
     escribirDetalleOrden, revisarMaterial, totalPrendas
 } from '../helpers/ordenesProduccion.js';
-import { paginaPedida } from '../helpers/helpers.js';
+import { errorPublico, paginaPedida } from '../helpers/helpers.js';
+import { datosAsignacionOrden, asignarConfeccionistasOrden as guardarAsignacion } from '../helpers/asignacionConfeccionistas.js';
+import { archivosApp } from '../helpers/appsReact.js';
 
 // Órdenes de producción (admin/procesos/ordenes). Las reglas viven en
 // helpers/ordenesProduccion.js; esto es la capa del panel. Permiso: recurso Procesos
@@ -45,6 +48,13 @@ const cargarOrden = (idOrdenProduccion) => OrdenProduccion.findByPk(idOrdenProdu
             include: [
                 { model: Material, as: 'material', attributes: ['idMaterial', 'nombre', 'unidadConsumo', 'imagen', 'tipo', 'codigoMaterial'] },
                 { model: OrdenProduccionInsumoColor, as: 'colores', include: [{ model: Atributos, as: 'colorInsumo', attributes: ['idAtributo', 'valor', 'codigo1'] }] }
+            ]
+        },
+        {
+            model: OrdenProduccionTaller, as: 'talleres', separate: true, order: [['orden', 'ASC']],
+            include: [
+                { model: Provedores, as: 'proveedor', attributes: ['idProveedor', 'razonSocial', 'latitud', 'longitud'] },
+                { model: OrdenProduccionTallerCantidad, as: 'cantidades', separate: true, include: [{ model: Atributos, as: 'color', attributes: ['valor'] }] }
             ]
         }
     ]
@@ -235,7 +245,7 @@ const homeOrdenProduccionEditar = async (req, res) => {
     try {
         const orden = await cargarOrden(req.params.idOrdenProduccion);
         if (!orden) return res.status(404).send('Esa orden no existe.');
-        if (orden.estado !== 'borrador') return res.redirect(`${BASE}/${orden.idOrdenProduccion}`);
+        if (orden.estado !== 'borrador' || orden.talleres.length) return res.redirect(`${BASE}/${orden.idOrdenProduccion}`);
         const ficha = await FichaConfeccion.findByPk(orden.idFicha, {
             attributes: ['idFicha', 'referencia', 'materialNombre'],
             include: [{ model: FichaConfeccionDxf, as: 'dxf', attributes: ['talla'] }]
@@ -301,6 +311,8 @@ const verOrdenProduccion = async (req, res) => {
             historial,
             impedimentos: orden.estado === 'borrador' ? await impedimentosParaConfirmar(orden) : [],
             vencida: abierta && orden.fechaRequerida < fechaHoyBogota(),
+            // Tarjeta "Confeccionistas": app de React asignacionConfeccionistas (columna derecha).
+            appAsignacion: archivosApp('asignacionConfeccionistas'),
             etiquetaEstado: ETIQUETA_ESTADO_ORDEN,
             limites: LIMITES_ORDEN
         });
@@ -392,6 +404,9 @@ const actualizarOrdenProduccion = async (req, res) => {
             // no se reescribe una orden en curso (CLAUDE.md §9).
             const bloqueada = await OrdenProduccion.findByPk(orden.idOrdenProduccion, { transaction: t, lock: t.LOCK.UPDATE });
             if (bloqueada?.estado !== 'borrador') throw Object.assign(new Error('La orden ya no está en borrador: recarga la página.'), { publico: true, status: 409 });
+            if (await OrdenProduccionTaller.count({ where: { idOrdenProduccion: orden.idOrdenProduccion }, transaction: t })) {
+                throw errorPublico('No se edita una orden después de asignar confeccionistas.', 409);
+            }
             await bloqueada.update({ fechaRequerida: datos.fechaRequerida, notas: datos.notas }, { transaction: t });
             await escribirDetalleOrden(orden.idOrdenProduccion, datos, t);
             await constancia(orden, { accion: 'editada', desde: 'borrador', hacia: 'borrador' }, req, t);
@@ -472,8 +487,36 @@ const revisarMaterialOrden = async (req, res) => {
     }
 };
 
+// POST /admin/procesos/ordenes/:id/confeccionistas — asigna uno o varios talleres y
+// distribuye todas las cantidades de la orden por color y talla, sin dejar sobrantes.
+// GET /admin/procesos/ordenes/:idOrdenProduccion/confeccionistas/api (Procesos READ) — la
+// tarjeta y la ventana de asignar (helpers/asignacionConfeccionistas.js).
+const asignacionConfeccionistasJson = async (req, res) => {
+    try {
+        const datos = await datosAsignacionOrden(req.params.idOrdenProduccion);
+        if (!datos) return res.status(404).json({ ok: false, mensaje: 'Esa orden no existe.' });
+        return res.json({ ok: true, ...datos });
+    } catch (e) {
+        console.error('ordenProduccionController(asignacion):', e);
+        return res.status(500).json({ ok: false, mensaje: 'No se pudo cargar la asignación. Intenta de nuevo.' });
+    }
+};
+
+// POST /admin/procesos/ordenes/:idOrdenProduccion/confeccionistas (Procesos EDIT) — por partes:
+// { talleres: [{ idProveedor, valorPrenda, cantidades: [{ idAtributoColor, talla, cantidad }] }] }
+const asignarConfeccionistasOrden = async (req, res) => {
+    try {
+        const r = await guardarAsignacion(req.params.idOrdenProduccion, req.body?.talleres);
+        return res.status(201).json({ ok: true, ...r });
+    } catch (e) {
+        if (e.publico) return res.status(e.status || 400).json({ ok: false, mensaje: e.message });
+        console.error('ordenProduccionController(asignar-confeccionistas):', e);
+        return res.status(500).json({ ok: false, mensaje: 'No se pudieron asignar los confeccionistas.' });
+    }
+};
+
 export {
     homeOrdenesProduccion, homeOrdenProduccionNueva, homeOrdenProduccionEditar, verOrdenProduccion,
     crearOrdenProduccion, actualizarOrdenProduccion, confirmarOrdenProduccion, cancelarOrdenProduccion,
-    revisarMaterialOrden
+    revisarMaterialOrden, asignarConfeccionistasOrden, asignacionConfeccionistasJson
 };

@@ -49,6 +49,15 @@ mixin datosBasicosProveedor(opts)
             input(class="field-text" type="email" id="emailProvedor" name="emailProvedor" placeholder="ventas@proveedor.com")
 
     div(class="col-span-12")
+        p(class="text-xs text-slate-500") Para recomendar confeccionistas por cercanía, registra las coordenadas del taller. Se guardan en Grupo GH; no se consulta un geocodificador externo.
+    div(class=c.campo)
+        label.label Latitud (opcional)
+            input(class="field-text" type="number" name="latitud" min="-90" max="90" step="any" placeholder="4.7110")
+    div(class=c.campo)
+        label.label Longitud (opcional)
+            input(class="field-text" type="number" name="longitud" min="-180" max="180" step="any" placeholder="-74.0721")
+
+    div(class="col-span-12")
         label.label.label-required ¿Qué categorías nos vende este proveedor?
             div(class="flex flex-wrap gap-2 mt-2")
                 each categoria in opts.categorias || []

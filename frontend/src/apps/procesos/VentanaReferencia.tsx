@@ -5,7 +5,7 @@ import { Estado, Muestra, cuando, haceDias, plural } from '../../compartido/form
 import { Ventana } from '../../compartido/Ventana';
 import { confirmarTelas, unidadDe, type ColorCorte, type Corte, type Lote, type PiezaLote, type Referencia } from './api';
 import { AvanceTelas } from './AvanceTelas';
-import { Miniatura } from './Miniatura';
+import { Miniatura } from '../../compartido/Miniatura';
 import { PaseConfeccion, usePase } from './PaseConfeccion';
 
 // El detalle de una referencia: cada orden de corte con sus colores, y cada color con sus

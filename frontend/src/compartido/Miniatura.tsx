@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
-/** La imagen de la prenda (la de la ficha); sin imagen, el ícono de una prenda sobre pizarra. */
+/** La imagen de la prenda (la de la ficha); sin imagen, el ícono de una prenda sobre pizarra.
+ *  La comparten el tablero de Procesos y el Banco de piezas. */
 export function Miniatura({ imagen, tam = 'w-14 h-14' }: { imagen: string | null; tam?: string }) {
     const [falla, setFalla] = useState(false);
     return (

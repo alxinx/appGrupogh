@@ -273,10 +273,15 @@ export async function pasarAConfeccion({ idFicha, actor, idUsuario, transaction 
 
 // ── El inventario ────────────────────────────────────────────────────────────────────────
 
-/** El Banco de piezas: tela → prenda → color, con cada pieza y su rollo. Consultas fijas. */
+/**
+ * El Banco de piezas por prenda (la vista crece con muchas prendas: una tarjeta por prenda y
+ * el detalle aparte). Consultas fijas.
+ * @returns [{ idFicha, prenda, imagen, piezas, desde, telas: [{ tela, piezas }],
+ *             colores: [{ color, hex, piezas }], filas: [{ id, pieza, talla, cantidad, tela, color, hex, rollo, lote, corte, desde }] }]
+ */
 export async function inventarioBancoPiezas() {
     const filas = await db.query(`
-        SELECT b.idPiezaBanco, b.nombrePieza, b.talla, b.cantidad, b.createdAt,
+        SELECT b.idPiezaBanco, b.idFicha, b.nombrePieza, b.talla, b.cantidad, b.createdAt,
                m.nombre tela, f.referencia prenda, a.valor color, a.codigo1 hex,
                ir.codigoRollo rollo, COALESCE(ir.lote, ir.codigoRollo) lote, c.numeroCorte corte
         FROM BANCO_PIEZAS b
@@ -286,19 +291,29 @@ export async function inventarioBancoPiezas() {
         JOIN INSUMOS_ROLLOS ir ON ir.idRollo = b.idRollo
         JOIN ORDENES_CORTE c ON c.idOrdenCorte = b.idOrdenCorte
         WHERE b.cantidad > 0
-        ORDER BY m.nombre, f.referencia, a.valor, b.nombrePieza, b.talla, b.createdAt`, { type: QueryTypes.SELECT });
-    const telas = new Map();
+        ORDER BY f.referencia, a.valor, m.nombre, b.nombrePieza, b.talla, b.createdAt`, { type: QueryTypes.SELECT });
+    const prendas = new Map();
+    const sumar = (mapa, clave, base, n) => {
+        const x = mapa.get(clave) || mapa.set(clave, { ...base, piezas: 0 }).get(clave);
+        x.piezas += n;
+    };
     for (const x of filas) {
-        const tela = telas.get(x.tela) || telas.set(x.tela, { tela: x.tela, piezas: 0, prendas: new Map() }).get(x.tela);
-        const prenda = tela.prendas.get(x.prenda) || tela.prendas.set(x.prenda, { prenda: x.prenda, piezas: 0, colores: new Map() }).get(x.prenda);
-        const kc = `${x.color}|${x.hex}`;
-        const color = prenda.colores.get(kc) || prenda.colores.set(kc, { color: x.color || 'Sin color', hex: x.hex || null, piezas: 0, filas: [] }).get(kc);
+        const p = prendas.get(x.idFicha) || prendas.set(x.idFicha, {
+            idFicha: x.idFicha, prenda: x.prenda, imagen: `/admin/procesos/fichas-confeccion/${x.idFicha}/imagen`,
+            piezas: 0, desde: x.createdAt, telas: new Map(), colores: new Map(), filas: []
+        }).get(x.idFicha);
         const n = Number(x.cantidad);
-        tela.piezas += n; prenda.piezas += n; color.piezas += n;
-        color.filas.push({ id: x.idPiezaBanco, pieza: nombreBase(x.nombrePieza), talla: etiquetaTalla(x.talla), cantidad: n, rollo: x.rollo, lote: x.lote, corte: x.corte, desde: x.createdAt });
+        p.piezas += n;
+        if (new Date(x.createdAt) < new Date(p.desde)) p.desde = x.createdAt;
+        sumar(p.telas, x.tela, { tela: x.tela }, n);
+        sumar(p.colores, `${x.color}|${x.hex}`, { color: x.color || 'Sin color', hex: x.hex || null }, n);
+        p.filas.push({
+            id: x.idPiezaBanco, pieza: nombreBase(x.nombrePieza), talla: etiquetaTalla(x.talla), cantidad: n,
+            tela: x.tela, color: x.color || 'Sin color', hex: x.hex || null, rollo: x.rollo, lote: x.lote, corte: x.corte, desde: x.createdAt
+        });
     }
-    return [...telas.values()].map(t => ({
-        tela: t.tela, piezas: t.piezas,
-        prendas: [...t.prendas.values()].map(p => ({ prenda: p.prenda, piezas: p.piezas, colores: [...p.colores.values()] }))
-    }));
+    const mayor = (a, b) => b.piezas - a.piezas;
+    return [...prendas.values()]
+        .map(p => ({ ...p, telas: [...p.telas.values()].sort(mayor), colores: [...p.colores.values()].sort(mayor) }))
+        .sort((a, b) => b.piezas - a.piezas || a.prenda.localeCompare(b.prenda, 'es'));
 }

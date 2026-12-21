@@ -4,7 +4,7 @@ import { usePanelEnVivo } from '../../compartido/enVivo';
 import { Boton } from '../../compartido/formulario';
 import { Presencia } from '../../compartido/movimiento';
 import { Muestra, haceDias, plural } from '../../compartido/formato';
-import { Miniatura } from './Miniatura';
+import { Miniatura } from '../../compartido/Miniatura';
 import { pedirTablero, unidadDe, type Referencia, type Tablero } from './api';
 import { AvanceTelas } from './AvanceTelas';
 import { VentanaReferencia } from './VentanaReferencia';
