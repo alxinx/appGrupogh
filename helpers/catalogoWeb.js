@@ -14,4 +14,24 @@ const imagenPrincipal = (producto) => {
 // Bodega (reserva/no lista para despacho) y Tránsito (mercancía en camino) no cuentan.
 const TIPOS_PUNTO_VENDIBLE = ['Punto de venta', 'web'];
 
-export { urlProductosR2, imagenPrincipal, TIPOS_PUNTO_VENDIBLE };
+// VARIACION_PRODUCTO.idAtributos guarda "idTalla|idColor" en un solo texto. Leerlo como
+// número (parseInt o CAST) devuelve solo la talla: por eso la web no veía ningún color.
+const idsDeAtributos = (idAtributos) => String(idAtributos ?? '').split('|').map(Number).filter(Boolean);
+
+// Condición SQL: productos con una variación que lleva alguno de esos atributos, sea talla
+// o color (los ids no se repiten entre tipos). Number() deja pasar solo números al SQL.
+const sqlProductosConAtributo = (ids, columna = 'idProducto') => {
+    const lista = ids.map(Number).filter(Boolean).join(',') || '0';
+    return `${columna} IN (SELECT idProducto FROM VARIACION_PRODUCTO
+        WHERE SUBSTRING_INDEX(idAtributos, '|', 1) IN (${lista}) OR SUBSTRING_INDEX(idAtributos, '|', -1) IN (${lista}))`;
+};
+
+// Columnas de IMAGENES que necesita fotosWeb.
+const COLUMNAS_FOTO = ['idMultimedia', 'nombreImagen', 'tipo', 'ancho', 'alto'];
+
+/** Las fotos de un producto para la web: la principal primero y luego en el orden en que entraron. */
+const fotosWeb = (imagenes = []) => [...imagenes]
+    .sort((a, b) => (b.tipo === 'principal') - (a.tipo === 'principal') || a.idMultimedia - b.idMultimedia)
+    .map(i => ({ url: `${urlProductosR2()}${i.nombreImagen}`, tipo: i.tipo, ancho: i.ancho ?? null, alto: i.alto ?? null }));
+
+export { COLUMNAS_FOTO, fotosWeb, urlProductosR2, imagenPrincipal, TIPOS_PUNTO_VENDIBLE, idsDeAtributos, sqlProductosConAtributo };

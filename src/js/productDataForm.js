@@ -269,7 +269,7 @@ function generarSlug(texto) {
 if(checkActivo) checkActivo.addEventListener('change', actualizarEstadoWeb);
 if(checkWeb) checkWeb.addEventListener('change', actualizarEstadoWeb);
 if(inputNombre) inputNombre.addEventListener('input', (e) => {
-    if(inputSlug) inputSlug.value = generarSlug(e.target.value);
+    if(inputSlug && !inputSlug.dataset.fijo) inputSlug.value = generarSlug(e.target.value);
 });
 
 actualizarEstadoWeb();
@@ -294,8 +294,8 @@ actualizarEstadoWeb();
         const indices = [];
         Array.from(files).forEach(file => {
             if (!file.type.startsWith('image/')) return;
-            if (file.size > 2 * 1024 * 1024) {
-                Swal.fire('Error', `"${file.name}" supera el límite de 2MB`, 'error');
+            if (file.size > 5 * 1024 * 1024) {
+                Swal.fire('Error', `"${file.name}" supera el límite de 5MB`, 'error');
                 return;
             }
             indices.push(archivosActuales.files.length);

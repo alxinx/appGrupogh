@@ -86,6 +86,12 @@ const Productos = db.define('PRODUCTOS', {
         allowNull : true
     },
 
+    // Lo que muestran Google y las redes. NULL = la web usa la descripción recortada.
+    metaDescripcion: {
+        type: DataTypes.STRING(160),
+        allowNull: true
+    },
+
     activo: {
         type: DataTypes.BOOLEAN,
         defaultValue: true

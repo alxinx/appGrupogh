@@ -18,7 +18,7 @@ import { resolve } from 'path';
 const APPS = ['operador'];
 // Apps que se montan DENTRO de una pantalla Pug del panel (helpers/appsReact.js): no tienen
 // index.html propio; su entrada es el main.tsx y la vista la carga por el manifiesto.
-const APPS_EMBEBIDAS = ['procesos', 'bancoPiezas', 'ubicacionTalleres', 'ubicacionProveedor', 'asignacionConfeccionistas'];
+const APPS_EMBEBIDAS = ['procesos', 'bancoPiezas', 'ubicacionTalleres', 'ubicacionProveedor', 'asignacionConfeccionistas', 'fotosFamilia'];
 const BACKEND = 'http://localhost:9090';
 
 export default defineConfig({

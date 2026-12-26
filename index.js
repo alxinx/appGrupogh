@@ -17,6 +17,7 @@ import permisosAdmin from "./middlewares/permisosAdmin.js"
 import cabecerasSeguridad from "./middlewares/cabecerasSeguridad.js"
 import db from "./config/bd.js";
 import { verificarTrasladosExpirados } from './controller/tienda/trasladosTiendaController.js';
+import { tareaProductosSinExistencia } from './helpers/productosSinExistencia.js';
 import { cargarContadoresAdmin } from './middlewares/adminMenuMiddleware.js';
 import { tituloLista } from './helpers/textoLista.js';
 import { AREAS_OPERATIVAS, ETIQUETA_AREA_OPERATIVA } from './helpers/empleados.js';
@@ -186,3 +187,11 @@ setTimeout(async () => {
     await verificarTrasladosExpirados();
     setInterval(verificarTrasladosExpirados, CHECK_INTERVAL_MS);
 }, 5000);
+
+// Productos sin existencia: lleva la cuenta y, con SUSPENDER_SIN_EXISTENCIA=true, suspende los
+// que cumplen tres meses en cero. Cada hora, para que uno suspendido al que le entra mercancía
+// vuelva a venderse pronto (helpers/productosSinExistencia.js).
+setTimeout(() => {
+    tareaProductosSinExistencia();
+    setInterval(tareaProductosSinExistencia, 60 * 60 * 1000);
+}, 30 * 1000);

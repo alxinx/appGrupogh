@@ -42,6 +42,8 @@ import ClientesUbicacion from './ClientesUbicacion.js'
 import ClientesRegistroWeb from './ClientesRegistroWeb.js'
 import ProvedoresRegistroWeb from './ProvedoresRegistroWeb.js'
 import ProductosCambiosPrecio from './ProductosCambiosPrecio.js'
+import ProductoSinExistencia from './ProductoSinExistencia.js'
+import ProductoEstado from './ProductoEstado.js'
 import Material from './Material.js'
 import OrdenesCompra from './OrdenesCompra.js'
 import DetallesOrdenCompra from './DetallesOrdenCompra.js'
@@ -723,6 +725,8 @@ export {
   ClientesRegistroWeb,
   ProvedoresRegistroWeb,
   ProductosCambiosPrecio,
+  ProductoSinExistencia,
+  ProductoEstado,
   ProvedoresCuentasBancarias,
   Material,
   OrdenesCompra,

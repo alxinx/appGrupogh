@@ -1,6 +1,7 @@
 import Chart from 'chart.js/auto';
 import { escaparHtml as esc } from './escaparHtml.js';
 import { pesos as formatoPesos } from './pesos.js';
+import { opcionesConfirmacion, cabeceraConfirmacion, avisoConfirmacion } from './modalConfirmacion.js';
 
 (function () {
     const idProducto = document.getElementById('producto-id')?.value;
@@ -13,6 +14,38 @@ import { pesos as formatoPesos } from './pesos.js';
 
     const hoy    = new Date();
     const hace30 = new Date(hoy); hace30.setDate(hoy.getDate() - 30);
+
+    // ─── ELIMINAR (el botón solo existe en desarrollo) ───────────────────────
+    $('btn-eliminar-producto')?.addEventListener('click', async ({ currentTarget }) => {
+        const { nombre, sku } = currentTarget.dataset;
+        const { isConfirmed } = await Swal.fire(opcionesConfirmacion({
+            variante: 'egreso',
+            html: `<div class="gh-conf-html">
+                ${cabeceraConfirmacion({ icono: 'fi-rr-trash', badge: 'Eliminar producto', contexto: esc(nombre) })}
+                <dl class="gh-conf-detalle"><div class="gh-conf-fila"><dt>SKU</dt><dd>${esc(sku)}</dd></div></dl>
+                <p class="gh-conf-aviso gh-conf-aviso--alerta">Se borra de la base con su stock y sus fotos. No se puede deshacer.</p>
+            </div>`,
+            showCancelButton: true,
+            cancelButtonText: 'Volver',
+            confirmButtonText: 'Eliminar producto',
+            showLoaderOnConfirm: true,
+            allowOutsideClick: () => !Swal.isLoading(),
+            preConfirm: async () => {
+                try {
+                    const r = await fetch(`/admin/api/inventario/${idProducto}/eliminar`, { method: 'POST', headers: { Accept: 'application/json' } });
+                    const d = await r.json();
+                    if (d.success) return true;
+                    Swal.showValidationMessage(esc(d.mensaje || 'No se pudo eliminar el producto.'));
+                } catch (_) {
+                    Swal.showValidationMessage('No se pudo conectar con el servidor.');
+                }
+                return false;
+            }
+        }));
+        if (!isConfirmed) return;
+        await avisoConfirmacion({ variante: 'ingreso', icono: 'fi-rr-check', badge: 'Producto eliminado', contexto: nombre });
+        window.location.href = '/admin/inventario/listado';
+    });
 
     // ─── STOCK TOTAL ─────────────────────────────────────────────────────────
     fetch(`/admin/api/inventario/${idProducto}/stock-total`)

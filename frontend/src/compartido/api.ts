@@ -24,13 +24,15 @@ type Metodo = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /** Pide `url` y devuelve el JSON. Un estado de error lanza `ErrorApi` con el mensaje del backend. */
 export async function pedir<T>(url: string, { metodo = 'GET', cuerpo }: { metodo?: Metodo; cuerpo?: unknown } = {}): Promise<T> {
+    // Un FormData (subir archivos) viaja tal cual: el navegador pone su Content-Type.
+    const esFormulario = cuerpo instanceof FormData;
     let respuesta: Response;
     try {
         respuesta = await fetch(url, {
             method: metodo,
             credentials: 'same-origin',
-            headers: { Accept: 'application/json', ...(cuerpo !== undefined && { 'Content-Type': 'application/json' }) },
-            body: cuerpo !== undefined ? JSON.stringify(cuerpo) : undefined
+            headers: { Accept: 'application/json', ...(cuerpo !== undefined && !esFormulario && { 'Content-Type': 'application/json' }) },
+            body: esFormulario ? cuerpo : cuerpo !== undefined ? JSON.stringify(cuerpo) : undefined
         });
     } catch {
         throw new ErrorApi('No hay conexión con el servidor. Revisa tu internet e intenta de nuevo.', 0);

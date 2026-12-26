@@ -151,7 +151,7 @@ block contenedor
             });
 
             // ── Portada de categoría ────────────────────────────────────────
-            const MAX_MB = 2;   // mismo tope que multer en el backend
+            const MAX_MB = 5;   // mismo tope que multer en el backend
 
             function pintarPortada(id, url) {
                 const caja = document.querySelector('.portada-cat-' + id);
@@ -187,7 +187,7 @@ block contenedor
                         const tipo = resp.headers.get('content-type') || '';
                         if (!tipo.includes('application/json')) {
                             const motivo = resp.status === 403 ? 'Tu sesión expiró. Recargá la página e intentá de nuevo.'
-                                         : resp.status === 413 ? 'La imagen supera el tamaño permitido (2 MB).'
+                                         : resp.status === 413 ? 'La imagen supera el tamaño permitido (5 MB).'
                                          : 'El servidor respondió ' + resp.status + '.';
                             Swal.fire({ icon: 'error', title: 'No se pudo subir', text: motivo });
                             return;

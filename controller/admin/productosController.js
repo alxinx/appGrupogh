@@ -2,20 +2,23 @@
 // (Salió de controller/adminControllers.js, 2026-12-18.)
 import { validationResult } from 'express-validator';
 import { Upload } from '@aws-sdk/lib-storage';
-import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import s3Client from '../../config/r2.js';
 import db from '../../config/bd.js';
-import { Atributos, Categorias, Productos, VariacionesProducto, Imagenes, Stock, Traslados, DetalleTraslados, Familia } from '../../models/index.js';
+import { Atributos, Categorias, Productos, VariacionesProducto, Imagenes, Stock, Traslados, DetalleTraslados, Familia, DetallesFactura, DetallesFacturaProvedores, DetallesPedidoWeb, DetallesPack } from '../../models/index.js';
 import { broadcast } from '../../helpers/sseManager.js';
 import { montoNoNegativo, sanitizarHTML, normalizarFamilia, familiaDesdeNombre, prefijoFamilia, paginaPedida } from '../../helpers/helpers.js';
 import { revalidarTienda } from '../../helpers/revalidarTienda.js';
 import { generarSlugDe, slugUnico, resolverIdFamilia, obtenerAtributosOrdenadosPorUso, siguienteSkuInterno } from '../../helpers/productos.js';
 import { Op, fn, col } from 'sequelize';
 import { crearConCodigo } from '../../helpers/secuencias.js';
+import { esDesarrollo } from '../../config/entorno.js';
 import { imagenAWebpSegura } from '../../helpers/imagenSegura.js';
+import { FOTO_PRODUCTO, asegurarPrincipal, borrarFotosSinUso, nombreArchivoFoto } from '../../helpers/fotosProducto.js';
 import { CAMPOS_EXPORTAR_PRODUCTOS, condicionesListadoProductos } from '../../helpers/listadoProductos.js';
 
-const FOTO_PRODUCTO   = { ancho: 1000, alto: 1000, ajuste: 'inside' };
+// Lo único que el listado manda al navegador. Lista cerrada a propósito: sin ella salía la
+// fila completa, con el costo incluido, a cualquiera con permiso de lectura.
+const COLUMNAS_LISTADO = ['idProducto', 'nombreProducto', 'sku', 'precioVentaPublicoFinal', 'precioVentaMayorista', 'activo', 'web', 'createdAt'];
 
 const dashboardInventorys = async (req, res) => {
 
@@ -88,6 +91,7 @@ const verProducto = async (req, res) => {
             atributos,
             categorias,
             producto,
+            esDesarrollo: esDesarrollo(),   // dibuja "Eliminar producto"
         })
 
     } catch (error) {
@@ -179,6 +183,50 @@ const trasladarProductoAdmin = async (req, res) => {
     }
 
     return res.json({ success: true, idTraslado: traslado.idTraslado, codigo });
+};
+
+// Dónde deja rastro un producto. Con una sola fila en alguna de estas tablas no se borra:
+// quedarían facturas, pedidos o bultos apuntando a un producto que ya no existe.
+const HISTORIAL_PRODUCTO = [
+    { modelo: DetallesFactura,           nombre: 'facturas de venta' },
+    { modelo: DetallesFacturaProvedores, nombre: 'compras a proveedores' },
+    { modelo: DetallesPedidoWeb,         nombre: 'pedidos web' },
+    { modelo: DetalleTraslados,          nombre: 'traslados' },
+    { modelo: DetallesPack,              nombre: 'packs' }
+];
+
+// Borrado físico de un producto. SOLO en desarrollo (middlewares/soloEnDesarrollo.js), para
+// limpiar productos de prueba. Las variaciones y reservas caen por CASCADE.
+//
+// Las fotos NO se borran de R2: el ambiente local puede compartir el bucket con producción, y
+// quitar el archivo dejaría sin foto al producto real.
+const eliminarProductoDesarrollo = async (req, res) => {
+    const { idProducto } = req.params;
+    const t = await db.transaction();
+    try {
+        const producto = await Productos.findByPk(idProducto, { transaction: t, lock: t.LOCK.UPDATE });
+        if (!producto) {
+            await t.rollback();
+            return res.status(404).json({ success: false, mensaje: 'Producto no encontrado.' });
+        }
+
+        const conteos = await Promise.all(HISTORIAL_PRODUCTO.map(({ modelo }) => modelo.count({ where: { idProducto }, transaction: t })));
+        const usadoEn = HISTORIAL_PRODUCTO.filter((_, i) => conteos[i] > 0).map(h => h.nombre);
+        if (usadoEn.length) {
+            await t.rollback();
+            return res.status(409).json({ success: false, mensaje: `No se puede eliminar: el producto aparece en ${usadoEn.join(', ')}.` });
+        }
+
+        await Stock.destroy({ where: { idProducto }, transaction: t });
+        await Imagenes.destroy({ where: { idProducto }, transaction: t });
+        await producto.destroy({ transaction: t });
+        await t.commit();
+    } catch (e) {
+        if (!t.finished) await t.rollback().catch(() => {});
+        console.error('eliminarProductoDesarrollo:', e);
+        return res.status(500).json({ success: false, mensaje: 'No se pudo eliminar el producto.' });
+    }
+    return res.json({ success: true, mensaje: 'Producto eliminado.' });
 };
 
 const editarProducto = async (req, res) => {
@@ -296,7 +344,7 @@ const saveProduct = async (req, res, next) => {
                 const mensaje = `Imagen ${i + 1} (${file.originalname}): ${foto.mensaje}`;
                 return res.status(400).json({ mensaje, errores: { imagenes: mensaje } });
             }
-            fotosWebp[i] = foto.buffer;
+            fotosWebp[i] = foto;
         }
 
         // La categoría/subcategoría tampoco se validaba en el servidor: idCategoria es un
@@ -327,6 +375,11 @@ const saveProduct = async (req, res, next) => {
         }
 
         const descripcionLimpia = sanitizarHTML(req.body.descripcion); // Usamos el name="descripcion" del pug
+        const metaDescripcion = String(req.body.metaDescripcion ?? '').replace(/\s+/g, ' ').trim() || null;
+        if (metaDescripcion?.length > 160) {
+            const mensaje = 'La meta descripción admite máximo 160 caracteres.';
+            return res.status(400).json({ mensaje, errores: { metaDescripcion: mensaje } });
+        }
         const activo = req.body.activo === 'on' || req.body.activo === true;
         const web = req.body.web === 'on' || req.body.web === true;
         const slug = req.body.slug?.trim() ||
@@ -403,6 +456,7 @@ const saveProduct = async (req, res, next) => {
                         precioVentaMayoristaSurtido,
                         costo,
                         descripcion: descripcionLimpia,
+                        metaDescripcion,
                         activo,
                         web,
                         tags: req.body.tags
@@ -414,7 +468,7 @@ const saveProduct = async (req, res, next) => {
                         valor: 0
                     }, { transaction: t });
 
-                    idsCreados.push({ idProducto: nuevoProducto.idProducto, sku: skuCombo, idColor: combo.idColor });
+                    idsCreados.push({ idProducto: nuevoProducto.idProducto, nombre: nombreFinal, idColor: combo.idColor });
                 }
                 await t.commit();
             } catch (errorTransaccion) {
@@ -430,8 +484,8 @@ const saveProduct = async (req, res, next) => {
                     for (const idx of indices) {
                         const file = req.files[idx];
                         if (!file) continue;
-                        const nombreArchivo = `${creado.sku}-${Date.now()}-${idx}.webp`;
-                        const bufferOptimizado = fotosWebp[idx];
+                        const nombreArchivo = nombreArchivoFoto(creado.nombre);
+                        const { buffer: bufferOptimizado, ancho, alto } = fotosWebp[idx];
                         await new Upload({
                             client: s3Client,
                             params: { Bucket: process.env.R2_BUCKET_NAME, Key: `productos/${nombreArchivo}`, Body: bufferOptimizado, ContentType: 'image/webp' }
@@ -439,6 +493,7 @@ const saveProduct = async (req, res, next) => {
                         await Imagenes.create({
                             idProducto: creado.idProducto,
                             nombreImagen: nombreArchivo,
+                            ancho, alto,
                             tipo: esPrimera ? 'principal' : 'galeria'
                         });
                         esPrimera = false;
@@ -473,6 +528,7 @@ const saveProduct = async (req, res, next) => {
             precioVentaMayoristaSurtido,
             costo,
             descripcion: descripcionLimpia,
+            metaDescripcion,
             activo,
             web,
             tags: req.body.tags
@@ -487,6 +543,10 @@ const saveProduct = async (req, res, next) => {
                 return res.status(404).json({ mensaje: 'Producto no encontrado' });
             }
             slugAnterior = producto.slug;
+
+            // Una ficha publicada conserva su dirección aunque cambie de nombre: los enlaces
+            // compartidos y los de Google apuntan ahí, y la web no redirige desde la vieja.
+            if (producto.web && producto.slug) datosParaDB.slug = producto.slug;
 
             // Actualizamos usando el objeto limpio
             await producto.update(datosParaDB);
@@ -527,16 +587,12 @@ const saveProduct = async (req, res, next) => {
         // 4. Borrado de Imágenes (Bloque Independiente)
         if (imagenes_borrar) {
             const idsBorrar = Array.isArray(imagenes_borrar) ? imagenes_borrar : [imagenes_borrar];
-            const imagenesAEliminar = await Imagenes.findAll({ where: { idMultimedia: idsBorrar } });
-
-            for (const img of imagenesAEliminar) {
-                const deleteParams = {
-                    Bucket: process.env.R2_BUCKET_NAME,
-                    Key: `productos/${img.nombreImagen}`,
-                };
-                await s3Client.send(new DeleteObjectCommand(deleteParams));
-            }
-            await Imagenes.destroy({ where: { idMultimedia: idsBorrar } });
+            // Solo fotos de ESTE producto. El archivo puede ser el mismo de otras tallas del
+            // color: se borra de R2 únicamente si ya nadie lo usa.
+            const deEsteProducto = { idMultimedia: idsBorrar, idProducto: idReal };
+            const imagenesAEliminar = await Imagenes.findAll({ where: deEsteProducto, attributes: ['nombreImagen'], raw: true });
+            await Imagenes.destroy({ where: deEsteProducto });
+            await borrarFotosSinUso(imagenesAEliminar.map(i => i.nombreImagen));
         } // <--- AQUÍ SE CIERRA EL IF DE BORRADO
 
         // 5. Subida de Nuevas Imágenes (Bloque Independiente)
@@ -547,9 +603,8 @@ const saveProduct = async (req, res, next) => {
             const mapaColorNuevas = JSON.parse(imagenes_color_nuevas || '{}');
 
             const uploadPromises = req.files.map(async (file, index) => {
-                // El SKU del producto guardado, no el del body: ya no llega del formulario.
-                const nombreArchivo = `${producto.sku}-${Date.now()}-${index}.webp`;
-                const bufferOptimizado = fotosWebp[index];
+                const nombreArchivo = nombreArchivoFoto(producto.nombreProducto);
+                const { buffer: bufferOptimizado, ancho, alto } = fotosWebp[index];
 
                 const parallelUploads3 = new Upload({
                     client: s3Client,
@@ -565,6 +620,7 @@ const saveProduct = async (req, res, next) => {
                 return {
                     idProducto: idReal,
                     nombreImagen: nombreArchivo,
+                    ancho, alto,
                     idAtributoColor: mapaColorNuevas[index] || null,
                     tipo: (!tienePrincipal && index === 0) ? 'principal' : 'galeria'
                 };
@@ -572,6 +628,9 @@ const saveProduct = async (req, res, next) => {
             const imagenesData = await Promise.all(uploadPromises);
             await Imagenes.bulkCreate(imagenesData);
         }
+
+        // Si se quitó la principal, la siguiente foto toma su lugar.
+        await asegurarPrincipal([idReal]);
 
         // 6. Respuesta final (Fuera de los bloques condicionales)
         res.json({ success: true, mensaje: 'Producto procesado con éxito', idProducto: idReal });
@@ -694,7 +753,8 @@ const filterProductListJson = async (req, res) => {
         // 2. Usamos findAndCountAll para obtener 'count' (total) y 'rows' (productos de la página)
         const { count, rows: productosInstancias } = await Productos.findAndCountAll({
             where: condiciones,
-            include: [{ association: 'imagenes', required: false }],
+            attributes: COLUMNAS_LISTADO,
+            include: [{ association: 'imagenes', attributes: ['nombreImagen', 'tipo'], required: false }],
             // createdAt solo no alcanza como orden: una importación masiva (u otro alta por
             // lote) deja muchos productos con el mismo segundo exacto — 423 productos de esta
             // tabla comparten un único valor de createdAt ahora mismo. Sin un desempate único
@@ -799,6 +859,7 @@ export {
     listaProductos,
     verProducto,
     trasladarProductoAdmin,
+    eliminarProductoDesarrollo,
     editarProducto,
     saveProduct,
     skuJson,

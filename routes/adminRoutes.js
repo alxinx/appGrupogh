@@ -2,7 +2,7 @@ import express from "express";
 const routes = express.Router(); // 2. Definir router antes de usarlo
 import { dashboard, dashboardSettings, municipiosJson, categoriasJson, adminSseConnect, getStockBajoGlobal, getStockBajoPorTienda, getVentasPdv30d, getCarteraUrgente } from '../controller/admin/tableroController.js';
 import { dashboardStores, newStore, saveStoreBasic, verTienda, editarTienda, storeInventory, storeEmployers, storeDocuments, filterStoreInventoryJson, storeTrasladosTienda, getTrasladosTiendaJSON, getTiendaDocumentos, subirDocumentoTienda, eliminarDocumentoTienda } from '../controller/admin/tiendasController.js';
-import { dashboardInventorys, saveProduct, listaProductos, verProducto, editarProducto, skuJson, familiaSugerenciasJson, filterProductListJson, jsonImageProduct, jsonUnicidad, trasladarProductoAdmin } from '../controller/admin/productosController.js';
+import { dashboardInventorys, saveProduct, listaProductos, verProducto, editarProducto, skuJson, familiaSugerenciasJson, filterProductListJson, jsonImageProduct, jsonUnicidad, trasladarProductoAdmin, eliminarProductoDesarrollo } from '../controller/admin/productosController.js';
 import { billingToday, getTiendasStatsHoy, getTiendaStatsHoyDetalle, getEgresosDiaTienda, getFacturasJSON, getPagosHoyPorMetodo } from '../controller/admin/tiendasVentasController.js';
 import { stockTotalProducto, unidadesVendidasProducto, diasInventarioProducto, stockPorTiendaProducto, ventasHistoricoProducto, ventasPorTiendaProducto } from '../controller/admin/productosEstadisticasController.js';
 import { batchBuyOrder, saveBatchOrder } from '../controller/admin/compraProductosController.js';
@@ -11,6 +11,7 @@ import { dashboardEmployees, newEmployer, saveEmployee, checkDocumentoPersonal, 
 import { dashboardSupplier, newSupplier, verProveedor, actualizarProveedor, cambiarEstadoProveedorHandler, saveSupplier, checkNitSupplier, verificarCuentaProveedor, verDocumentoProveedor, filterSupplierListJson } from '../controller/admin/proveedoresController.js';
 import { exportarProductos } from '../controller/admin/exportarProductosController.js';
 import { familiasPreciosMasivos, productosPreciosMasivos, editarPreciosMasivos, historialPreciosProducto } from '../controller/admin/preciosProductosController.js';
+import { homeFotosFamilia, familiasFotosJson, fotosFamiliaJson, subirFotoColor, quitarFotoColor, elegirPrincipal, moverFoto, webColor, redactarTextos, guardarTextos, completarTallas } from '../controller/admin/fotosFamiliaController.js';
 import { imprimirEtiquetaSKU } from '../controller/admin/etiquetasProductoController.js';
 import { exportarFacturasTienda } from '../controller/admin/facturasExcelController.js';
 import { getCajasAbiertasPorFecha, autorizarFacturaExtemporanea, destrabarCuadreTienda, getCajasCerradasAdmin, getAdminCuadrePDF, storeCierresCaja, getCierresCajaListaJSON, getCierreCajaDatosJSON, getCierreFacturasJSON, getCierreEgresosJSON } from '../controller/admin/cierresCajaController.js';
@@ -98,6 +99,7 @@ import uploadImages, { MAX_IMAGENES } from '../middlewares/uploadImages.js';
 import uploadMixed from '../middlewares/uploadMixed.js'; // Importamos el middleware mixto
 import { recibirQr } from '../middlewares/uploadQr.js';
 import qrUploadRateLimit from '../middlewares/qrUploadRateLimit.js';
+import { soloEnDesarrollo } from '../middlewares/soloEnDesarrollo.js';
 import apiRateLimit from '../middlewares/apiRateLimit.js';
 import { subirComprobantesMovimiento } from '../middlewares/uploadComprobantes.js';
 import uploadExcel from '../middlewares/uploadExcel.js';
@@ -143,6 +145,18 @@ routes.get('/api/inventario/empleado/validar/:codigo', pInv('EDIT'), apiRateLimi
 routes.post('/inventario/precios-masivos', pInv('EDIT'),
     verificarCodigoEmpleadoAdmin, verificarPermisoEmpleado('Inventario y Productos', 'administrativo', 'EDIT'),
     editarPreciosMasivos);
+// Fotos por familia: una foto por color, para todas sus tallas (helpers/fotosProducto.js).
+routes.get('/inventario/fotos', pInv('EDIT'), homeFotosFamilia);
+routes.get('/inventario/fotos/api', pInv('EDIT'), soloDesdeLaApp, familiasFotosJson);
+routes.get('/inventario/fotos/api/:idFamilia', pInv('EDIT'), soloDesdeLaApp, fotosFamiliaJson);
+routes.post('/inventario/fotos/api/completar-tallas', pInv('EDIT'), completarTallas);
+routes.post('/inventario/fotos/api/:idFamilia', pInv('EDIT'), uploadImages.single('foto'), subirFotoColor);
+routes.post('/inventario/fotos/api/:idFamilia/quitar', pInv('EDIT'), quitarFotoColor);
+routes.post('/inventario/fotos/api/:idFamilia/principal', pInv('EDIT'), elegirPrincipal);
+routes.post('/inventario/fotos/api/:idFamilia/mover', pInv('EDIT'), moverFoto);
+routes.post('/inventario/fotos/api/:idFamilia/web', pInv('EDIT'), webColor);
+routes.post('/inventario/fotos/api/:idFamilia/redactar', pInv('EDIT'), redactarTextos);
+routes.post('/inventario/fotos/api/:idFamilia/textos', pInv('EDIT'), guardarTextos);
 routes.get('/inventario/ver/:idProducto', pInv('READ'), verProducto)
 routes.get('/inventario/editar/:idProducto', pInv('EDIT'), editarProducto)
 routes.get('/inventario/batch/', pInv('CREATE'), batchBuyOrder)
@@ -605,6 +619,8 @@ routes.get('/api/inventario/:idProducto/historial-precios', pInv('READ'), histor
 routes.get('/api/inventario/:idProducto/ventas-historico', pInv('READ'), ventasHistoricoProducto);
 routes.get('/api/inventario/:idProducto/ventas-por-tienda', pInv('READ'), ventasPorTiendaProducto);
 routes.post('/api/inventario/:idProducto/traslado', pInv('EDIT'), trasladarProductoAdmin);
+// Solo existe en desarrollo (NODE_ENV=development): en producción responde 404.
+routes.post('/api/inventario/:idProducto/eliminar', soloEnDesarrollo, pInv('DELETE'), eliminarProductoDesarrollo);
 
 
 // DASHBOARD PRINCIPAL

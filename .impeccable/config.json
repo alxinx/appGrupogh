@@ -31,6 +31,15 @@
         ],
         "createdAt": "2026-12-20T18:40:04.630Z",
         "reason": "Agent: bundle compilado de frontend/src/compartido/ubicacion; el detector sobre las fuentes no marca nada. Lo que coincide son los puntos de estado (bg-*-500, sin texto) y la nota bg-slate-50 + text-slate-600 (gris neutro, ~7:1)"
+      },
+      {
+        "rule": "gray-on-color",
+        "value": "*",
+        "files": [
+          "public/apps/assets/fotosFamilia-*.js"
+        ],
+        "createdAt": "2026-12-25T23:33:07.668Z",
+        "reason": "Claude: falso positivo. Ramas excluyentes de la estrella en PanelFamilia.tsx: activa slate-900 sobre amber-400; inactiva slate-600 sobre blanco"
       }
     ]
   }

@@ -4,7 +4,7 @@ import { Op, fn, col, literal } from 'sequelize';
 import { BannersWeb, CenefasWeb, SeccionesWeb, PopupWeb, EtiquetasWeb, Categorias, Productos, Imagenes, Stock, Atributos, VariacionesProducto, DetallesFactura, FacturaClientes, PaginasWeb, PuntosDeVenta, Familia } from '../../models/index.js';
 import { SOPORTE_WHATSAPP } from '../../config/marca.js';
 import { paginaPedida } from '../../helpers/helpers.js';
-import { TIPOS_PUNTO_VENDIBLE, urlProductosR2 } from '../../helpers/catalogoWeb.js';
+import { TIPOS_PUNTO_VENDIBLE, COLUMNAS_FOTO, fotosWeb, idsDeAtributos, sqlProductosConAtributo } from '../../helpers/catalogoWeb.js';
 
 // Clave laxa para emparejar nombres de color escritos distinto: sin tildes, sin espacios
 // ni signos, en mayúsculas. Así "Vino Tinto" y "Vinotinto" son lo mismo.
@@ -12,10 +12,10 @@ const claveColor = (texto) => String(texto || '')
     .normalize('NFD').replace(/[̀-ͯ]/g, '')
     .toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-// Hoy NINGÚN producto tiene variación de tipo COLOR cargada: el color solo está en el
-// nombre ("Top Berlin Vino Tinto"). Como la familia es el nombre sin el color, lo que
+// Respaldo para un producto sin variación de COLOR: el color solo está en el nombre
+// ("Top Berlin Vino Tinto"). Como la familia es el nombre sin el color, lo que
 // sobra al quitarle el prefijo de la familia ES el color de ese hermano.
-// Si algún día se cargan variaciones COLOR de verdad, ésas mandan (ver getProducto).
+// Si el producto tiene su variación de COLOR, ésa manda (ver getProducto).
 const colorDesdeNombre = (nombreProducto, nombreFamilia) => {
     const claveFam = claveColor(nombreFamilia);
     if (!claveFam) return null;
@@ -246,7 +246,7 @@ export const getCatalogo = async (req, res) => {
             if (!tallaIds.length) return res.json({ productos: [], total: 0, paginas: 0, paginaActual: page });
             where[Op.and] = [
                 ...(where[Op.and] ?? []),
-                literal(`idProducto IN (SELECT idProducto FROM VARIACION_PRODUCTO WHERE idAtributos IN (${tallaIds.join(',')}))`)
+                literal(sqlProductosConAtributo(tallaIds))
             ];
         }
 
@@ -260,7 +260,7 @@ export const getCatalogo = async (req, res) => {
             if (!colorIds.length) return res.json({ productos: [], total: 0, paginas: 0, paginaActual: page });
             where[Op.and] = [
                 ...(where[Op.and] ?? []),
-                literal(`idProducto IN (SELECT idProducto FROM VARIACION_PRODUCTO WHERE idAtributos IN (${colorIds.join(',')}))`)
+                literal(sqlProductosConAtributo(colorIds))
             ];
         }
 
@@ -331,7 +331,7 @@ export const getCatalogo = async (req, res) => {
             include: [{
                 model: Imagenes,
                 as: 'imagenes',
-                attributes: ['nombreImagen'],
+                attributes: COLUMNAS_FOTO,
                 where: { tipo: 'principal' },
                 required: false,
                 limit: 1
@@ -374,9 +374,8 @@ export const getCatalogo = async (req, res) => {
             mapaVentas = Object.fromEntries(ventas.map(r => [r.idProducto, parseFloat(r.total) || 0]));
         }
 
-        const r2 = urlProductosR2();
         const productos = rows.map(p => {
-            const img = p.imagenes?.[0]?.nombreImagen;
+            const [foto] = fotosWeb(p.imagenes);
             return {
                 idProducto:       p.idProducto,
                 nombreProducto:   p.nombreProducto,
@@ -384,7 +383,9 @@ export const getCatalogo = async (req, res) => {
                 precio:           parseFloat(p.precioVentaPublicoFinal) || 0,
                 precioMayorista:  parseFloat(p.precioVentaMayorista)    || 0,
                 idCategoria:      p.idCategoria,
-                imagen:           img ? `${r2}${img}` : null,
+                imagen:           foto?.url   ?? null,
+                imagenAncho:      foto?.ancho ?? null,
+                imagenAlto:       foto?.alto  ?? null,
                 stockGlobal:      mapaStock[p.idProducto]  ?? 0,
                 unidadesVendidas: mapaVentas[p.idProducto] ?? 0,
                 esTopVentas:      topVentas.has(p.idProducto)
@@ -450,7 +451,7 @@ export const getFiltros = async (req, res) => {
             );
             const ids = tallaRows.map(r => r.idAtributo).filter(Boolean);
             if (!ids.length) return res.json({ tallas: [], colores: [], precioMin: 0, precioMax: 0 });
-            conds.push(`p.idProducto IN (SELECT idProducto FROM VARIACION_PRODUCTO WHERE idAtributos IN (${ids.join(',')}))`);
+            conds.push(sqlProductosConAtributo(ids, 'p.idProducto'));
         }
 
         const where = conds.join(' AND ');
@@ -458,7 +459,7 @@ export const getFiltros = async (req, res) => {
         const [atribRows] = await Atributos.sequelize.query(`
             SELECT DISTINCT a.idAtributo, a.tipo, a.valor, a.codigo1, a.codigo2
             FROM ATRIBUTOS a
-            INNER JOIN VARIACION_PRODUCTO vp ON CAST(vp.idAtributos AS UNSIGNED) = a.idAtributo
+            INNER JOIN VARIACION_PRODUCTO vp ON FIND_IN_SET(a.idAtributo, REPLACE(vp.idAtributos, '|', ','))
             INNER JOIN PRODUCTOS p ON p.idProducto = vp.idProducto
             WHERE ${where}
             ORDER BY a.tipo, a.valor
@@ -493,12 +494,12 @@ export const getProducto = async (req, res) => {
             },
             attributes: [
                 'idProducto', 'nombreProducto', 'slug', 'idCategoria', 'idFamilia',
-                'precioVentaPublicoFinal', 'precioVentaMayorista', 'tax', 'sku', 'tags', 'descripcion'
+                'precioVentaPublicoFinal', 'precioVentaMayorista', 'tax', 'sku', 'tags', 'descripcion', 'metaDescripcion'
             ],
             include: [{
                 model: Imagenes,
                 as: 'imagenes',
-                attributes: ['nombreImagen', 'tipo'],
+                attributes: COLUMNAS_FOTO,
                 required: false
             }]
         });
@@ -517,7 +518,7 @@ export const getProducto = async (req, res) => {
                 Productos.findAll({
                     where: { idFamilia: producto.idFamilia, activo: true, web: true },
                     attributes: ['idProducto', 'nombreProducto', 'slug', 'precioVentaPublicoFinal', 'precioVentaMayorista'],
-                    include: [{ model: Imagenes, as: 'imagenes', attributes: ['nombreImagen', 'tipo'], required: false }],
+                    include: [{ model: Imagenes, as: 'imagenes', attributes: COLUMNAS_FOTO, required: false }],
                     order: [['nombreProducto', 'ASC'], ['idProducto', 'ASC']]
                 }),
                 Familia.findByPk(producto.idFamilia, { attributes: ['nombreFamilia'], raw: true })
@@ -568,7 +569,7 @@ export const getProducto = async (req, res) => {
             attributes: ['idProducto', 'idAtributos'],
             raw: true
         });
-        const atributoIds = [...new Set(variaciones.map(v => parseInt(v.idAtributos)).filter(Boolean))];
+        const atributoIds = [...new Set(variaciones.flatMap(v => idsDeAtributos(v.idAtributos)))];
 
         const atributosPorId = new Map();
         if (atributoIds.length) {
@@ -586,17 +587,31 @@ export const getProducto = async (req, res) => {
             const colores = [], tallas = [];
             for (const v of variaciones) {
                 if (v.idProducto !== idProducto) continue;
-                const a = atributosPorId.get(parseInt(v.idAtributos));
-                if (!a || vistos.has(a.idAtributo)) continue;
-                vistos.add(a.idAtributo);
-                if (a.tipo === 'COLOR')      colores.push({ idAtributo: a.idAtributo, valor: a.valor, codigo1: a.codigo1 });
-                else if (a.tipo === 'TALLA') tallas.push({ idAtributo: a.idAtributo, valor: a.valor });
+                for (const id of idsDeAtributos(v.idAtributos)) {
+                    const a = atributosPorId.get(id);
+                    if (!a || vistos.has(id)) continue;
+                    vistos.add(id);
+                    if (a.tipo === 'COLOR')      colores.push({ idAtributo: id, valor: a.valor, codigo1: a.codigo1 });
+                    else if (a.tipo === 'TALLA') tallas.push({ idAtributo: id, valor: a.valor });
+                }
             }
             return { colores, tallas };
         };
 
         const stockGlobal = stockPorProducto.get(producto.idProducto) || 0;
         const { colores, tallas } = atributosDeProducto(producto.idProducto);
+
+        // Dos hermanos pueden ser del mismo color en distinta talla (cada talla también es un
+        // producto). Ahí el color solo no los distingue en el selector: se le suma la talla.
+        const atributosFamilia = new Map(hermanos.map(h => [h.idProducto, atributosDeProducto(h.idProducto)]));
+        const vecesColor = new Map();
+        for (const { colores: [c] } of atributosFamilia.values()) {
+            if (c) vecesColor.set(c.idAtributo, (vecesColor.get(c.idAtributo) || 0) + 1);
+        }
+        const etiquetaColor = (color, talla) => {
+            const conTalla = vecesColor.get(color.idAtributo) > 1 && talla && !/^[uú]nica$/i.test(talla.valor);
+            return conTalla ? `${color.valor} · ${talla.valor}` : color.valor;
+        };
 
         // Nombre de categoría — idCategoria puede ser "padre|hijo", tomamos el hijo si existe
         const catId = parseInt(String(producto.idCategoria).split('|').pop()) || parseInt(producto.idCategoria);
@@ -605,7 +620,7 @@ export const getProducto = async (req, res) => {
             raw: true
         }).catch(() => null);
 
-        const r2 = urlProductosR2();
+        const fotos = fotosWeb(producto.imagenes);
         return res.json({
             success: true,
             producto: {
@@ -620,8 +635,11 @@ export const getProducto = async (req, res) => {
                 sku:            producto.sku,
                 tags:           producto.tags,
                 descripcion:    producto.descripcion,
-                imagenes:       producto.imagenes.map(i => ({ url: `${r2}${i.nombreImagen}`, tipo: i.tipo })),
-                imagen:         producto.imagenes[0] ? `${r2}${producto.imagenes[0].nombreImagen}` : null,
+                metaDescripcion: producto.metaDescripcion,
+                imagenes:       fotos,
+                imagen:         fotos[0]?.url   ?? null,
+                imagenAncho:    fotos[0]?.ancho ?? null,
+                imagenAlto:     fotos[0]?.alto  ?? null,
                 stockGlobal,
                 colores,
                 tallas,
@@ -632,19 +650,21 @@ export const getProducto = async (req, res) => {
                 // si se mandara el id del producto abierto se vendería el color equivocado.
                 familia: familiaRow?.nombreFamilia ?? null,
                 familiares: hermanos.map(h => {
-                    const { colores: c, tallas: t } = atributosDeProducto(h.idProducto);
-                    const imgs = (h.imagenes || []).map(i => `${r2}${i.nombreImagen}`);
-                    // La variación COLOR cargada manda; si no hay (hoy no hay ninguna en la
-                    // base), se deduce del nombre restándole el de la familia.
-                    const nombreColor = c[0]?.valor ?? colorDesdeNombre(h.nombreProducto, familiaRow?.nombreFamilia);
+                    const { colores: c, tallas: t } = atributosFamilia.get(h.idProducto);
+                    const fotosHermano = fotosWeb(h.imagenes);
+                    // La variación COLOR cargada manda; sin ella se deduce del nombre
+                    // restándole el de la familia.
+                    const nombreColor = c[0] ? etiquetaColor(c[0], t[0]) : colorDesdeNombre(h.nombreProducto, familiaRow?.nombreFamilia);
                     return {
                         idProducto:      h.idProducto,
                         nombreProducto:  h.nombreProducto,
                         slug:            h.slug,
                         precio:          parseFloat(h.precioVentaPublicoFinal) || 0,
                         precioMayorista: parseFloat(h.precioVentaMayorista) || 0,
-                        imagen:          imgs[0] ?? null,
-                        imagenes:        imgs,
+                        imagen:          fotosHermano[0]?.url ?? null,
+                        // Solo las URL: lo lee la versión del sitio anterior a `fotos`.
+                        imagenes:        fotosHermano.map(i => i.url),
+                        fotos:           fotosHermano,
                         stockGlobal:     stockPorProducto.get(h.idProducto) || 0,
                         color:           nombreColor,
                         colorHex:        c[0]?.codigo1 ?? hexDeColor(nombreColor),

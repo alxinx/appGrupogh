@@ -83,10 +83,12 @@ export async function aWebp(buffer, { calidad = 82, anchoMaximo = null, caja = n
  * Valida una imagen subida y la devuelve convertida a WebP, en un paso. Para las que no son
  * documentos (fotos de producto, foto de perfil): esas no pasan por `subirComprobantes`
  * porque se guardan en otras tablas, pero cumplen la misma regla (CLAUDE.md §5.9).
- * @returns `{ ok: true, buffer }` o `{ ok: false, mensaje }`
+ * @returns `{ ok: true, buffer, ancho, alto }` (medidas ya convertida) o `{ ok: false, mensaje }`
  */
 export async function imagenAWebpSegura(buffer, { maxBytes = 5 * 1024 * 1024, minLado = 200, calidad = 80, caja = null, anchoMaximo = null } = {}) {
     const revision = await validarImagen(buffer, { maxBytes, minLado });
     if (!revision.ok) return revision;
-    return { ok: true, buffer: await aWebp(buffer, { calidad, caja, anchoMaximo }) };
+    const webp = await aWebp(buffer, { calidad, caja, anchoMaximo });
+    const { width, height } = await sharp(webp).metadata();
+    return { ok: true, buffer: webp, ancho: width, alto: height };
 }

@@ -28,6 +28,11 @@ div(class="flex items-center gap-3 justify-center md:justify-end flex-wrap")
                     class="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:bg-pink-50 focus-visible:text-pink-700 outline-none text-left")
                     i(class="fi fi-rr-dollar w-4 text-center text-pink-500")
                     span Editar precios masivamente
+                if puedeAdmin('Inventario y Productos', 'EDIT')
+                    a#opcion-fotos-familia(href="/admin/inventario/fotos" role="menuitem"
+                        class="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:bg-pink-50 focus-visible:text-pink-700 outline-none text-left")
+                        i(class="fi fi-rr-picture w-4 text-center text-pink-500")
+                        span Subir fotos por familia
                 button#opcion-exportar-productos(type="button" role="menuitem"
                     class="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:bg-pink-50 focus-visible:text-pink-700 outline-none text-left")
                     i(class="fi fi-rr-file-excel w-4 text-center icono-excel")
@@ -44,6 +49,13 @@ div(class="flex items-center gap-3 justify-center md:justify-end flex-wrap")
             button(class="btn btn-secondary flex items-center gap-2")
                 i(class="fi fi-rr-print")
                 | Imprime SKU
+
+        //- Solo en desarrollo (NODE_ENV=development). En producción la ruta tampoco existe.
+        if esDesarrollo && puedeAdmin('Inventario y Productos', 'DELETE')
+            button#btn-eliminar-producto(type="button" data-nombre=producto.nombreProducto data-sku=producto.sku
+                class="btn btn-secondary flex items-center gap-2 text-rose-600")
+                i(class="fi fi-rr-trash")
+                | Eliminar producto (desarrollo)
 
         a(href=`/admin/inventario/editar/${producto.idProducto}`)
             button(class="btn btn-danger flex items-center gap-2")

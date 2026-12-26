@@ -9,10 +9,10 @@ const storage = multer.memoryStorage();
  * mínimo: con 13 colores, 10 no alcanzaba y la petición moría con "Too many files".
  *
  * Ojo al subirlo más: multer usa memoryStorage, así que el tope real es
- * MAX_IMAGENES × 2 MB retenidos en memoria por cada petición simultánea.
+ * MAX_IMAGENES × MAX_BYTES_IMAGEN (30 × 5 MB = 150 MB) retenidos en memoria por cada petición simultánea.
  */
 export const MAX_IMAGENES = parseInt(process.env.MAX_IMAGENES_PRODUCTO) || 30;
-export const MAX_BYTES_IMAGEN = 2 * 1024 * 1024;
+export const MAX_BYTES_IMAGEN = 5 * 1024 * 1024;
 
 const filtroArchivo = (req, file, cb) => {
     if (file.mimetype.startsWith('image/')) {

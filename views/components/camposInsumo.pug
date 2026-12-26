@@ -121,5 +121,5 @@ mixin camposInsumo(opts)
                 div#icono-imagen(class=`w-14 h-14 bg-white shadow-sm rounded-full flex items-center justify-center mb-2 text-purple-500 ${m && m.imagenUrl ? 'hidden' : ''}`)
                     i.fi-rr-picture.text-2xl
                 span#nombre-archivo-imagen(class="text-sm font-bold text-gray-600")= m && m.imagenUrl ? 'Foto actual del material' : 'Sube o arrastra la foto del material'
-                span(class="text-xs text-gray-400 mt-1")= m ? 'JPG, PNG o WebP, hasta 2MB — deja esto vacío para conservar la foto actual' : 'JPG, PNG o WebP, hasta 2MB'
+                span(class="text-xs text-gray-400 mt-1")= m ? 'JPG, PNG o WebP, hasta 5MB — deja esto vacío para conservar la foto actual' : 'JPG, PNG o WebP, hasta 5MB'
         p#error-imagen(class="label-error text-xs hidden")

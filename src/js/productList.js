@@ -1,4 +1,5 @@
 import { tituloLista as tc } from '../../helpers/textoLista.js';
+import { escaparHtml } from './escaparHtml.js';
 import { activarMenuMas } from './menuMasAcciones.js';
 import { abrirExportarProductos } from './exportarProductos.js';
 import { abrirPreciosMasivos } from './preciosMasivos.js';
@@ -36,10 +37,10 @@ import { abrirPreciosMasivos } from './preciosMasivos.js';
 
             contenedor.innerHTML += `
                 <tr class="border-b border-gray-100 hover:bg-gray-50 transition-colors">
-                    <td class="p-4"><img src="${imagenUrl}" class="w-12 h-12 object-cover rounded-lg shadow-sm"></td>
+                    <td class="p-4"><img src="${escaparHtml(imagenUrl)}" class="w-12 h-12 object-cover rounded-lg shadow-sm"></td>
                     <td class="p-4">
-                        <div class="font-bold text-gray-800">${tc(producto.nombreProducto)}</div>
-                        <div class="text-xs text-gray-400">SKU: ${producto.sku}</div>
+                        <div class="font-bold text-gray-800">${escaparHtml(tc(producto.nombreProducto))}</div>
+                        <div class="text-xs text-gray-400">SKU: ${escaparHtml(producto.sku)}</div>
                     </td>
                     <td class="p-4 text-sm font-semibold text-gh-primary">
                          ${formatMoney(producto.precioVentaPublicoFinal, 0) ?? 0}
