@@ -8,6 +8,8 @@ import { Atributos, Categorias, Productos, VariacionesProducto, Imagenes, Stock,
 import { broadcast } from '../../helpers/sseManager.js';
 import { montoNoNegativo, sanitizarHTML, normalizarFamilia, familiaDesdeNombre, prefijoFamilia, paginaPedida } from '../../helpers/helpers.js';
 import { revalidarTienda } from '../../helpers/revalidarTienda.js';
+import { normalizarTexto } from '../../helpers/registroWeb.js';
+import { LIMITES_TEXTOS } from '../../helpers/textosFamilia.js';
 import { generarSlugDe, slugUnico, resolverIdFamilia, obtenerAtributosOrdenadosPorUso, siguienteSkuInterno } from '../../helpers/productos.js';
 import { Op, fn, col } from 'sequelize';
 import { crearConCodigo } from '../../helpers/secuencias.js';
@@ -375,17 +377,14 @@ const saveProduct = async (req, res, next) => {
         }
 
         const descripcionLimpia = sanitizarHTML(req.body.descripcion); // Usamos el name="descripcion" del pug
-        const metaDescripcion = String(req.body.metaDescripcion ?? '').replace(/\s+/g, ' ').trim() || null;
-        if (metaDescripcion?.length > 160) {
-            const mensaje = 'La meta descripción admite máximo 160 caracteres.';
+        const metaDescripcion = normalizarTexto(req.body.metaDescripcion) || null;
+        if (metaDescripcion?.length > LIMITES_TEXTOS.meta) {
+            const mensaje = `La meta descripción admite máximo ${LIMITES_TEXTOS.meta} caracteres.`;
             return res.status(400).json({ mensaje, errores: { metaDescripcion: mensaje } });
         }
         const activo = req.body.activo === 'on' || req.body.activo === true;
         const web = req.body.web === 'on' || req.body.web === true;
-        const slug = req.body.slug?.trim() ||
-            req.body.nombreProducto.toString().toLowerCase().trim()
-                .normalize('NFD').replace(/[̀-ͯ]/g, '')
-                .replace(/\s+/g, '-').replace(/[^\w\-]+/g, '').replace(/\-\-+/g, '-');
+        const slug = req.body.slug?.trim() || generarSlugDe(req.body.nombreProducto);
 
         const nombreProducto = req.body.nombreProducto
             .trim()

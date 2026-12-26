@@ -3,7 +3,7 @@
 import { archivosApp } from '../../helpers/appsReact.js';
 import { cambiarWebDeColor } from '../../helpers/publicacionWeb.js';
 import { redactarTextosFamilia } from '../../helpers/redaccionIa.js';
-import { guardarTextosFamilia, resumenTextosFamilia } from '../../helpers/textosFamilia.js';
+import { LIMITES_TEXTOS, colorMasLargo, guardarTextosFamilia, resumenTextosFamilia } from '../../helpers/textosFamilia.js';
 import { crearLimitador } from '../../middlewares/loginRateLimit.js';
 import { errorPublico } from '../../helpers/helpers.js';
 import { familiasConFotos, fotosDeFamilia, agregarFotoAColor, quitarFotoDeColor, elegirPrincipalDeColor, moverFotoDeColor, contarCompletables, completarFotosPorTalla } from '../../helpers/fotosProducto.js';
@@ -35,7 +35,7 @@ export const familiasFotosJson = responder('No se pudieron cargar las familias.'
 // GET /admin/inventario/fotos/api/:idFamilia
 export const fotosFamiliaJson = responder('No se pudo cargar la familia.', async (req) => {
     const [familia, textos] = await Promise.all([fotosDeFamilia(req.params.idFamilia), resumenTextosFamilia(req.params.idFamilia)]);
-    return { familia: { ...familia, textos } };
+    return { familia: { ...familia, textos: { ...textos, limites: LIMITES_TEXTOS, colorMasLargo: colorMasLargo(familia.colores.map(c => c.nombre)) } } };
 });
 
 // POST /admin/inventario/fotos/api/:idFamilia — multipart: foto, idColor, idFoto, principal ('1')

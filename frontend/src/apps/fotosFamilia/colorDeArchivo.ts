@@ -1,6 +1,7 @@
 // "venecia-negro-2.jpg" → el color Negro. Lógica pura (tests/fotosFamilia.test.js).
+import { sinTildes } from '../../compartido/texto.ts';   // con extensión: también lo carga Node en la prueba
 
-const palabras = (t: string) => ` ${t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+const palabras = (t: string) => ` ${sinTildes(t)
     .replace(/[^a-z0-9]+/g, ' ').replace(/([a-z])(\d)/g, '$1 $2').split(' ').filter(p => p && p !== 'y').join(' ')} `;
 
 /**

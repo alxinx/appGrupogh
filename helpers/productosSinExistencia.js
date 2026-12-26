@@ -2,7 +2,7 @@ import { Op, QueryTypes } from 'sequelize';
 import db from '../config/bd.js';
 import { PedidosWeb, DetallesPedidoWeb, Productos, ProductoSinExistencia, ProductoEstado } from '../models/index.js';
 import { wherePorAtender } from './pedidosWeb.js';
-import { revalidarTienda } from './revalidarTienda.js';
+import { revalidarProductos } from './revalidarTienda.js';
 
 // Suspende los productos que llevan MESES_SIN_EXISTENCIA en cero y reactiva los que el sistema
 // suspendió cuando les vuelve a entrar mercancía (decidido con el dueño el 2026-12-25).
@@ -119,7 +119,7 @@ export async function revisarProductosSinExistencia({ suspender = suspensionActi
 
     // La tienda regenera las fichas que cambiaron. Después del commit; nunca lanza.
     if (!simular) {
-        revalidarTienda('producto', ...[...resultado.suspendidos, ...resultado.reactivados].filter(p => p.web).map(p => p.slug));
+        revalidarProductos([...resultado.suspendidos, ...resultado.reactivados]);
     }
     return resultado;
 }

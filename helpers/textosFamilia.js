@@ -1,9 +1,11 @@
 import db from '../config/bd.js';
-import { Atributos, Familia } from '../models/index.js';
-import { PRODUCTOS_CON_COLOR, consultar, revalidar } from './fotosProducto.js';
+import { Atributos } from '../models/index.js';
+import { PRODUCTOS_CON_COLOR, consultar, exigirFamilia } from './fotosProducto.js';
 import { errorPublico, sanitizarHTML } from './helpers.js';
 import { escaparHtml } from '../src/js/escaparHtml.js';
 import { conReintentoPorBloqueo } from './reintentoBloqueo.js';
+import { normalizarTexto } from './registroWeb.js';
+import { revalidarProductos } from './revalidarTienda.js';
 
 // Textos de la web por familia (decidido con el dueño el 2026-12-25): se escriben una vez y
 // quedan en todos sus productos; `{color}` se cambia por el color de cada uno. Solo llenan lo
@@ -11,9 +13,10 @@ import { conReintentoPorBloqueo } from './reintentoBloqueo.js';
 
 export const LIMITES_TEXTOS = { base: 1500, descripcion: 3000, frase: 300, meta: 160, etiquetas: 255 };
 
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const plano = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 const enTexto = (color) => color.toLowerCase().replace(/\s*\+\s*/g, ' y ');
+
+/** El nombre de color más largo, como se escribe en un texto: con él se mide si la meta cabe. */
+export const colorMasLargo = (nombres) => nombres.map(enTexto).reduce((a, b) => (b.length > a.length ? b : a), '');
 
 /** Cambia `{color}` por el nombre del color, con mayúscula si abre el texto. */
 export function conColor(texto, color) {
@@ -23,8 +26,7 @@ export function conColor(texto, color) {
 
 /** Los colores de la familia con sus productos: `[{ idColor, nombre, ids }]`. */
 export async function coloresDeFamilia(idFamilia, transaction) {
-    const familia = UUID.test(String(idFamilia)) && await Familia.findByPk(idFamilia, { attributes: ['nombreFamilia'], raw: true, transaction });
-    if (!familia) throw errorPublico('La familia no existe.', 404);
+    const familia = await exigirFamilia(idFamilia, transaction);
     const productos = await consultar(`${PRODUCTOS_CON_COLOR} AND p.idFamilia = :idFamilia ORDER BY p.idProducto`, { idFamilia }, transaction);
     const nombres = new Map((await Atributos.findAll({ where: { idAtributo: [...new Set(productos.map(p => p.idColor))] }, attributes: ['idAtributo', 'valor'], raw: true, transaction }))
         .map(a => [a.idAtributo, a.valor]));
@@ -38,7 +40,6 @@ const VACIO = (campo) => `TRIM(COALESCE(${campo}, '')) = ''`;
 
 /** Cuántos productos de la familia siguen sin cada texto. */
 export async function resumenTextosFamilia(idFamilia) {
-    if (!UUID.test(String(idFamilia))) throw errorPublico('La familia no existe.', 404);
     const [r] = await consultar(`SELECT COUNT(*) productos, SUM(${VACIO('p.descripcion')}) sinDescripcion,
         SUM(${VACIO('p.metaDescripcion')}) sinMeta, SUM(${VACIO('p.tags')}) sinEtiquetas
         FROM PRODUCTOS p JOIN (${PRODUCTOS_CON_COLOR} AND p.idFamilia = :idFamilia) x ON x.idProducto = p.idProducto`, { idFamilia });
@@ -58,10 +59,10 @@ function etiquetasDe(generales, propia) {
 
 /** Guarda los textos en todos los productos con color de la familia. */
 export async function guardarTextosFamilia({ idFamilia, descripcion, metaDescripcion, etiquetas, frases, reemplazar = false }) {
-    const parrafos = String(descripcion ?? '').split(/\n+/).map(plano).filter(Boolean);
-    const meta = plano(metaDescripcion);
-    const generales = String(etiquetas ?? '').split(',').map(plano).filter(Boolean);
-    const frase = (id) => plano(frases?.[id]);
+    const parrafos = String(descripcion ?? '').split(/\n+/).map(normalizarTexto).filter(Boolean);
+    const meta = normalizarTexto(metaDescripcion);
+    const generales = String(etiquetas ?? '').split(',').map(normalizarTexto).filter(Boolean);
+    const frase = (id) => normalizarTexto(frases?.[id]);
     if (!parrafos.length && !meta && !generales.length) throw errorPublico('Escribe al menos la descripción, la meta descripción o las etiquetas.', 400);
     if (parrafos.join('\n').length > LIMITES_TEXTOS.descripcion) throw errorPublico(`La descripción admite máximo ${LIMITES_TEXTOS.descripcion} caracteres.`, 400);
 
@@ -86,6 +87,6 @@ export async function guardarTextosFamilia({ idFamilia, descripcion, metaDescrip
         }
         return { cambiados, productos };
     }));
-    revalidar(productos);
+    revalidarProductos(productos);
     return { productos: cambiados };
 }

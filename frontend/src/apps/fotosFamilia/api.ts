@@ -7,7 +7,9 @@ export type FotoGuardada = { nombre: string; url: string; tallas: string[]; prin
 export type ColorFamilia = { idColor: number; nombre: string; tonos: string[]; tallas: string[]; productos: number; sinFoto: number; fotos: FotoGuardada[];
     /** Publicación: productos activos, cuántos están en la web y qué les falta para salir. */
     activos: number; enWeb: number; faltaWeb: string[] };
-export type ResumenTextos = { productos: number; sinDescripcion: number; sinMeta: number; sinEtiquetas: number };
+export type ResumenTextos = { productos: number; sinDescripcion: number; sinMeta: number; sinEtiquetas: number;
+    /** Los mismos que valida el servidor. `colorMasLargo` sirve para medir la meta descripción. */
+    limites: { base: number; descripcion: number; frase: number; meta: number }; colorMasLargo: string };
 /** Los textos de la web de una familia. `{color}` se cambia por el color de cada producto. */
 export type Textos = { descripcion: string; metaDescripcion: string; etiquetas: string; frases: Record<string, string> };
 export type Familia = { idFamilia: string; nombre: string; colores: ColorFamilia[]; catalogoColores: string[]; textos: ResumenTextos };

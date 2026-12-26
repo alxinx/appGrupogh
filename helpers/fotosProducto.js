@@ -5,12 +5,12 @@ import { esDesarrollo } from '../config/entorno.js';
 import { Atributos, Familia, Imagenes } from '../models/index.js';
 import { borrarObjetos } from './almacenamientoDocumentos.js';
 import { urlProductosR2 } from './catalogoWeb.js';
-import { errorPublico } from './helpers.js';
+import { errorPublico, esUUID } from './helpers.js';
 import { generarSlugDe } from './productos.js';
 import { imagenAWebpSegura } from './imagenSegura.js';
 import { subirImagenR2 } from './imagenesWeb.js';
 import { conReintentoPorBloqueo } from './reintentoBloqueo.js';
-import { revalidarTienda } from './revalidarTienda.js';
+import { revalidarProductos } from './revalidarTienda.js';
 
 // Fotos de producto por familia y color (decidido con el dueño el 2026-12-25). Cada color y
 // talla es un producto aparte, pero la foto de "Negro" sirve para todas las tallas de Negro:
@@ -27,8 +27,6 @@ export function nombreArchivoFoto(texto, id = randomUUID()) {
     const base = generarSlugDe(texto ?? '').slice(0, 58).replace(/^[-_]+|[-_]+$/g, '') || 'producto';
     return `${base}-${id}.webp`;
 }
-
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 // Productos de una familia con su talla, su color, cuántas fotos tienen y lo que hace falta
 // para publicarlos en la web (helpers/publicacionWeb.js). idAtributos es
@@ -90,8 +88,6 @@ export async function borrarFotosSinUso(nombres) {
     }
 }
 
-export const revalidar = (productos) => revalidarTienda('producto', ...productos.filter(p => p.web).map(p => p.slug));
-
 // Un producto (alias x de PRODUCTOS_CON_COLOR) que cumple todo para salir en la web.
 const LISTO_PARA_WEB = 'x.activo AND x.conPrecio AND x.conCategoria AND x.fotos > 0';
 
@@ -111,11 +107,16 @@ export async function familiasConFotos() {
     return filas.map(f => ({ ...f, productos: Number(f.productos), colores: Number(f.colores), pendientes: Number(f.pendientes), porPublicar: Number(f.porPublicar) }));
 }
 
+/** La familia, o el 404 que ve el operador. */
+export async function exigirFamilia(idFamilia, transaction) {
+    const familia = esUUID(idFamilia) && await Familia.findByPk(idFamilia, { attributes: ['idFamilia', 'nombreFamilia'], raw: true, transaction });
+    if (!familia) throw errorPublico('La familia no existe.', 404);
+    return familia;
+}
+
 /** Una familia con sus colores: tallas, fotos que ya tiene y cuántos productos siguen sin foto. */
 export async function fotosDeFamilia(idFamilia) {
-    if (!UUID.test(String(idFamilia))) throw errorPublico('La familia no existe.', 404);
-    const familia = await Familia.findByPk(idFamilia, { attributes: ['idFamilia', 'nombreFamilia'], raw: true });
-    if (!familia) throw errorPublico('La familia no existe.', 404);
+    const familia = await exigirFamilia(idFamilia);
     const productos = await consultar(`${PRODUCTOS_CON_COLOR} AND p.idFamilia = :idFamilia ORDER BY idTalla, p.idProducto`, { idFamilia });
     const [atributos, imagenes] = await Promise.all([
         Atributos.findAll({ raw: true }),
@@ -159,7 +160,7 @@ export async function fotosDeFamilia(idFamilia) {
 
 // Los productos de ese color, bloqueados: dos guardados a la vez no dejan dos principales.
 export async function bloquearColor(idFamilia, idColor, transaction) {
-    if (!UUID.test(String(idFamilia)) || !(Number(idColor) > 0)) throw errorPublico('Elige un color de la familia.', 400);
+    if (!esUUID(idFamilia) || !(Number(idColor) > 0)) throw errorPublico('Elige un color de la familia.', 400);
     const productos = await consultar(`SELECT p.idProducto, p.slug, p.web FROM PRODUCTOS p
         WHERE p.idFamilia = :idFamilia AND p.idProducto IN (
             SELECT idProducto FROM VARIACION_PRODUCTO WHERE idAtributos LIKE :patron)
@@ -181,7 +182,7 @@ export async function agregarFotoAColor({ idFamilia, idColor, idFoto, buffer, pr
         Atributos.findByPk(Number(idColor), { attributes: ['valor'], raw: true })
     ]);
     const nombreImagen = nombreArchivoFoto(`${familia?.nombreFamilia ?? ''} ${color?.valor ?? ''}`,
-        UUID.test(String(idFoto)) ? String(idFoto).toLowerCase() : undefined);
+        esUUID(idFoto) ? String(idFoto).toLowerCase() : undefined);
     const foto = await imagenAWebpSegura(buffer, { caja: FOTO_PRODUCTO });
     if (!foto.ok) throw errorPublico(foto.mensaje, 400);
     await subirImagenR2(foto.buffer, `productos/${nombreImagen}`);
@@ -200,7 +201,7 @@ export async function agregarFotoAColor({ idFamilia, idColor, idFoto, buffer, pr
         await borrarFotosSinUso([nombreImagen]);
         throw e;
     }
-    revalidar(productos);
+    revalidarProductos(productos);
     return { productos: productos.length };
 }
 
@@ -215,7 +216,7 @@ export async function elegirPrincipalDeColor({ idFamilia, idColor, nombreImagen 
         await ponerPrincipal(ids, nombre, transaction);
         return filas;
     }));
-    revalidar(productos);
+    revalidarProductos(productos);
 }
 
 /**
@@ -236,7 +237,7 @@ export async function moverFotoDeColor({ idFamilia, idColor, idColorDestino, nom
         await asegurarPrincipal([...idsOrigen, ...idsDestino], transaction);
         return [...origen, ...destino];
     }));
-    revalidar(productos);
+    revalidarProductos(productos);
 }
 
 /** Quita una foto de todas las tallas de un color. Si era la principal, toma su lugar la siguiente. */
@@ -250,7 +251,7 @@ export async function quitarFotoDeColor({ idFamilia, idColor, nombreImagen }) {
         return filas;
     }));
     await borrarFotosSinUso([nombreImagen]);
-    revalidar(productos);
+    revalidarProductos(productos);
 }
 
 // Un producto sin foto cuyo color ya la tiene en otra talla. `donante` = la talla con más fotos.
@@ -286,6 +287,6 @@ export async function completarFotosPorTalla() {
         await asegurarPrincipal(faltan.map(p => p.idProducto), transaction);
         return faltan;
     }));
-    revalidar(productos);
+    revalidarProductos(productos);
     return productos.length;
 }

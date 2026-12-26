@@ -4,6 +4,7 @@ import { mensajeDeError, pedir } from '../../compartido/api';
 import { Aviso, Boton } from '../../compartido/formulario';
 import { Muestra, plural } from '../../compartido/formato';
 import { leerPesos, pesos, pesosMientrasSeEscribe } from '../../compartido/numeros';
+import { sinTildes } from '../../compartido/texto';
 import { Ventana } from '../../compartido/Ventana';
 import { claveCelda, type Candidato, type Celda, type DatosAsignacion } from './api';
 
@@ -21,7 +22,6 @@ const FILTROS_CALIFICACION = [
 ] as const;
 type FiltroCalificacion = (typeof FILTROS_CALIFICACION)[number]['clave'];
 const entero = (t: string) => { const n = Number(t.replace(/\D/g, '')); return Number.isFinite(n) ? n : 0; };
-const sinTildes = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 export function VentanaAsignar({ datos, idOrden, onCerrar, onGuardado }: {
     datos: DatosAsignacion; idOrden: string; onCerrar: () => void; onGuardado: () => void;

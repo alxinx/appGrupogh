@@ -46,3 +46,6 @@ export const revalidarTienda = (tipo, ...slugs) => {
         avisarUno(tipo, slug, secreto);
     }
 };
+
+/** Regenera las fichas de los productos publicados (`{ slug, web }`); los demás no tienen ficha. */
+export const revalidarProductos = (productos) => revalidarTienda('producto', ...productos.filter(p => p.web).map(p => p.slug));

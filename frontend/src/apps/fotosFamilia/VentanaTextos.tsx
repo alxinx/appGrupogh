@@ -13,9 +13,6 @@ export type Borrador = Textos & { base: string };
 export const SIN_TEXTOS: Borrador = { base: '', descripcion: '', metaDescripcion: '', etiquetas: '', frases: {} };
 export const hayTextos = (b: Borrador) => [b.base, b.descripcion, b.metaDescripcion, b.etiquetas, ...Object.values(b.frases)].some(t => t.trim());
 
-const META = 160;
-const conColor = (texto: string, color: string) => texto.replace(/\{color\}/gi, color.toLowerCase().replace(/\s*\+\s*/g, ' y '));
-
 function Area({ etiqueta, ayuda, filas, ...area }: { etiqueta: string; ayuda?: ReactNode; filas: number } & Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'rows'>) {
     const id = useId();
     return (
@@ -36,8 +33,8 @@ export function VentanaTextos({ familia, borrador, onCambio, onCerrar, onGuardad
     const [confirmando, setConfirmando] = useState(false);
     const poner = (cambio: Partial<Borrador>) => { onCambio({ ...borrador, ...cambio }); setConfirmando(false); };
 
-    const colorLargo = familia.colores.reduce((a, c) => (c.nombre.length > a.length ? c.nombre : a), '');
-    const largoMeta = conColor(borrador.metaDescripcion.trim(), colorLargo).length;
+    const { limites, colorMasLargo } = familia.textos;
+    const largoMeta = borrador.metaDescripcion.trim().replace(/\{color\}/gi, colorMasLargo).length;
     const hayQueGuardar = [borrador.descripcion, borrador.metaDescripcion, borrador.etiquetas].some(t => t.trim());
 
     const redactar = async () => {
@@ -60,13 +57,13 @@ export function VentanaTextos({ familia, borrador, onCambio, onCerrar, onGuardad
         <Ventana titulo="Textos para la web" subtitulo={familia.nombre} icono="fi-rr-edit" bloqueada={ocupada !== null} onCerrar={onCerrar}
             pie={<>
                 <Boton variante="secondary" onClick={onCerrar} disabled={ocupada !== null}>Volver</Boton>
-                <Boton variante="danger" onClick={() => void guardar()} disabled={!hayQueGuardar || largoMeta > META || ocupada !== null} cargando={ocupada === 'guardar'} textoCargando="Guardando…">
+                <Boton variante="danger" onClick={() => void guardar()} disabled={!hayQueGuardar || largoMeta > limites.meta || ocupada !== null} cargando={ocupada === 'guardar'} textoCargando="Guardando…">
                     {confirmando ? 'Sí, reemplazar' : 'Guardar textos'}
                 </Boton>
             </>}>
             <fieldset disabled={ocupada !== null} className="flex flex-col gap-6">
                 <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 flex flex-col gap-3">
-                    <Area etiqueta="Datos básicos de la prenda" filas={2} maxLength={1500} value={borrador.base} onChange={e => poner({ base: e.target.value })}
+                    <Area etiqueta="Datos básicos de la prenda" filas={2} maxLength={limites.base} value={borrador.base} onChange={e => poner({ base: e.target.value })}
                         placeholder="Ej.: corset en bengalina, con varillas, cierre atrás, talla única"
                         ayuda="La IA solo usa lo que escribas aquí: tela, detalles, cierre, largo, tallas." />
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -75,10 +72,10 @@ export function VentanaTextos({ familia, borrador, onCambio, onCerrar, onGuardad
                     </div>
                 </div>
                 <Aviso>{error}</Aviso>
-                <Area etiqueta="Descripción" filas={5} maxLength={3000} value={borrador.descripcion} onChange={e => poner({ descripcion: e.target.value })}
+                <Area etiqueta="Descripción" filas={5} maxLength={limites.descripcion} value={borrador.descripcion} onChange={e => poner({ descripcion: e.target.value })}
                     ayuda={<>Se lee en la ficha del producto. Donde escribas <b>{'{color}'}</b> sale el color de cada uno.</>} />
                 <Area etiqueta="Meta descripción" filas={2} value={borrador.metaDescripcion} onChange={e => poner({ metaDescripcion: e.target.value })}
-                    ayuda={<span className={largoMeta > META ? 'font-semibold text-rose-700' : ''}>Es lo que muestran Google y las redes. {largoMeta} de {META} caracteres con el color más largo.</span>} />
+                    ayuda={<span className={largoMeta > limites.meta ? 'font-semibold text-rose-700' : ''}>Es lo que muestran Google y las redes. {largoMeta} de {limites.meta} caracteres con el color más largo.</span>} />
                 <Area etiqueta="Etiquetas" filas={2} value={borrador.etiquetas} onChange={e => poner({ etiquetas: e.target.value })}
                     ayuda="Separadas por comas. Sirven para el buscador de la tienda; a cada producto se le agrega la de su color." />
                 <div>
@@ -88,7 +85,7 @@ export function VentanaTextos({ familia, borrador, onCambio, onCerrar, onGuardad
                         {familia.colores.map(c => (
                             <li key={c.idColor} className="grid sm:grid-cols-[9rem_1fr] sm:items-center gap-x-3 gap-y-1">
                                 <span className="text-sm font-semibold text-slate-700">{c.nombre}</span>
-                                <input className="field-text w-full" maxLength={300} aria-label={`Frase de ${c.nombre}`} value={borrador.frases[c.idColor] ?? ''}
+                                <input className="field-text w-full" maxLength={limites.frase} aria-label={`Frase de ${c.nombre}`} value={borrador.frases[c.idColor] ?? ''}
                                     onChange={e => poner({ frases: { ...borrador.frases, [c.idColor]: e.target.value } })} />
                             </li>
                         ))}

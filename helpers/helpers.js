@@ -1,5 +1,8 @@
 import sanitizeHtml from 'sanitize-html';
 
+/** ¿Es un UUID? Se revisa antes de buscar por un id que llega del navegador. */
+export const esUUID = (v) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(v));
+
 // Error con un mensaje apto para mostrarle al usuario: el controlador responde con su
 // `status` y su `message` (`error.publico`). Para cualquier otro error, mensaje genérico.
 export const errorPublico = (mensaje, status = 400) => Object.assign(new Error(mensaje), { publico: true, status });

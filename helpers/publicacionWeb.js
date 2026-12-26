@@ -1,8 +1,9 @@
 import db from '../config/bd.js';
 import { Productos } from '../models/index.js';
-import { PRODUCTOS_CON_COLOR, bloquearColor, consultar, faltaParaWeb, revalidar } from './fotosProducto.js';
+import { PRODUCTOS_CON_COLOR, bloquearColor, consultar, faltaParaWeb } from './fotosProducto.js';
 import { errorPublico } from './helpers.js';
 import { conReintentoPorBloqueo } from './reintentoBloqueo.js';
+import { revalidarProductos } from './revalidarTienda.js';
 
 /**
  * Publica o retira de la web TODAS las tallas de un color (decidido con el dueño el
@@ -33,7 +34,7 @@ export async function cambiarWebDeColor({ idFamilia, idColor, publicar }) {
 async function revalidarFamilia(idFamilia, cambiados) {
     try {
         const publicados = await Productos.findAll({ where: { idFamilia, web: true }, attributes: ['slug', 'web'], raw: true });
-        revalidar([...cambiados.map(p => ({ ...p, web: true })), ...publicados]);
+        revalidarProductos([...cambiados.map(p => ({ ...p, web: true })), ...publicados]);
     } catch (e) {
         console.error('[publicacionWeb] no se pudo avisar a la tienda:', e.message);
     }

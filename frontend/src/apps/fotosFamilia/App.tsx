@@ -4,6 +4,7 @@ import { Aviso, Boton } from '../../compartido/formulario';
 import { plural } from '../../compartido/formato';
 import { CabeceraLista, CuerpoLista, DetalleVacio, EsqueletoLista, FilaLista, ListaDetalle, ListaVacia } from '../../compartido/ListaDetalle';
 import { Presencia } from '../../compartido/movimiento';
+import { sinTildes } from '../../compartido/texto';
 import { Ventana } from '../../compartido/Ventana';
 import { completarTallas, pedirFamilias, type FamiliaLista } from './api';
 import { PanelFamilia } from './PanelFamilia';
@@ -22,8 +23,6 @@ function resumenFamilia(f: FamiliaLista, vista: Vista) {
     if (f.pendientes) return `${f.colores - f.pendientes} de ${plural(f.colores, 'color', 'colores')} con foto`;
     return `Completa · ${plural(f.colores, 'color', 'colores')}`;
 }
-
-const sinTildes = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 export function App() {
     const [familias, setFamilias] = useState<FamiliaLista[] | null>(null);
